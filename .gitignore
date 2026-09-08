@@ -1,0 +1,15 @@
+# Claude Code 本地配置（含本机权限等，不入库）
+.claude/settings.local.json
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# macOS
+.DS_Store
+
+# 日志与临时文件
+*.log
+*.tmp
