@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="WcsDemoWeb/WcsDemoWeb.csproj" />
+  <Project Path="WcsDemoWebApi/WcsDemoWebApi.csproj" />
+</Solution>
