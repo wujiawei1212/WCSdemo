@@ -1,6 +1,3 @@
 @WcsDemoWebApi_HostAddress = http://localhost:5294
 
-GET {{WcsDemoWebApi_HostAddress}}/weatherforecast/
-Accept: application/json
-
-###
+# 阶段 4 将添加业务端点

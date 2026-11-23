@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Text;
 using WcsDemo.Contracts.Protocol;
 using WcsDemo.Contracts.Protocol.Messages;
 using Xunit;

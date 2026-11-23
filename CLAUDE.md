@@ -24,7 +24,7 @@
 
 ## 当前阶段（2026年11月23日）
 
-阶段 1（解决方案骨架 + 协议契约）已完成，测试全绿。下一步：按
+阶段 1（解决方案骨架 + 协议契约）已完成，Contracts 测试 16/16 通过。下一步：按
 `WcsDemoSolution/docs/superpowers/plans/2026-11-23-wcs-wms-phase-1-foundation.md`
 之后的阶段计划继续实施（阶段 2：设备模拟器）。
 
