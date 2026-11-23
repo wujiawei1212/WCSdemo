@@ -66,6 +66,17 @@ public class LengthPrefixCodecTests
         Assert.Equal(second.MessageId, next!.MessageId);
     }
 
+    [Fact]
+    public void Encode_PayloadExceedsMaxFrameBytes_Throws()
+    {
+        var envelope = Envelope.Create(
+            MessageType.Heartbeat,
+            "X",
+            new { Data = new string('x', LengthPrefixCodec.MaxFrameBytes) });
+
+        Assert.Throws<InvalidOperationException>(() => LengthPrefixCodec.Encode(envelope));
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]

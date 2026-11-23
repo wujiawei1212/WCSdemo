@@ -13,6 +13,9 @@ public static class LengthPrefixCodec
     public static byte[] Encode(Envelope envelope)
     {
         var payload = JsonSerializer.SerializeToUtf8Bytes(envelope, ProtocolJson.Options);
+        if (payload.Length > MaxFrameBytes)
+            throw new InvalidOperationException($"帧正文超过 {MaxFrameBytes} 字节：{payload.Length}");
+
         var frame = new byte[4 + payload.Length];
         BinaryPrimitives.WriteInt32BigEndian(frame, payload.Length);
         payload.CopyTo(frame, 4);
