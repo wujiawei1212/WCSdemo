@@ -1,4 +1,13 @@
 <Solution>
-  <Project Path="WcsDemoWeb/WcsDemoWeb.csproj" />
-  <Project Path="WcsDemoWebApi/WcsDemoWebApi.csproj" />
+  <Project Path="src/WcsDemo.Contracts/WcsDemo.Contracts.csproj" />
+  <Project Path="src/WcsDemo.Domain/WcsDemo.Domain.csproj" />
+  <Project Path="src/WcsDemo.Infrastructure/WcsDemo.Infrastructure.csproj" />
+  <Project Path="src/WcsDemo.Wms/WcsDemo.Wms.csproj" />
+  <Project Path="src/WcsDemo.Wcs/WcsDemo.Wcs.csproj" />
+  <Project Path="src/WcsDemoWebApi/WcsDemoWebApi.csproj" />
+  <Project Path="src/WcsDemo.DeviceSimulator/WcsDemo.DeviceSimulator.csproj" />
+  <Project Path="tests/WcsDemo.Contracts.Tests/WcsDemo.Contracts.Tests.csproj" />
+  <Project Path="tests/WcsDemo.Wms.Tests/WcsDemo.Wms.Tests.csproj" />
+  <Project Path="tests/WcsDemo.Wcs.Tests/WcsDemo.Wcs.Tests.csproj" />
+  <Project Path="tests/WcsDemoWebApi.Tests/WcsDemoWebApi.Tests.csproj" />
 </Solution>
