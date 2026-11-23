@@ -1,0 +1,26 @@
+namespace WcsDemo.Contracts.Protocol;
+
+/// <summary>TCP 报文类型。</summary>
+public enum MessageType
+{
+    /// <summary>心跳。</summary>
+    Heartbeat,
+
+    /// <summary>设备状态上报。</summary>
+    StatusReport,
+
+    /// <summary>下发子任务。</summary>
+    TaskRequest,
+
+    /// <summary>任务受理。</summary>
+    TaskAccepted,
+
+    /// <summary>任务完成。</summary>
+    TaskCompleted,
+
+    /// <summary>任务失败。</summary>
+    TaskFailed,
+
+    /// <summary>清故障复位。</summary>
+    ClearFault,
+}

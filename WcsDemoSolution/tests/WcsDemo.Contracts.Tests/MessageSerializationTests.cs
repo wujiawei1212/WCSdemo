@@ -1,0 +1,66 @@
+using System.Text.Json;
+using WcsDemo.Contracts.Devices;
+using WcsDemo.Contracts.Protocol;
+using WcsDemo.Contracts.Protocol.Messages;
+using Xunit;
+
+namespace WcsDemo.Contracts.Tests;
+
+public class MessageSerializationTests
+{
+    [Fact]
+    public void TaskRequestPayload_RoundTrips_WithCamelCaseArgs()
+    {
+        var payload = TaskRequestPayload.For("Store", new { column = 5, layer = 3 });
+
+        var json = JsonSerializer.Serialize(payload, ProtocolJson.Options);
+        var decoded = JsonSerializer.Deserialize<TaskRequestPayload>(json, ProtocolJson.Options)!;
+
+        Assert.Equal("Store", decoded.Command);
+        Assert.Equal(5, decoded.Args.GetProperty("column").GetInt32());
+        Assert.Equal(3, decoded.Args.GetProperty("layer").GetInt32());
+    }
+
+    [Fact]
+    public void DeviceStatus_SerializesEnumsAsPascalCaseStrings()
+    {
+        var status = new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Charging,
+            new Position(1, 3, 2), 46.5, ChargingState.Charging);
+
+        var json = JsonSerializer.Serialize(status, ProtocolJson.Options);
+
+        Assert.Contains("\"deviceType\":\"Shuttle\"", json);
+        Assert.Contains("\"state\":\"Charging\"", json);
+        Assert.Contains("\"chargingState\":\"Charging\"", json);
+        Assert.Contains("\"batteryLevel\":46.5", json);
+    }
+
+    [Fact]
+    public void StatusReportPayload_RoundTrips()
+    {
+        var payload = new StatusReportPayload(
+            new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 3)));
+
+        var json = JsonSerializer.Serialize(payload, ProtocolJson.Options);
+        var decoded = JsonSerializer.Deserialize<StatusReportPayload>(json, ProtocolJson.Options)!;
+
+        Assert.Equal("LIFT-01", decoded.Status.DeviceId);
+        Assert.Equal(DeviceState.Idle, decoded.Status.State);
+        Assert.Equal(3, decoded.Status.Position!.Layer);
+        Assert.Null(decoded.Status.BatteryLevel);
+    }
+
+    [Fact]
+    public void TaskFailedPayload_RoundTrips()
+    {
+        var payload = new TaskFailedPayload("step-0007", "E1001", "穿梭车取货超时");
+
+        var json = JsonSerializer.Serialize(payload, ProtocolJson.Options);
+        var decoded = JsonSerializer.Deserialize<TaskFailedPayload>(json, ProtocolJson.Options)!;
+
+        Assert.Equal("step-0007", decoded.StepId);
+        Assert.Equal("E1001", decoded.ErrorCode);
+        Assert.Equal("穿梭车取货超时", decoded.Message);
+    }
+}
