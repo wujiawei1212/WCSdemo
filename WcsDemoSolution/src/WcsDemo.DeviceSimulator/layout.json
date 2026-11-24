@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "warehouse": { "rows": 2, "columns": 10, "layers": 5 },
+  "devices": [
+    { "deviceId": "SHUTTLE-01", "deviceType": "Shuttle", "port": 5101, "row": 1, "column": 1, "layer": 1, "initialBattery": 80 },
+    { "deviceId": "SHUTTLE-02", "deviceType": "Shuttle", "port": 5102, "row": 2, "column": 1, "layer": 1, "initialBattery": 80 },
+    { "deviceId": "CONVEYOR-01", "deviceType": "Conveyor", "port": 5201 },
+    { "deviceId": "LIFT-01", "deviceType": "Lift", "port": 5301 }
+  ],
+  "chargingStations": [
+    { "layer": 1, "column": 10 },
+    { "layer": 2, "column": 10 },
+    { "layer": 3, "column": 10 },
+    { "layer": 4, "column": 10 },
+    { "layer": 5, "column": 10 }
+  ],
+  "simulation": {
+    "travelSecondsPerCell": 1.0,
+    "forkSecondsPerOperation": 2.0,
+    "conveyorSecondsPerSegment": 1.5,
+    "liftSecondsPerLayer": 4.0,
+    "batteryDrainPerCell": 0.2,
+    "forkBatteryDrain": 0.5,
+    "chargeRatePerSecond": 0.5,
+    "targetChargeLevel": 90,
+    "statusReportIntervalSeconds": 5,
+    "faultInjection": {
+      "randomFailureRate": 0.01,
+      "failOnTaskNumber": 0
+    }
+  }
+}
