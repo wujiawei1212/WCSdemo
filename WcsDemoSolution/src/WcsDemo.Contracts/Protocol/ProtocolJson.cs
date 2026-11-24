@@ -15,7 +15,8 @@ public static class ProtocolJson
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         };
-        options.Converters.Add(new JsonStringEnumConverter());
+        // 枚举只序列化为 PascalCase 字符串（默认命名策略），反序列化拒绝整数值。
+        options.Converters.Add(new JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false));
         return options;
     }
 }

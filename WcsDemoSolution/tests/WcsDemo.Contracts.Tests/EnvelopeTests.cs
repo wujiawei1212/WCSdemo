@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using WcsDemo.Contracts.Protocol;
 using WcsDemo.Contracts.Protocol.Messages;
 using Xunit;
@@ -45,5 +46,26 @@ public class EnvelopeTests
 
         Assert.NotEqual(first.MessageId, second.MessageId);
         Assert.Equal(32, first.MessageId.Length);
+    }
+
+    /// <summary>一份合法信封 JSON，用于逐项删除字段验证必填约束。</summary>
+    private const string ValidEnvelopeJson =
+        """{"protocolVersion":1,"messageId":"a","deviceId":"D","messageType":"Heartbeat","timestamp":"2026-11-24T00:00:00+00:00","payload":{}}""";
+
+    /// <summary>必填字段缺失时必须抛 <see cref="JsonException"/>，不能默默使用属性默认值。</summary>
+    [Theory]
+    [InlineData("protocolVersion")]
+    [InlineData("messageId")]
+    [InlineData("deviceId")]
+    [InlineData("messageType")]
+    [InlineData("timestamp")]
+    [InlineData("payload")]
+    public void Deserialize_MissingRequiredField_Throws(string fieldName)
+    {
+        var node = JsonNode.Parse(ValidEnvelopeJson)!.AsObject();
+        node.Remove(fieldName);
+
+        Assert.Throws<JsonException>(() =>
+            JsonSerializer.Deserialize<Envelope>(node.ToJsonString(), ProtocolJson.Options));
     }
 }

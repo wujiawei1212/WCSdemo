@@ -63,4 +63,15 @@ public class MessageSerializationTests
         Assert.Equal("E1001", decoded.ErrorCode);
         Assert.Equal("穿梭车取货超时", decoded.Message);
     }
+
+    /// <summary>枚举只接受 PascalCase 字符串，数字值属于协议错误，必须拒绝。</summary>
+    [Fact]
+    public void Deserialize_IntegerEnumValue_Throws()
+    {
+        const string json =
+            """{"protocolVersion":1,"messageId":"a","deviceId":"D","messageType":3,"timestamp":"2026-11-24T00:00:00+00:00","payload":{}}""";
+
+        Assert.Throws<JsonException>(() =>
+            JsonSerializer.Deserialize<Envelope>(json, ProtocolJson.Options));
+    }
 }

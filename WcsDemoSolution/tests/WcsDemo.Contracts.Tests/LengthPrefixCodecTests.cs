@@ -103,4 +103,76 @@ public class LengthPrefixCodecTests
         Assert.Equal(envelope.MessageId, decoded!.MessageId);
         Assert.Null(end);
     }
+
+    /// <summary>空信封属于调用方错误，应抛 <see cref="ArgumentNullException"/> 而非空引用异常。</summary>
+    [Fact]
+    public void Encode_NullEnvelope_Throws()
+    {
+        Assert.Throws<ArgumentNullException>(() => LengthPrefixCodec.Encode(null!));
+    }
+
+    /// <summary>模拟 TCP 分片：流每次只返回 1 字节，读取逻辑仍须拼出完整一帧。</summary>
+    [Fact]
+    public async Task ReadAsync_FragmentedStream_ReadsWholeFrame()
+    {
+        var envelope = Heartbeat();
+        var frame = LengthPrefixCodec.Encode(envelope);
+        await using var stream = new OneByteAtATimeStream(frame);
+
+        var decoded = await LengthPrefixCodec.ReadAsync(stream);
+
+        Assert.NotNull(decoded);
+        Assert.Equal(envelope.MessageId, decoded!.MessageId);
+    }
+
+    /// <summary>只有 2 字节帧头：属于中途截断，不能当作流正常结束（返回 null）。</summary>
+    [Fact]
+    public async Task ReadAsync_TruncatedHeader_Throws()
+    {
+        using var stream = new MemoryStream(new byte[] { 0, 0 });
+
+        await Assert.ThrowsAsync<EndOfStreamException>(() => LengthPrefixCodec.ReadAsync(stream));
+    }
+
+    /// <summary>帧头声明完整长度，但正文缺失 5 字节，应视为截断。</summary>
+    [Fact]
+    public async Task ReadAsync_TruncatedBody_Throws()
+    {
+        var frame = LengthPrefixCodec.Encode(Heartbeat());
+        using var stream = new MemoryStream(frame, 0, frame.Length - 5);
+
+        await Assert.ThrowsAsync<EndOfStreamException>(() => LengthPrefixCodec.ReadAsync(stream));
+    }
+
+    /// <summary>异步读取每次只返回 1 字节的测试流，用于模拟网络分片到达。</summary>
+    private sealed class OneByteAtATimeStream(byte[] data) : Stream
+    {
+        private int _position;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => data.Length;
+        public override long Position
+        {
+            get => _position;
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            throw new NotSupportedException();
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_position >= data.Length)
+                return ValueTask.FromResult(0);
+            buffer.Span[0] = data[_position++];
+            return ValueTask.FromResult(1);
+        }
+
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
 }
