@@ -80,6 +80,84 @@ public class FileLayoutSourceTests : IDisposable
     }
 
     [Fact]
+    public async Task LoadAsync_NullChargingStations_NormalizesToEmpty()
+    {
+        const string json = """
+            {
+              "version": 1,
+              "warehouse": { "rows": 1, "columns": 5, "layers": 2 },
+              "devices": [ { "deviceId": "LIFT-01", "deviceType": "Lift", "port": 5301 } ],
+              "chargingStations": null
+            }
+            """;
+        await File.WriteAllTextAsync(_path, json);
+        var source = new FileLayoutSource(_path);
+
+        var layout = await source.LoadAsync();
+
+        Assert.NotNull(layout!.ChargingStations);
+        Assert.Empty(layout.ChargingStations);
+    }
+
+    [Fact]
+    public async Task LoadAsync_NullSimulation_NormalizesToDefaults()
+    {
+        const string json = """
+            {
+              "version": 1,
+              "warehouse": { "rows": 1, "columns": 5, "layers": 2 },
+              "devices": [ { "deviceId": "LIFT-01", "deviceType": "Lift", "port": 5301 } ],
+              "chargingStations": [],
+              "simulation": null
+            }
+            """;
+        await File.WriteAllTextAsync(_path, json);
+        var source = new FileLayoutSource(_path);
+
+        var layout = await source.LoadAsync();
+
+        Assert.Equal(1.0, layout!.Simulation.TravelSecondsPerCell);
+        Assert.NotNull(layout.Simulation.FaultInjection);
+    }
+
+    [Fact]
+    public async Task LoadAsync_NullFaultInjection_NormalizesToDefaults()
+    {
+        const string json = """
+            {
+              "version": 1,
+              "warehouse": { "rows": 1, "columns": 5, "layers": 2 },
+              "devices": [ { "deviceId": "LIFT-01", "deviceType": "Lift", "port": 5301 } ],
+              "chargingStations": [],
+              "simulation": { "faultInjection": null }
+            }
+            """;
+        await File.WriteAllTextAsync(_path, json);
+        var source = new FileLayoutSource(_path);
+
+        var layout = await source.LoadAsync();
+
+        Assert.Equal(0.01, layout!.Simulation.FaultInjection.RandomFailureRate);
+    }
+
+    [Fact]
+    public async Task LoadAsync_NullDeviceEntry_Throws()
+    {
+        const string json = """
+            {
+              "version": 1,
+              "warehouse": { "rows": 1, "columns": 5, "layers": 2 },
+              "devices": [ null ],
+              "chargingStations": []
+            }
+            """;
+        await File.WriteAllTextAsync(_path, json);
+        var source = new FileLayoutSource(_path);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => source.LoadAsync());
+    }
+
+    [Fact]
     public async Task LoadAsync_MissingFile_ReturnsNull()
     {
         var source = new FileLayoutSource(_path);

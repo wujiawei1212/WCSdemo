@@ -22,6 +22,8 @@ public static class LayoutValidator
         var usedPorts = new HashSet<int>();
         foreach (var device in layout.Devices)
         {
+            if (device is null)
+                throw new InvalidDataException("设备清单包含空条目");
             if (string.IsNullOrWhiteSpace(device.DeviceId))
                 throw new InvalidDataException("设备编号不能为空");
             if (!deviceIds.Add(device.DeviceId))
@@ -37,6 +39,8 @@ public static class LayoutValidator
         var stationLayers = new HashSet<int>();
         foreach (var station in layout.ChargingStations ?? Array.Empty<ChargingStationSpec>())
         {
+            if (station is null)
+                throw new InvalidDataException("充电桩清单包含空条目");
             if (station.Layer < 1 || station.Layer > warehouse.Layers)
                 throw new InvalidDataException($"充电桩层号越界：{station.Layer}");
             if (station.Column < 1 || station.Column > warehouse.Columns)
@@ -50,6 +54,9 @@ public static class LayoutValidator
 
     private static void ValidateParameters(SimulationParameters parameters)
     {
+        if (parameters.FaultInjection is null)
+            throw new InvalidDataException("faultInjection 不能为 null");
+
         if (parameters.TravelSecondsPerCell <= 0)
             throw new InvalidDataException("TravelSecondsPerCell 必须大于 0");
         if (parameters.ForkSecondsPerOperation < 0)
