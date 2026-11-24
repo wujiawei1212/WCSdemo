@@ -1,0 +1,74 @@
+using WcsDemo.Contracts.Devices;
+
+namespace WcsDemo.DeviceSimulator.Layout;
+
+/// <summary>布局结构校验。</summary>
+public static class LayoutValidator
+{
+    public static void Validate(SimulatorLayout layout)
+    {
+        if (layout.Version <= 0)
+            throw new InvalidDataException("布局版本号必须大于 0");
+
+        var warehouse = layout.Warehouse
+            ?? throw new InvalidDataException("缺少仓库尺寸");
+        if (warehouse.Rows <= 0 || warehouse.Columns <= 0 || warehouse.Layers <= 0)
+            throw new InvalidDataException("仓库排/列/层必须大于 0");
+
+        if (layout.Devices is null || layout.Devices.Count == 0)
+            throw new InvalidDataException("布局未包含任何设备");
+
+        var deviceIds = new HashSet<string>(StringComparer.Ordinal);
+        var usedPorts = new HashSet<int>();
+        foreach (var device in layout.Devices)
+        {
+            if (string.IsNullOrWhiteSpace(device.DeviceId))
+                throw new InvalidDataException("设备编号不能为空");
+            if (!deviceIds.Add(device.DeviceId))
+                throw new InvalidDataException($"设备编号重复：{device.DeviceId}");
+            if (device.Port is < 1 or > 65535)
+                throw new InvalidDataException($"设备 {device.DeviceId} 的端口非法：{device.Port}");
+            if (!usedPorts.Add(device.Port))
+                throw new InvalidDataException($"端口 {device.Port} 被多台设备占用（要求每台设备独立端口）");
+            if (device.DeviceType == DeviceType.Shuttle && (device.InitialBattery is < 0 or > 100))
+                throw new InvalidDataException($"穿梭车 {device.DeviceId} 的初始电量必须在 0–100 之间");
+        }
+
+        var stationLayers = new HashSet<int>();
+        foreach (var station in layout.ChargingStations ?? Array.Empty<ChargingStationSpec>())
+        {
+            if (station.Layer < 1 || station.Layer > warehouse.Layers)
+                throw new InvalidDataException($"充电桩层号越界：{station.Layer}");
+            if (station.Column < 1 || station.Column > warehouse.Columns)
+                throw new InvalidDataException($"充电桩列号越界：{station.Column}");
+            if (!stationLayers.Add(station.Layer))
+                throw new InvalidDataException($"每层只能有一个充电桩，重复层：{station.Layer}");
+        }
+
+        ValidateParameters(layout.Simulation ?? new SimulationParameters());
+    }
+
+    private static void ValidateParameters(SimulationParameters parameters)
+    {
+        if (parameters.TravelSecondsPerCell <= 0)
+            throw new InvalidDataException("TravelSecondsPerCell 必须大于 0");
+        if (parameters.ForkSecondsPerOperation < 0)
+            throw new InvalidDataException("ForkSecondsPerOperation 不能为负");
+        if (parameters.ConveyorSecondsPerSegment <= 0)
+            throw new InvalidDataException("ConveyorSecondsPerSegment 必须大于 0");
+        if (parameters.LiftSecondsPerLayer <= 0)
+            throw new InvalidDataException("LiftSecondsPerLayer 必须大于 0");
+        if (parameters.BatteryDrainPerCell < 0 || parameters.ForkBatteryDrain < 0)
+            throw new InvalidDataException("耗电参数不能为负");
+        if (parameters.ChargeRatePerSecond <= 0)
+            throw new InvalidDataException("ChargeRatePerSecond 必须大于 0");
+        if (parameters.TargetChargeLevel is < 0 or > 100)
+            throw new InvalidDataException("TargetChargeLevel 必须在 0–100 之间");
+        if (parameters.StatusReportIntervalSeconds <= 0)
+            throw new InvalidDataException("StatusReportIntervalSeconds 必须大于 0");
+        if (parameters.FaultInjection.RandomFailureRate is < 0 or > 1)
+            throw new InvalidDataException("RandomFailureRate 必须在 0–1 之间");
+        if (parameters.FaultInjection.FailOnTaskNumber < 0)
+            throw new InvalidDataException("FailOnTaskNumber 不能为负");
+    }
+}
