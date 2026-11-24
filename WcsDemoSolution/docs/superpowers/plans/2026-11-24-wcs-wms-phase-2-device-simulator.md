@@ -2522,6 +2522,32 @@ public class TcpServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task StartAsync_PortConflict_ThrowsAndAllowsRetry()
+    {
+        var blocker = new TcpListener(IPAddress.Loopback, 0);
+        blocker.Start();
+        var blockedPort = ((IPEndPoint)blocker.LocalEndpoint).Port;
+
+        var faultInjector = new FaultInjector(new FaultInjectionOptions { RandomFailureRate = 0 }, () => 1.0);
+        var device = new FakeDevice(faultInjector);
+        var registry = new DeviceRegistry();
+        registry.Replace(new Dictionary<string, DeviceBinding> { [device.DeviceId] = new(device, blockedPort) });
+
+        await using var server = new DeviceTcpServer(
+            NullLogger<DeviceTcpServer>.Instance,
+            registry,
+            Options.Create(new SimulatorOptions { ListenAddress = "127.0.0.1" }));
+
+        await Assert.ThrowsAsync<SocketException>(() => server.StartAsync([blockedPort]));
+        Assert.Empty(server.BoundPorts);
+
+        blocker.Stop();
+        await server.StartAsync([blockedPort]);
+        Assert.Equal(blockedPort, server.BoundPorts.Single());
+        await server.StopAsync();
+    }
+
+    [Fact]
     public async Task InvalidFrame_ClosesConnection()
     {
         await using var stream = await ConnectAsync();
@@ -2782,16 +2808,32 @@ public sealed class DeviceTcpServer : IAsyncDisposable
         {
             _cts = new CancellationTokenSource();
             var address = IPAddress.Parse(_options.ListenAddress);
-            foreach (var port in ports.Distinct())
+            try
             {
-                var listener = new TcpListener(address, port);
-                listener.Start();
-                _listeners.Add(listener);
-                var actualPort = ((IPEndPoint)listener.LocalEndpoint).Port;
-                _acceptTasks.Add(AcceptLoopAsync(listener, actualPort, _cts.Token));
-                _logger.LogInformation("端口 {Port} 开始监听", actualPort);
+                foreach (var port in ports.Distinct())
+                {
+                    var listener = new TcpListener(address, port);
+                    listener.Start();
+                    _listeners.Add(listener);
+                    var actualPort = ((IPEndPoint)listener.LocalEndpoint).Port;
+                    _acceptTasks.Add(AcceptLoopAsync(listener, actualPort, _cts.Token));
+                    _logger.LogInformation("端口 {Port} 开始监听", actualPort);
+                }
+                BoundPorts = _listeners.Select(l => ((IPEndPoint)l.LocalEndpoint).Port).ToArray();
             }
-            BoundPorts = _listeners.Select(l => ((IPEndPoint)l.LocalEndpoint).Port).ToArray();
+            catch
+            {
+                // 启动失败时清理已绑定的监听器，保证可以重试或回滚
+                _cts.Cancel();
+                _cts.Dispose();
+                _cts = null;
+                foreach (var listener in _listeners)
+                    listener.Stop();
+                _listeners.Clear();
+                _acceptTasks.Clear();
+                BoundPorts = Array.Empty<int>();
+                throw;
+            }
         }
         return Task.CompletedTask;
     }
@@ -2986,6 +3028,7 @@ git commit -m "feat: 添加设备 TCP 服务端与会话管理"
 创建 `src/WcsDemo.DeviceSimulator/SimulatorHostedService.cs`：
 
 ```csharp
+using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -3010,6 +3053,8 @@ public sealed class SimulatorHostedService : BackgroundService
     private readonly FaultInjector _faultInjector;
     private readonly ILogger<SimulatorHostedService> _logger;
     private int _layoutVersion;
+    private SimulatorLayout? _currentLayout;
+    private int[] _currentPorts = Array.Empty<int>();
 
     public SimulatorHostedService(
         IOptions<SimulatorOptions> options,
@@ -3125,18 +3170,44 @@ public sealed class SimulatorHostedService : BackgroundService
             return;
         }
 
-        var oldPorts = _registry.Ports.OrderBy(p => p).ToArray();
-        ApplyLayout(layout);
-        var newPorts = _registry.Ports.OrderBy(p => p).ToArray();
+        var previousLayout = _currentLayout;
+        var oldPorts = _currentPorts;
+        var newPorts = layout.Devices.Select(d => d.Port).Distinct().OrderBy(p => p).ToArray();
 
-        if (!oldPorts.SequenceEqual(newPorts))
+        if (oldPorts.SequenceEqual(newPorts))
         {
-            _logger.LogInformation("端口集合变化，重启监听器");
-            await _server.StopAsync();
-            await _server.StartAsync(newPorts);
+            ApplyLayout(layout);
+            _logger.LogInformation("布局与仿真参数已热重载，版本 {Version}", layout.Version);
+            return;
         }
 
-        _logger.LogInformation("布局与仿真参数已热重载，版本 {Version}", layout.Version);
+        _logger.LogInformation("端口集合变化，重启监听器");
+        await _server.StopAsync();
+        ApplyLayout(layout);
+
+        try
+        {
+            await _server.StartAsync(newPorts);
+            _logger.LogInformation("布局与仿真参数已热重载，版本 {Version}", layout.Version);
+        }
+        catch (Exception ex) when (ex is SocketException or IOException)
+        {
+            _logger.LogError(ex, "新端口 {Ports} 启动失败，回滚到版本 {Version}",
+                string.Join(", ", newPorts), previousLayout?.Version);
+
+            if (previousLayout is null)
+                throw;
+
+            ApplyLayout(previousLayout);
+            try
+            {
+                await _server.StartAsync(oldPorts);
+            }
+            catch (Exception rollbackEx) when (rollbackEx is SocketException or IOException)
+            {
+                _logger.LogCritical(rollbackEx, "回滚监听端口失败，模拟器当前无可用端口");
+            }
+        }
     }
 
     private void ApplyLayout(SimulatorLayout layout)
@@ -3144,6 +3215,8 @@ public sealed class SimulatorHostedService : BackgroundService
         _faultInjector.Update(layout.Simulation.FaultInjection);
         _registry.Replace(DeviceFactory.Create(layout, _faultInjector));
         _layoutVersion = layout.Version;
+        _currentLayout = layout;
+        _currentPorts = _registry.Ports.OrderBy(p => p).ToArray();
     }
 }
 ```
