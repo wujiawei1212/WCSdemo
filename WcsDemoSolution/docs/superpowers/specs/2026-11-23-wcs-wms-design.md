@@ -159,7 +159,7 @@ WMS 更新库存/单据状态、记录库存流水
   "correlationId": "step-0007",
   "deviceId": "SHUTTLE-01",
   "messageType": "TaskRequest",
-  "timestamp": "2026-11-23T10:00:00Z",
+  "timestamp": "2026-11-23T10:00:00+00:00",
   "payload": {
     "command": "Store",
     "args": { "column": 5, "layer": 3 }
@@ -182,11 +182,13 @@ WMS 更新库存/单据状态、记录库存流水
 
 ### 5.3 端口规划（配置化）
 
-| 端口 | 设备类型 | 默认数量 |
+| 端口段 | 设备类型 | 默认分配 |
 |---|---|---|
-| 5001 | 穿梭车 `SHUTTLE-xx` | 2 台（每排 1 台） |
-| 5002 | 输送线 `CONVEYOR-xx` | 1 条（6 段） |
-| 5003 | 提升机 `LIFT-xx` | 1 台 |
+| 5101+ | 穿梭车 `SHUTTLE-xx` | 2 台（每排 1 台，5101、5102） |
+| 5201+ | 输送线 `CONVEYOR-xx` | 1 条（6 段，5201） |
+| 5301+ | 提升机 `LIFT-xx` | 1 台（5301） |
+
+一台设备一个连接（每台设备独立端口），与真实设备一机一端口一致。端口在布局中按设备配置，布局校验要求全局唯一；WCS 驱动（阶段 5）按端口建立连接，消息按 `Envelope.DeviceId` 路由到设备。
 
 充电桩不是独立通信设备，不监听端口；穿梭车停靠充电桩后的电量变化由穿梭车 `StatusReport` 上报。
 
@@ -225,7 +227,7 @@ WMS 更新库存/单据状态、记录库存流水
 
 - **故障注入**：随机故障概率（默认 1%，可配） + 「指定第 N 次任务必故障」，用于演示失败处理
 - **断线模拟**：`docker stop simulator` 演示重连；重启后设备状态归零
-- **配置来源**：启动时从 API 拉取当前发布布局；之后每 5 秒轮询版本号，发布新布局后自动热重载（有运行中任务时等待空闲）
+- **配置来源**：启动时拉取布局与仿真参数（`simulation` 节）；之后每 5 秒轮询版本号，发布新布局后自动热重载（有运行中任务时等待空闲）；阶段 2 由本地 JSON 文件提供（`FileLayoutSource`），阶段 4 改为 API 拉取，接口 `ILayoutSource` 不变
 - **可观测**：控制台逐条打印收发的报文
 
 ### 5.7 契约项目结构
@@ -235,11 +237,12 @@ WcsDemo.Contracts/
 ├── Protocol/
 │   ├── Envelope.cs
 │   ├── MessageType.cs
+│   ├── ProtocolJson.cs      # 统一 JSON 选项（camelCase、枚举 PascalCase、拒绝整数）
 │   ├── Messages/            # 各 Payload DTO
-│   └── LengthPrefixCodec.cs # 编解码（粘包/半包处理）
+│   └── LengthPrefixCodec.cs # 编解码（粘包/半包处理，单帧上限 1 MB）
 └── Devices/
-    ├── DeviceType.cs
-    ├── DeviceState.cs       # 含电量、坐标、充电状态
+    ├── Enums.cs             # DeviceType / DeviceState / ChargingState
+    ├── DeviceStatus.cs      # 状态快照（含电量、坐标、充电状态）
     └── Position.cs          # 排/列/层
 ```
 
@@ -277,6 +280,7 @@ WcsDemo.Contracts/
 | `LayoutVersions` | 快照 JSON、版本号、发布时间（可回滚） |
 | `ChargingStations` | 桩编号、所在层、列位置（每层 1 个） |
 | `ChargingPolicies` | 低/紧急电量阈值、目标电量、充电优先级等（全局默认，预留每车覆写） |
+| `SimulationSettings` | 耗时（每格/叉取/每段/每层）、耗电（每格/叉取）、充电速率、目标电量、上报间隔、故障注入（全局默认，可随布局版本发布） |
 
 ## 7. 业务流程与数据模型
 
@@ -359,6 +363,7 @@ TaskStep:  Pending ──► Dispatching ──► Accepted ──► Running �
 
 - 穿梭车卡片：状态徽标、电量进度条、实时坐标（如 `R1-C03-L2`）、充电状态
 - 「充电策略」配置弹窗（全局策略）
+- 「仿真参数」配置弹窗：分组展示移动耗时、耗电、充电、故障注入，保存后发布新布局版本，模拟器热重载
 - 监控大屏：穿梭车电量环、充电桩充电动画、低电量告警高亮
 
 ## 9. 非功能设计
