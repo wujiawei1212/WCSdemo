@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -22,6 +23,8 @@ public sealed class SimulatorHostedService : BackgroundService
     private readonly FaultInjector _faultInjector;
     private readonly ILogger<SimulatorHostedService> _logger;
     private int _layoutVersion;
+    private SimulatorLayout? _currentLayout;
+    private int[] _currentPorts = Array.Empty<int>();
 
     public SimulatorHostedService(
         IOptions<SimulatorOptions> options,
@@ -137,18 +140,44 @@ public sealed class SimulatorHostedService : BackgroundService
             return;
         }
 
-        var oldPorts = _registry.Ports.OrderBy(p => p).ToArray();
-        ApplyLayout(layout);
-        var newPorts = _registry.Ports.OrderBy(p => p).ToArray();
+        var previousLayout = _currentLayout;
+        var oldPorts = _currentPorts;
+        var newPorts = layout.Devices.Select(d => d.Port).Distinct().OrderBy(p => p).ToArray();
 
-        if (!oldPorts.SequenceEqual(newPorts))
+        if (oldPorts.SequenceEqual(newPorts))
         {
-            _logger.LogInformation("端口集合变化，重启监听器");
-            await _server.StopAsync();
-            await _server.StartAsync(newPorts);
+            ApplyLayout(layout);
+            _logger.LogInformation("布局与仿真参数已热重载，版本 {Version}", layout.Version);
+            return;
         }
 
-        _logger.LogInformation("布局与仿真参数已热重载，版本 {Version}", layout.Version);
+        _logger.LogInformation("端口集合变化，重启监听器");
+        await _server.StopAsync();
+        ApplyLayout(layout);
+
+        try
+        {
+            await _server.StartAsync(newPorts);
+            _logger.LogInformation("布局与仿真参数已热重载，版本 {Version}", layout.Version);
+        }
+        catch (Exception ex) when (ex is SocketException or IOException)
+        {
+            _logger.LogError(ex, "新端口 {Ports} 启动失败，回滚到版本 {Version}",
+                string.Join(", ", newPorts), previousLayout?.Version);
+
+            if (previousLayout is null)
+                throw;
+
+            ApplyLayout(previousLayout);
+            try
+            {
+                await _server.StartAsync(oldPorts);
+            }
+            catch (Exception rollbackEx) when (rollbackEx is SocketException or IOException)
+            {
+                _logger.LogCritical(rollbackEx, "回滚监听端口失败，模拟器当前无可用端口");
+            }
+        }
     }
 
     private void ApplyLayout(SimulatorLayout layout)
@@ -156,5 +185,7 @@ public sealed class SimulatorHostedService : BackgroundService
         _faultInjector.Update(layout.Simulation.FaultInjection);
         _registry.Replace(DeviceFactory.Create(layout, _faultInjector));
         _layoutVersion = layout.Version;
+        _currentLayout = layout;
+        _currentPorts = _registry.Ports.OrderBy(p => p).ToArray();
     }
 }

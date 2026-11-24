@@ -193,6 +193,32 @@ public class TcpServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task StartAsync_PortConflict_ThrowsAndAllowsRetry()
+    {
+        var blocker = new TcpListener(IPAddress.Loopback, 0);
+        blocker.Start();
+        var blockedPort = ((IPEndPoint)blocker.LocalEndpoint).Port;
+
+        var faultInjector = new FaultInjector(new FaultInjectionOptions { RandomFailureRate = 0 }, () => 1.0);
+        var device = new FakeDevice(faultInjector);
+        var registry = new DeviceRegistry();
+        registry.Replace(new Dictionary<string, DeviceBinding> { [device.DeviceId] = new(device, blockedPort) });
+
+        await using var server = new DeviceTcpServer(
+            NullLogger<DeviceTcpServer>.Instance,
+            registry,
+            Options.Create(new SimulatorOptions { ListenAddress = "127.0.0.1" }));
+
+        await Assert.ThrowsAsync<SocketException>(() => server.StartAsync([blockedPort]));
+        Assert.Empty(server.BoundPorts);
+
+        blocker.Stop();
+        await server.StartAsync([blockedPort]);
+        Assert.Equal(blockedPort, server.BoundPorts.Single());
+        await server.StopAsync();
+    }
+
+    [Fact]
     public async Task InvalidFrame_ClosesConnection()
     {
         await using var stream = await ConnectAsync();

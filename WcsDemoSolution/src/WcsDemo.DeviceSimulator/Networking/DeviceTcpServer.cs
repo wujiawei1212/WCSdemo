@@ -38,16 +38,32 @@ public sealed class DeviceTcpServer : IAsyncDisposable
         {
             _cts = new CancellationTokenSource();
             var address = IPAddress.Parse(_options.ListenAddress);
-            foreach (var port in ports.Distinct())
+            try
             {
-                var listener = new TcpListener(address, port);
-                listener.Start();
-                _listeners.Add(listener);
-                var actualPort = ((IPEndPoint)listener.LocalEndpoint).Port;
-                _acceptTasks.Add(AcceptLoopAsync(listener, actualPort, _cts.Token));
-                _logger.LogInformation("端口 {Port} 开始监听", actualPort);
+                foreach (var port in ports.Distinct())
+                {
+                    var listener = new TcpListener(address, port);
+                    listener.Start();
+                    _listeners.Add(listener);
+                    var actualPort = ((IPEndPoint)listener.LocalEndpoint).Port;
+                    _acceptTasks.Add(AcceptLoopAsync(listener, actualPort, _cts.Token));
+                    _logger.LogInformation("端口 {Port} 开始监听", actualPort);
+                }
+                BoundPorts = _listeners.Select(l => ((IPEndPoint)l.LocalEndpoint).Port).ToArray();
             }
-            BoundPorts = _listeners.Select(l => ((IPEndPoint)l.LocalEndpoint).Port).ToArray();
+            catch
+            {
+                // 启动失败时清理已绑定的监听器，保证可以重试或回滚
+                _cts.Cancel();
+                _cts.Dispose();
+                _cts = null;
+                foreach (var listener in _listeners)
+                    listener.Stop();
+                _listeners.Clear();
+                _acceptTasks.Clear();
+                BoundPorts = Array.Empty<int>();
+                throw;
+            }
         }
         return Task.CompletedTask;
     }
