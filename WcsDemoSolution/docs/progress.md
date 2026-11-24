@@ -7,7 +7,7 @@
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | 1 | 解决方案骨架 + 协议契约 | ✅ 完成（2026年11月23日，main `2ce6046`，已推送） |
-| 2 | 设备模拟器（三类设备、电量/充电、故障注入、TCP 服务、布局拉取与热重载） | ✅ 完成（2026年11月24日，分支 `phase-2-device-simulator` 最新提交） |
+| 2 | 设备模拟器（三类设备、电量/充电、故障注入、TCP 服务、布局拉取与热重载） | ✅ 完成（分支 `phase-2-device-simulator`，2026年11月24日；合并 `main` 后回填 hash） |
 | 3 | Domain + Infrastructure + 数据库迁移 | ⬜ 下一步 |
 | 4 | WMS 模块 + REST API + 认证 | ⬜ |
 | 5 | WCS 引擎 + 设备驱动 + SignalR | ⬜ |
@@ -17,14 +17,14 @@
 
 ## 当前状态（2026年11月24日）
 
-- 分支：`phase-2-device-simulator`（阶段 2 收尾提交；合并 `main` 后更新为 main HEAD）
+- 分支：`phase-2-device-simulator`（2026年11月24日；合并 `main` 后回填 hash）
 - 阶段 2 交付：
   - **契约层加固**：信封必填字段校验、枚举拒绝整数值、截断帧抛 `EndOfStreamException`、`Encode(null)` 守卫、分片流读取测试
   - **设备模拟器**：穿梭车（电量与充电桩）、输送线、提升机三类状态机，固定 tick 推进的耗时/耗电模型，故障注入
-  - **TCP 服务**：按设备端口监听（一机一端口），入站消息按 `DeviceId` 路由，状态与任务结果按端口广播，周期心跳
+  - **TCP 服务**：按设备端口监听（一机一端口），入站消息按 `DeviceId` 路由，状态与任务结果按端口广播，周期心跳；即时回执（TaskAccepted/TaskFailed、受理/清障后的 StatusReport）回给入站会话，Tick 产生的状态/结果按端口广播，一机一连接下二者等价
   - **布局与仿真参数**：本地 JSON 布局 + `simulation` 节，按 `version` 每 5 秒轮询热重载，端口集合变化时重启监听（启动失败回滚旧布局）
   - **示例布局**：4 台设备（SHUTTLE-01=5101、SHUTTLE-02=5102、CONVEYOR-01=5201、LIFT-01=5301）
-  - **测试**：Contracts 27 + DeviceSimulator 56 = 83 个用例全绿（含 2 个 loopback 端到端用例）
+  - **测试**：Contracts 27 + DeviceSimulator 58 = 85 个用例全绿（含 4 个 loopback 端到端用例，其中 2 个覆盖布局热重载与端口冲突回滚）
 - 阶段 2 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-24-wcs-wms-phase-2-device-simulator.md`
 - 下一步：生成阶段 3（Domain + Infrastructure + 数据库迁移）实施计划
 
@@ -32,8 +32,9 @@
 
 - **阶段 5 执行前确认**：驱动的关联键统一使用 `CorrelationId`、每台设备独立连接
 - **阶段 4**：仿真参数改为 API 下发并由设备管理页编辑；新增 `SimulationSettings` 表
+- **阶段 4**：接入 `ApiLayoutSource` 时，把布局 null 归一化下沉到 `DeviceFactory`/`LayoutValidator`；并考虑给布局 DTO 的 `deviceType` 等关键字段加必填校验（缺失当前会默认 `Shuttle`）
 
-阶段 1 技术债 1–6 已在阶段 2 偿还（契约加固与文档漂移修正）。
+阶段 1 技术债 1–5 与 6 的文档漂移已偿还（6 的阶段 1 计划 `Encode` 示例未改）。
 
 ## 关键裁决记录（阶段 1）
 

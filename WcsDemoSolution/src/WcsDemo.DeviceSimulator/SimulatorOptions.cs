@@ -26,6 +26,6 @@ public sealed class LayoutSourceOptions
     /// <summary>来源类型，当前仅支持 File。</summary>
     public string Type { get; set; } = "File";
 
-    /// <summary>布局 JSON 文件路径（相对路径以程序目录为基准）。</summary>
+    /// <summary>布局 JSON 文件路径（相对路径以内容根为基准；dotnet run 时为项目目录）。</summary>
     public string FilePath { get; set; } = "layout.json";
 }
