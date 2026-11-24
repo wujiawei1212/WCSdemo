@@ -10,4 +10,5 @@
   <Project Path="tests/WcsDemo.Wms.Tests/WcsDemo.Wms.Tests.csproj" />
   <Project Path="tests/WcsDemo.Wcs.Tests/WcsDemo.Wcs.Tests.csproj" />
   <Project Path="tests/WcsDemoWebApi.Tests/WcsDemoWebApi.Tests.csproj" />
+  <Project Path="tests/WcsDemo.DeviceSimulator.Tests/WcsDemo.DeviceSimulator.Tests.csproj" />
 </Solution>

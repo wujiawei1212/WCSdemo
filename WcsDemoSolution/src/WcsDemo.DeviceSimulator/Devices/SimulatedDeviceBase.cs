@@ -1,0 +1,164 @@
+using System.Text.Json;
+using WcsDemo.Contracts.Devices;
+using WcsDemo.DeviceSimulator.Layout;
+
+namespace WcsDemo.DeviceSimulator.Devices;
+
+/// <summary>
+/// 设备状态机基类：Idle → Busy → Idle，异常进入 Fault。
+/// 任务耗时通过 Tick 推进，耗电与位置变更在任务完成时一次性结算。
+/// </summary>
+public abstract class SimulatedDeviceBase : ISimulatedDevice
+{
+    private readonly FaultInjector _faultInjector;
+    private readonly object _gate = new();
+
+    private string? _activeStepId;
+    private TimeSpan _remaining;
+    private bool _willFail;
+    private string? _failureCode;
+    private Position? _pendingTarget;
+    private double _pendingBatteryCost;
+
+    protected SimulatedDeviceBase(DeviceSpec spec, SimulationParameters parameters, FaultInjector faultInjector)
+    {
+        DeviceId = spec.DeviceId;
+        DeviceType = spec.DeviceType;
+        CurrentPosition = new Position(spec.Row, spec.Column, spec.Layer);
+        Parameters = parameters;
+        _faultInjector = faultInjector;
+    }
+
+    public string DeviceId { get; }
+
+    public DeviceType DeviceType { get; }
+
+    public DeviceState State { get; protected set; } = DeviceState.Idle;
+
+    public Position CurrentPosition { get; protected set; }
+
+    protected SimulationParameters Parameters { get; }
+
+    public bool IsBusy
+    {
+        get
+        {
+            lock (_gate)
+                return _activeStepId is not null;
+        }
+    }
+
+    public DeviceCommandResult HandleCommand(string stepId, string command, JsonElement args)
+    {
+        lock (_gate)
+        {
+            if (State == DeviceState.Fault)
+                return DeviceCommandResult.Rejected("DEVICE_FAULT", "设备处于故障状态，请先清障");
+            if (_activeStepId is not null)
+                return DeviceCommandResult.Rejected("DEVICE_BUSY", "设备正在执行其他任务");
+
+            DeviceCommandPlan? plan;
+            try
+            {
+                plan = TryPlan(command, args);
+            }
+            catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or FormatException)
+            {
+                return DeviceCommandResult.Rejected("INVALID_ARGS", $"任务参数无效：{ex.Message}");
+            }
+
+            if (plan is null)
+                return DeviceCommandResult.Rejected("UNKNOWN_COMMAND", $"不支持的命令：{command}");
+
+            var fault = _faultInjector.Evaluate();
+            _willFail = fault != InjectedFault.None;
+            _failureCode = fault switch
+            {
+                InjectedFault.Random => "RANDOM_FAULT",
+                InjectedFault.Scheduled => "SCHEDULED_FAULT",
+                _ => null,
+            };
+            _activeStepId = stepId;
+            _remaining = plan.Duration;
+            _pendingTarget = plan.TargetPosition;
+            _pendingBatteryCost = plan.BatteryCost;
+
+            State = DeviceState.Busy;
+            OnCommandStarted();
+            return DeviceCommandResult.Ok;
+        }
+    }
+
+    public IReadOnlyList<DeviceEvent> Tick(TimeSpan delta)
+    {
+        lock (_gate)
+        {
+            var events = new List<DeviceEvent>();
+            OnTick(delta, events);
+
+            if (_activeStepId is null)
+                return events;
+
+            _remaining -= delta;
+            if (_remaining > TimeSpan.Zero)
+                return events;
+
+            var stepId = _activeStepId;
+            _activeStepId = null;
+            ApplyBatteryCost(_pendingBatteryCost);
+            if (_pendingTarget is not null)
+                CurrentPosition = _pendingTarget;
+            OnCommandFinished();
+
+            if (_willFail)
+            {
+                State = DeviceState.Fault;
+                events.Add(new TaskFailedEvent(DeviceId, stepId, _failureCode!, "模拟故障注入"));
+            }
+            else
+            {
+                State = DeviceState.Idle;
+                events.Add(new TaskCompletedEvent(DeviceId, stepId));
+            }
+
+            events.Add(new DeviceStatusChangedEvent(SnapshotCore()));
+            return events;
+        }
+    }
+
+    public DeviceStatus Snapshot()
+    {
+        lock (_gate)
+            return SnapshotCore();
+    }
+
+    public bool ClearFault()
+    {
+        lock (_gate)
+        {
+            if (State != DeviceState.Fault)
+                return false;
+
+            State = DeviceState.Idle;
+            return true;
+        }
+    }
+
+    /// <summary>解析命令并计算耗时、耗电与目标位置；不支持的命令返回 null。</summary>
+    protected abstract DeviceCommandPlan? TryPlan(string command, JsonElement args);
+
+    /// <summary>每步推进的附加逻辑（如充电），默认无操作。</summary>
+    protected virtual void OnTick(TimeSpan delta, List<DeviceEvent> events) { }
+
+    /// <summary>任务完成时扣减电量，默认无操作。</summary>
+    protected virtual void ApplyBatteryCost(double cost) { }
+
+    /// <summary>任务开始时的附加逻辑（如退出充电），默认无操作。</summary>
+    protected virtual void OnCommandStarted() { }
+
+    /// <summary>任务结束（成功或失败）时的附加逻辑，默认无操作。</summary>
+    protected virtual void OnCommandFinished() { }
+
+    protected virtual DeviceStatus SnapshotCore() =>
+        new(DeviceId, DeviceType, State, CurrentPosition);
+}
