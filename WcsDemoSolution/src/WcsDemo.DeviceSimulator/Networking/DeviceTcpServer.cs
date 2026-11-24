@@ -1,0 +1,141 @@
+using System.Net;
+using System.Net.Sockets;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using WcsDemo.Contracts.Protocol;
+using WcsDemo.Contracts.Protocol.Messages;
+using WcsDemo.DeviceSimulator.Devices;
+
+namespace WcsDemo.DeviceSimulator.Networking;
+
+/// <summary>按端口监听设备连接；入站消息按 DeviceId 路由到设备，出站消息按端口广播。</summary>
+public sealed class DeviceTcpServer : IAsyncDisposable
+{
+    private readonly ILogger<DeviceTcpServer> _logger;
+    private readonly IDeviceRegistry _devices;
+    private readonly SimulatorOptions _options;
+    private readonly object _gate = new();
+    private readonly List<TcpListener> _listeners = new();
+    private readonly List<ClientSession> _sessions = new();
+    private readonly List<Task> _acceptTasks = new();
+    private CancellationTokenSource? _cts;
+
+    public DeviceTcpServer(
+        ILogger<DeviceTcpServer> logger,
+        IDeviceRegistry devices,
+        IOptions<SimulatorOptions> options)
+    {
+        _logger = logger;
+        _devices = devices;
+        _options = options.Value;
+    }
+
+    public IReadOnlyList<int> BoundPorts { get; private set; } = Array.Empty<int>();
+
+    public Task StartAsync(IReadOnlyList<int> ports)
+    {
+        lock (_gate)
+        {
+            _cts = new CancellationTokenSource();
+            var address = IPAddress.Parse(_options.ListenAddress);
+            foreach (var port in ports.Distinct())
+            {
+                var listener = new TcpListener(address, port);
+                listener.Start();
+                _listeners.Add(listener);
+                var actualPort = ((IPEndPoint)listener.LocalEndpoint).Port;
+                _acceptTasks.Add(AcceptLoopAsync(listener, actualPort, _cts.Token));
+                _logger.LogInformation("端口 {Port} 开始监听", actualPort);
+            }
+            BoundPorts = _listeners.Select(l => ((IPEndPoint)l.LocalEndpoint).Port).ToArray();
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync()
+    {
+        List<Task> acceptTasks;
+        lock (_gate)
+        {
+            _cts?.Cancel();
+            _cts = null;
+            foreach (var listener in _listeners)
+                listener.Stop();
+            _listeners.Clear();
+            acceptTasks = _acceptTasks.ToList();
+            _acceptTasks.Clear();
+            _sessions.Clear();
+            BoundPorts = Array.Empty<int>();
+        }
+        return Task.WhenAll(acceptTasks);
+    }
+
+    /// <summary>向指定端口上的所有会话发送消息。</summary>
+    public void SendToPort(int port, Envelope envelope)
+    {
+        ClientSession[] targets;
+        lock (_gate)
+            targets = _sessions.Where(s => s.Port == port).ToArray();
+
+        foreach (var session in targets)
+            session.Enqueue(envelope);
+    }
+
+    /// <summary>向所有会话发送心跳。</summary>
+    public void BroadcastHeartbeat()
+    {
+        ClientSession[] targets;
+        lock (_gate)
+            targets = _sessions.ToArray();
+
+        var heartbeat = Envelope.Create(MessageType.Heartbeat, "SIMULATOR", new HeartbeatPayload());
+        foreach (var session in targets)
+            session.Enqueue(heartbeat);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await StopAsync();
+        _cts?.Dispose();
+    }
+
+    private async Task AcceptLoopAsync(TcpListener listener, int port, CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            TcpClient client;
+            try
+            {
+                client = await listener.AcceptTcpClientAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+            catch (SocketException ex)
+            {
+                _logger.LogWarning(ex, "端口 {Port} 接受连接失败", port);
+                continue;
+            }
+
+            _logger.LogInformation("端口 {Port} 接受连接：{Remote}", port, client.Client.RemoteEndPoint);
+            client.NoDelay = true;
+
+            var session = new ClientSession(client, port, _devices, _logger, RemoveSession);
+            lock (_gate)
+                _sessions.Add(session);
+
+            _ = session.RunAsync(cancellationToken);
+        }
+    }
+
+    private void RemoveSession(ClientSession session)
+    {
+        lock (_gate)
+            _sessions.Remove(session);
+    }
+}
