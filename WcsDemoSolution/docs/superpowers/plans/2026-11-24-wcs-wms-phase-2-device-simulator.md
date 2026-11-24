@@ -1784,6 +1784,84 @@ public class FileLayoutSourceTests : IDisposable
     }
 
     [Fact]
+    public async Task LoadAsync_NullChargingStations_NormalizesToEmpty()
+    {
+        const string json = """
+            {
+              "version": 1,
+              "warehouse": { "rows": 1, "columns": 5, "layers": 2 },
+              "devices": [ { "deviceId": "LIFT-01", "deviceType": "Lift", "port": 5301 } ],
+              "chargingStations": null
+            }
+            """;
+        await File.WriteAllTextAsync(_path, json);
+        var source = new FileLayoutSource(_path);
+
+        var layout = await source.LoadAsync();
+
+        Assert.NotNull(layout!.ChargingStations);
+        Assert.Empty(layout.ChargingStations);
+    }
+
+    [Fact]
+    public async Task LoadAsync_NullSimulation_NormalizesToDefaults()
+    {
+        const string json = """
+            {
+              "version": 1,
+              "warehouse": { "rows": 1, "columns": 5, "layers": 2 },
+              "devices": [ { "deviceId": "LIFT-01", "deviceType": "Lift", "port": 5301 } ],
+              "chargingStations": [],
+              "simulation": null
+            }
+            """;
+        await File.WriteAllTextAsync(_path, json);
+        var source = new FileLayoutSource(_path);
+
+        var layout = await source.LoadAsync();
+
+        Assert.Equal(1.0, layout!.Simulation.TravelSecondsPerCell);
+        Assert.NotNull(layout.Simulation.FaultInjection);
+    }
+
+    [Fact]
+    public async Task LoadAsync_NullFaultInjection_NormalizesToDefaults()
+    {
+        const string json = """
+            {
+              "version": 1,
+              "warehouse": { "rows": 1, "columns": 5, "layers": 2 },
+              "devices": [ { "deviceId": "LIFT-01", "deviceType": "Lift", "port": 5301 } ],
+              "chargingStations": [],
+              "simulation": { "faultInjection": null }
+            }
+            """;
+        await File.WriteAllTextAsync(_path, json);
+        var source = new FileLayoutSource(_path);
+
+        var layout = await source.LoadAsync();
+
+        Assert.Equal(0.01, layout!.Simulation.FaultInjection.RandomFailureRate);
+    }
+
+    [Fact]
+    public async Task LoadAsync_NullDeviceEntry_Throws()
+    {
+        const string json = """
+            {
+              "version": 1,
+              "warehouse": { "rows": 1, "columns": 5, "layers": 2 },
+              "devices": [ null ],
+              "chargingStations": []
+            }
+            """;
+        await File.WriteAllTextAsync(_path, json);
+        var source = new FileLayoutSource(_path);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => source.LoadAsync());
+    }
+
+    [Fact]
     public async Task LoadAsync_MissingFile_ReturnsNull()
     {
         var source = new FileLayoutSource(_path);
@@ -1857,8 +1935,10 @@ public class DeviceRegistryTests
             new DeviceSpec("SHUTTLE-02", Contracts.Devices.DeviceType.Shuttle, 5102, Row: 2),
             new DeviceSpec("LIFT-01", Contracts.Devices.DeviceType.Lift, 5301),
         ],
-        ChargingStations: [new ChargingStationSpec(1, 10)],
-        Simulation: new SimulationParameters { TravelSecondsPerCell = 0.5 });
+        ChargingStations: [new ChargingStationSpec(1, 10)])
+    {
+        Simulation = new SimulationParameters { TravelSecondsPerCell = 0.5 },
+    };
 
     private static FaultInjector NoFaults() =>
         new(new FaultInjectionOptions { RandomFailureRate = 0 }, () => 1.0);
@@ -1986,6 +2066,8 @@ public static class LayoutValidator
         var usedPorts = new HashSet<int>();
         foreach (var device in layout.Devices)
         {
+            if (device is null)
+                throw new InvalidDataException("设备清单包含空条目");
             if (string.IsNullOrWhiteSpace(device.DeviceId))
                 throw new InvalidDataException("设备编号不能为空");
             if (!deviceIds.Add(device.DeviceId))
@@ -2001,6 +2083,8 @@ public static class LayoutValidator
         var stationLayers = new HashSet<int>();
         foreach (var station in layout.ChargingStations ?? Array.Empty<ChargingStationSpec>())
         {
+            if (station is null)
+                throw new InvalidDataException("充电桩清单包含空条目");
             if (station.Layer < 1 || station.Layer > warehouse.Layers)
                 throw new InvalidDataException($"充电桩层号越界：{station.Layer}");
             if (station.Column < 1 || station.Column > warehouse.Columns)
@@ -2014,6 +2098,9 @@ public static class LayoutValidator
 
     private static void ValidateParameters(SimulationParameters parameters)
     {
+        if (parameters.FaultInjection is null)
+            throw new InvalidDataException("faultInjection 不能为 null");
+
         if (parameters.TravelSecondsPerCell <= 0)
             throw new InvalidDataException("TravelSecondsPerCell 必须大于 0");
         if (parameters.ForkSecondsPerOperation < 0)
@@ -2058,7 +2145,7 @@ using System.Text.Json;
 
 namespace WcsDemo.DeviceSimulator.Layout;
 
-/// <summary>从本地 JSON 文件读取布局与仿真参数。</summary>
+/// <summary>从本地 JSON 文件读取布局与仿真参数。null 视为缺失：充电桩缺省为空列表，仿真参数缺省为默认值。</summary>
 public sealed class FileLayoutSource(string filePath) : ILayoutSource
 {
     public async Task<SimulatorLayout?> LoadAsync(CancellationToken cancellationToken = default)
@@ -2070,6 +2157,19 @@ public sealed class FileLayoutSource(string filePath) : ILayoutSource
         var layout = await JsonSerializer.DeserializeAsync<SimulatorLayout>(stream, LayoutJson.Options, cancellationToken);
         if (layout is null)
             throw new InvalidDataException("布局文件内容为空");
+
+        layout = layout with
+        {
+            ChargingStations = layout.ChargingStations ?? Array.Empty<ChargingStationSpec>(),
+            Simulation = layout.Simulation ?? new SimulationParameters(),
+        };
+        if (layout.Simulation.FaultInjection is null)
+        {
+            layout = layout with
+            {
+                Simulation = layout.Simulation with { FaultInjection = new FaultInjectionOptions() },
+            };
+        }
 
         LayoutValidator.Validate(layout);
         return layout;
