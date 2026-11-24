@@ -52,7 +52,7 @@ public sealed class ClientSession : IAsyncDisposable
             await Task.WhenAll(readTask, writeTask);
         }
         catch (Exception ex) when (ex is OperationCanceledException or IOException
-            or EndOfStreamException or InvalidDataException or ObjectDisposedException)
+            or EndOfStreamException or InvalidDataException or JsonException or ObjectDisposedException)
         {
             _logger.LogInformation("会话 {Remote} 结束：{Reason}", RemoteEndPoint, ex.Message);
         }
@@ -119,7 +119,18 @@ public sealed class ClientSession : IAsyncDisposable
 
     private void HandleTaskRequest(Envelope envelope)
     {
-        var request = envelope.Payload.Deserialize<TaskRequestPayload>(ProtocolJson.Options);
+        TaskRequestPayload? request;
+        try
+        {
+            request = envelope.Payload.Deserialize<TaskRequestPayload>(ProtocolJson.Options);
+        }
+        catch (JsonException ex)
+        {
+            _logger.LogWarning(ex, "TaskRequest 载荷无法解析：{DeviceId}", envelope.DeviceId);
+            EnqueueFailure(envelope, "INVALID_PAYLOAD", "TaskRequest 载荷无法解析");
+            return;
+        }
+
         if (request is null)
         {
             EnqueueFailure(envelope, "INVALID_PAYLOAD", "TaskRequest 载荷无法解析");

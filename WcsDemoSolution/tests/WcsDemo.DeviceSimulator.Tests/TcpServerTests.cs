@@ -104,6 +104,38 @@ public class TcpServerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TaskRequest_NonObjectPayload_ReturnsInvalidPayload()
+    {
+        await using var stream = await ConnectAsync();
+
+        await SendAsync(stream, Envelope.Create(
+            MessageType.TaskRequest, "FAKE-01",
+            "not-an-object",
+            correlationId: "step-1"));
+
+        var failed = await ReadUntilAsync(stream, MessageType.TaskFailed, TimeSpan.FromSeconds(5));
+        Assert.Equal("INVALID_PAYLOAD", failed.Payload.GetProperty("errorCode").GetString());
+    }
+
+    [Fact]
+    public async Task InvalidJsonFrame_ClosesConnection()
+    {
+        await using var stream = await ConnectAsync();
+
+        var body = System.Text.Encoding.UTF8.GetBytes("not-json");
+        var frame = new byte[4 + body.Length];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(frame, body.Length);
+        body.CopyTo(frame, 4);
+        await stream.WriteAsync(frame);
+        await stream.FlushAsync();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var buffer = new byte[1];
+        var read = await stream.ReadAsync(buffer, cts.Token);
+        Assert.Equal(0, read);
+    }
+
+    [Fact]
     public async Task TaskRequest_UnknownDevice_ReturnsTaskFailed()
     {
         await using var stream = await ConnectAsync();
