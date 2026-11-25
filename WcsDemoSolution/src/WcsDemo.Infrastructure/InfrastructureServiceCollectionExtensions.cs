@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using WcsDemo.Domain.Common;
+using WcsDemo.Domain.Wms.Repositories;
 using WcsDemo.Infrastructure.Persistence;
+using WcsDemo.Infrastructure.Persistence.Repositories;
 
 namespace WcsDemo.Infrastructure;
 
@@ -18,6 +20,13 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddDbContext<WcsDbContext>(options =>
             options.UseMySql(connectionString, WcsDbContextFactory.ServerVersion));
         services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<WcsDbContext>());
+        services.AddScoped<IItemRepository, ItemRepository>();
+        services.AddScoped<ILocationRepository, LocationRepository>();
+        services.AddScoped<IContainerRepository, ContainerRepository>();
+        services.AddScoped<IInventoryTransactionRepository, InventoryTransactionRepository>();
+        services.AddScoped<IMoveOrderRepository, MoveOrderRepository>();
+        services.AddScoped<IInboundOrderRepository, InboundOrderRepository>();
+        services.AddScoped<IOutboundOrderRepository, OutboundOrderRepository>();
 
         return services;
     }
