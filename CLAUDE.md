@@ -10,7 +10,7 @@
 
 - 后端：.NET 10 / ASP.NET Core Web API，模块化单体（WMS / WCS / Devices 模块隔离）
 - 前端：Vue 3 + Vite + TypeScript + Element Plus + Pinia + Konva.js（2D 建模画布）
-- 数据库：MySQL 8 + EF Core（Pomelo 提供程序），复杂查询补 Dapper
+- 数据库：MySQL 8 + EF Core 9（9.0.23）+ Pomelo 9.0.0（因 Pomelo 尚未支持 EF Core 10），复杂查询补 Dapper
 - 设备模拟：独立进程 `WcsDemo.DeviceSimulator`，TCP 自定义协议（4 字节长度前缀 + JSON 信封）
 - 实时推送：SignalR；认证：ASP.NET Core Identity + JWT；日志：Serilog
 - 设备：四向穿梭车（网格四向移动，含电量与充电策略，每层 1 个充电桩）、输送线、提升机（默认 2 台）
@@ -25,10 +25,9 @@
 
 ## 当前阶段（2026年11月25日）
 
-阶段 1（解决方案骨架 + 协议契约）、阶段 2（设备模拟器基础）与阶段 2.5（模拟器与协议扩展）已完成并提交 `main`（阶段 2.5 提交点 `92f2a69`），107 个测试全绿。
-阶段 2.5 交付：四向网格与 `GridMap`/布局校验、载货状态与命令拒绝、多提升机轿厢与受理时预留、事件按 `DeviceId` 路由、网格化示例布局与车乘提升机/分段移动端到端用例。
-2026年11月25日完成设计修订：四向穿梭车网格模型、多车路径预约与碰撞避免（设计文档 5.8）、移库/清障、多提升机、充满离桩。
-下一步：生成阶段 3（Domain + Infrastructure + 数据库迁移）实施计划；当前约定暂不开始编码。
+阶段 1（解决方案骨架 + 协议契约）、阶段 2（设备模拟器基础）、阶段 2.5（模拟器与协议扩展）与阶段 3（Domain + Infrastructure + 数据库迁移）已完成并提交 `main`（阶段 3 代码交付提交点 `7472d07`），235 个测试全绿。
+阶段 3 交付：领域实体与状态机、23 张表 EF 映射、WMS/WCS/布局/系统仓储、EF Core InMemory 仓储单测、`InitialCreate` 迁移、WebApi DI 接线（启动时不连接数据库）。
+下一步：生成阶段 4（WMS 模块 + REST API + 认证）实施计划；当前约定暂不开始编码。
 
 **进度、延后技术债与关键裁决见 `WcsDemoSolution/docs/progress.md`（每个阶段收尾时更新）。**
 

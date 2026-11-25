@@ -9,7 +9,7 @@
 | 1 | 解决方案骨架 + 协议契约 | ✅ 完成（2026年11月23日，main `2ce6046`，已推送） |
 | 2 | 设备模拟器基础（三类设备、电量/充电、故障注入、TCP 服务、布局拉取与热重载） | ✅ 完成（2026年11月24日，main `f417bea`） |
 | 2.5 | 模拟器与协议扩展（四向网格移动、载货状态、多提升机轿厢/井道、进出提升机、桩位/缓冲位/井道口、分段移动、充满离桩） | ✅ 完成（2026年11月25日，main `92f2a69`，测试 Contracts 29 + DeviceSimulator 78 = 107） |
-| 3 | Domain + Infrastructure + 数据库迁移（移库/清障任务模型、载货/暂存、父子任务、网格快照） | ⬜ |
+| 3 | Domain + Infrastructure + 数据库迁移（移库/清障任务模型、载货/暂存、父子任务、网格快照） | ✅ 完成（2026年11月25日，代码交付 main `7472d07`，测试 235） |
 | 4 | WMS 模块 + REST API + 认证（移库业务、清障编排、可达性分配） | ⬜ |
 | 5 | WCS 引擎 + 路径预约 + 设备驱动 + SignalR | ⬜ |
 | 6 | 前端脚手架 + 登录 + 仓库建模器画布（网格类型/联通绘制、特殊格、多提升机） | ⬜ |
@@ -18,19 +18,19 @@
 
 ## 当前状态（2026年11月25日）
 
-- 分支：`main`（阶段 2.5 提交点 `92f2a69`；阶段 2 合并点 `f417bea` 此前已推送 GitHub）
-- **2026年11月25日设计修订**：四向穿梭车网格模型、多车路径预约与碰撞避免（设计文档 5.8）、移库/清障、多提升机、充满离桩
-- **阶段 2.5 已完成**，交付要点：
-  - **四向网格与布局校验**：`GridMap`/`GridMapBuilder`（兼容无 `grid` 的旧布局）；`LayoutValidator` 校验设备/端口/参数，网格侧校验特殊格、双向对称联通、库位可达性及井道口与提升机双向一一对应
-  - **载货状态与命令拒绝**：`IsLoaded` 随 `Fetch`/`Store` 切换；非法命令（轿厢内非 `ExitHoist`、跨层移动、目标不可达、提升机忙或不在井道口）以 `CommandRejectedException` 拒绝
-  - **多提升机轿厢**：每台提升机独立轿厢与井道，穿梭车受理 `EnterHoist` 时原子预留轿厢，失败释放，绑定后转为已载
-  - **事件按 `DeviceId` 路由**：提升机移动产生的穿梭车状态事件发往穿梭车端口，不再依赖当前 tick 的设备上下文
-  - **示例布局与端到端用例**：3×4×2 网格化示例布局（2 车 + 1 输送线 + 2 提升机，每层 1 个桩位、每台提升机每层有井道口），覆盖车乘提升机与分段移动的端到端用例
-  - **兼容模式充电桩**：兼容模式（无 `grid`）下桩位按列覆盖所有排，保留旧布局“各排共用桩位”的语义
-  - **测试**：Contracts 29 + DeviceSimulator 78 = 107 个用例全绿，0 失败
-- **下一步**：生成阶段 3（Domain + Infrastructure + 数据库迁移）实施计划；当前约定暂不开始编码
+- 分支：`main`（阶段 3 代码交付提交点 `7472d07`，文档收尾提交紧随其后）
+- **阶段 3 已完成**（2026年11月25日，测试 235 全绿），交付要点：
+  - **领域实体与状态机**：Domain 层覆盖库存/容器/订单/任务与步骤（含父子任务）/移库/设备状态/布局/系统设置等聚合物，状态迁移只经实体方法，非法迁移抛 `DomainException`
+  - **23 张表 EF 映射**：`WcsDbContext` 的 23 个 `DbSet` 与实体一一对应；枚举统一按字符串 `varchar(32)` 存储（`GridDirection` 位掩码例外，按 `int` 存储）；JSON 列 `longtext`、时间 `datetime(6)`，唯一索引与外键删除行为按计划
+  - **仓储**：WMS、WCS、布局与系统仓储接口位于 Domain、EF Core 实现位于 Infrastructure（不暴露 `IQueryable`；`DeviceStateSnapshot.UpsertAsync` 为先查后改）
+  - **仓储单测**：基于 EF Core InMemory，覆盖 WMS/WCS/布局/系统仓储
+  - **`InitialCreate` 迁移**：由设计时工厂生成，含 Designer 与模型快照，覆盖全部 23 张表
+  - **WebApi DI 接线**：注册 Infrastructure 数据访问，但不在启动时连接数据库
+  - **测试**：Contracts 29 + DeviceSimulator 78 + Domain 104 + Infrastructure 24 = 235 个用例全绿，0 失败；Wms/Wcs/WebApi 测试项目暂为空
+- **下一步**：生成阶段 4（WMS 模块 + REST API + 认证）实施计划；当前约定暂不开始编码
 - 阶段 2 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-24-wcs-wms-phase-2-device-simulator.md`
 - 阶段 2.5 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-25-wcs-wms-phase-2-5-simulator-extension.md`（已完成）
+- 阶段 3 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-25-wcs-wms-phase-3-domain-infrastructure.md`（已完成）
 
 ## 待办 / 已延后的技术债
 
@@ -41,6 +41,16 @@
   - `SimulationWorld._devices` 只写不读
   - 帧/网格 JSON 经 `FileLayoutSource` 的端到端反序列化仅由端到端用例覆盖
   - 从仓库根运行模拟器找不到 `layout.json`（既有相对路径配置）
+- **阶段 3 新增**：
+  - EF Core 9.0.23 + Pomelo 9.0.0；Pomelo 支持 EF Core 10 后再升级（升级时同步重建迁移）
+  - 未加行版本/乐观锁（阶段 5 单调度循环期评估）
+  - 仓储单测使用 EF Core InMemory，尚无 MySQL 真实集成测试（阶段 8 Docker）
+  - 未单列 `Hoists` 表（提升机由 `DeviceInstances` Kind=Lift + `GridCells` HoistAccess 表达，见裁决 2）
+  - Identity 用户/角色表延后到阶段 4
+  - 迁移未在启动时自动执行（阶段 8 统一初始化）
+  - `MigrationTests.CreateScript_ContainsAllTables` 基于当前模型生成脚本，不校验迁移文件本身；后续补基于迁移的断言
+  - 既有构建告警 NU1902（MySqlConnector）与 MSB3277（EF Relational 版本冲突），后续升级 Pomelo 时一并处理
+  - 仓储单测若干覆盖不足（Include 测试复用同一 DbContext、TaskEvents 排序未断言、TaskStep/TaskEvent 未插父任务、`ListQueuedAsync` 过滤未覆盖、WebApi DI 未断言新仓储）
 - **阶段 5 执行前确认**：驱动的关联键统一使用 `CorrelationId`、每台设备独立连接
 - **阶段 4**：仿真参数改为 API 下发并由设备管理页编辑；新增 `SimulationSettings` 表
 - **阶段 4**：接入 `ApiLayoutSource` 时，把布局 null 归一化下沉到 `DeviceFactory`/`LayoutValidator`；并考虑给布局 DTO 的 `deviceType` 等关键字段加必填校验（缺失当前会默认 `Shuttle`）
@@ -89,9 +99,20 @@
   - 兼容模式（无 `grid` 的旧布局）需要钳制边界联通，去掉指向网格外的方向。
   - `GridConnection` 方向掩码映射改为显式逐位转换；计划代码中的 `HasFlag(GridDirection)` 不合法（`GridDirection` 是单值枚举，不是位标志）。
 
+## 关键裁决记录（阶段 3）
+
+1. **EF Core 版本回退**：采用 EF Core 9.0.23 + Pomelo 9.0.0（Pomelo 尚不支持 EF Core 10），在 net10.0 上运行。
+2. **Hoists 表合并**：不单列 `Hoists` 表；提升机由 `DeviceInstances`（Kind=Lift）+ `GridCells`（HoistAccess）表达。
+3. **枚举字符串存储**：枚举统一存为字符串、长度 `varchar(32)`（计划正文 Task 8/9 代码块曾写 16，执行时按 Global Constraints 统一为 32）。
+4. **`GridDirection` 例外**：`[Flags]` 位掩码以 `int` 存储，不转字符串。
+5. **`DeviceKind` 与 `DeviceType` 分离**：`WcsDemo.Domain.Layout.DeviceKind` 与 TCP 契约的 `DeviceType` 是两套类型；R-D1：`DeviceKind` 在 Task 5 提前创建。
+6. **跨聚合松散引用**：`Container.LocationId/StagingLocationId/OriginalLocationId/StagedByTaskId`、`MoveOrderLine.ContainerId/SourceLocationId/TargetLocationId`、`OutboundOrderLine.SourceLocationId`、`InventoryTransaction.*LocationId` 仅有索引，无数据库外键；引用完整性由业务层保证（后续阶段评估是否补 FK）。
+7. **设备状态快照并发**：`DeviceStateSnapshot.UpsertAsync` 为“先查后改”，同一设备并发写入无重试（本阶段不加乐观锁）。
+8. **计划缺陷修正**：`TaskStep` 构造参数 `argsJson` 的空字符串也视为非法（测试要求），实现由 `is null` 改为 `IsNullOrWhiteSpace`。
+
 ## 新会话启动清单
 
 1. `CLAUDE.md`（自动加载，含项目定位、技术栈、约定）
 2. 设计文档：`WcsDemoSolution/docs/superpowers/specs/2026-11-23-wcs-wms-design.md`（方案事实来源；多车调度见 5.8）
 3. 本文件：确认当前阶段、待办与裁决
-4. 下一阶段计划文件（阶段 3 计划生成后）→ 开始执行
+4. 下一阶段计划文件（阶段 4 计划待生成）→ 生成后开始执行
