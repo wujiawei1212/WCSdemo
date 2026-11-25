@@ -25,7 +25,7 @@ public sealed class LocationConfiguration : IEntityTypeConfiguration<Location>
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Code).HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.Code).IsUnique();
-        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.Status);
     }
 }
@@ -38,7 +38,7 @@ public sealed class ContainerConfiguration : IEntityTypeConfiguration<Container>
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Barcode).HasMaxLength(64).IsRequired();
         builder.HasIndex(x => x.Barcode).IsUnique();
-        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.Status);
         builder.HasIndex(x => x.LocationId);
         builder.HasIndex(x => x.StagingLocationId);
@@ -56,7 +56,7 @@ public sealed class InventoryTransactionConfiguration : IEntityTypeConfiguration
     {
         builder.ToTable("InventoryTransactions");
         builder.HasKey(x => x.Id);
-        builder.Property(x => x.Type).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(x => x.Type).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.Property(x => x.OrderNo).HasMaxLength(32);
         builder.Property(x => x.OccurredAt).HasColumnType(DbTypes.Timestamp).IsRequired();
         builder.HasIndex(x => x.OccurredAt);

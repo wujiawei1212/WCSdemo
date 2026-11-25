@@ -12,7 +12,7 @@ public sealed class MoveOrderConfiguration : IEntityTypeConfiguration<MoveOrder>
         builder.HasKey(x => x.Id);
         builder.Property(x => x.OrderNo).HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.OrderNo).IsUnique();
-        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.Status);
         builder.HasIndex(x => x.ParentTaskId);
         builder.HasMany(x => x.Lines)

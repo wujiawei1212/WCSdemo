@@ -12,7 +12,7 @@ public sealed class InboundOrderConfiguration : IEntityTypeConfiguration<Inbound
         builder.HasKey(x => x.Id);
         builder.Property(x => x.OrderNo).HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.OrderNo).IsUnique();
-        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.Status);
         builder.HasMany(x => x.Lines)
             .WithOne()
@@ -44,7 +44,7 @@ public sealed class OutboundOrderConfiguration : IEntityTypeConfiguration<Outbou
         builder.HasKey(x => x.Id);
         builder.Property(x => x.OrderNo).HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.OrderNo).IsUnique();
-        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.Status);
         builder.HasMany(x => x.Lines)
             .WithOne()
