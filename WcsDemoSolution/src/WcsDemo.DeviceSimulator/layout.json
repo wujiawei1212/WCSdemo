@@ -1,19 +1,44 @@
 {
   "version": 1,
-  "warehouse": { "rows": 2, "columns": 10, "layers": 5 },
+  "warehouse": { "rows": 3, "columns": 4, "layers": 2 },
+  "grid": {
+    "defaultType": "Location",
+    "defaultConnectivity": ["East", "West"],
+    "cells": [
+      { "layer": 1, "row": 1, "column": 1, "type": "HoistAccess", "connectivity": ["East", "South"] },
+      { "layer": 1, "row": 1, "column": 2, "type": "Aisle", "connectivity": ["East", "South", "West"] },
+      { "layer": 1, "row": 1, "column": 3, "type": "ChargingStation", "connectivity": ["East", "South", "West"] },
+      { "layer": 1, "row": 1, "column": 4, "type": "HoistAccess", "connectivity": ["South", "West"] },
+      { "layer": 1, "row": 2, "column": 1, "type": "Location", "connectivity": ["North", "East", "South"] },
+      { "layer": 1, "row": 2, "column": 2, "type": "Location", "connectivity": ["North", "East", "South", "West"] },
+      { "layer": 1, "row": 2, "column": 3, "type": "Location", "connectivity": ["North", "East", "South", "West"] },
+      { "layer": 1, "row": 2, "column": 4, "type": "Location", "connectivity": ["North", "South", "West"] },
+      { "layer": 1, "row": 3, "column": 1, "type": "Aisle", "connectivity": ["North", "East"] },
+      { "layer": 1, "row": 3, "column": 2, "type": "Aisle", "connectivity": ["North", "East", "West"] },
+      { "layer": 1, "row": 3, "column": 3, "type": "Buffer", "connectivity": ["North", "East", "West"] },
+      { "layer": 1, "row": 3, "column": 4, "type": "Aisle", "connectivity": ["North", "West"] },
+      { "layer": 2, "row": 1, "column": 1, "type": "HoistAccess", "connectivity": ["East", "South"] },
+      { "layer": 2, "row": 1, "column": 2, "type": "Aisle", "connectivity": ["East", "South", "West"] },
+      { "layer": 2, "row": 1, "column": 3, "type": "ChargingStation", "connectivity": ["East", "South", "West"] },
+      { "layer": 2, "row": 1, "column": 4, "type": "HoistAccess", "connectivity": ["South", "West"] },
+      { "layer": 2, "row": 2, "column": 1, "type": "Location", "connectivity": ["North", "East", "South"] },
+      { "layer": 2, "row": 2, "column": 2, "type": "Location", "connectivity": ["North", "East", "South", "West"] },
+      { "layer": 2, "row": 2, "column": 3, "type": "Location", "connectivity": ["North", "East", "South", "West"] },
+      { "layer": 2, "row": 2, "column": 4, "type": "Location", "connectivity": ["North", "South", "West"] },
+      { "layer": 2, "row": 3, "column": 1, "type": "Aisle", "connectivity": ["North", "East"] },
+      { "layer": 2, "row": 3, "column": 2, "type": "Aisle", "connectivity": ["North", "East", "West"] },
+      { "layer": 2, "row": 3, "column": 3, "type": "Buffer", "connectivity": ["North", "East", "West"] },
+      { "layer": 2, "row": 3, "column": 4, "type": "Aisle", "connectivity": ["North", "West"] }
+    ]
+  },
   "devices": [
-    { "deviceId": "SHUTTLE-01", "deviceType": "Shuttle", "port": 5101, "row": 1, "column": 1, "layer": 1, "initialBattery": 80 },
-    { "deviceId": "SHUTTLE-02", "deviceType": "Shuttle", "port": 5102, "row": 2, "column": 1, "layer": 1, "initialBattery": 80 },
+    { "deviceId": "SHUTTLE-01", "deviceType": "Shuttle", "port": 5101, "row": 2, "column": 1, "layer": 1, "initialBattery": 80 },
+    { "deviceId": "SHUTTLE-02", "deviceType": "Shuttle", "port": 5102, "row": 2, "column": 4, "layer": 1, "initialBattery": 80 },
     { "deviceId": "CONVEYOR-01", "deviceType": "Conveyor", "port": 5201 },
-    { "deviceId": "LIFT-01", "deviceType": "Lift", "port": 5301 }
+    { "deviceId": "LIFT-01", "deviceType": "Lift", "port": 5301, "row": 1, "column": 1, "layer": 1 },
+    { "deviceId": "LIFT-02", "deviceType": "Lift", "port": 5302, "row": 1, "column": 4, "layer": 1 }
   ],
-  "chargingStations": [
-    { "layer": 1, "column": 10 },
-    { "layer": 2, "column": 10 },
-    { "layer": 3, "column": 10 },
-    { "layer": 4, "column": 10 },
-    { "layer": 5, "column": 10 }
-  ],
+  "chargingStations": [],
   "simulation": {
     "travelSecondsPerCell": 1.0,
     "forkSecondsPerOperation": 2.0,
