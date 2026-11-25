@@ -20,7 +20,7 @@ public static class DeviceFactory
             {
                 DeviceType.Shuttle => new ShuttleSimulator(spec, grid, parameters, faultInjector, world),
                 DeviceType.Conveyor => new ConveyorSimulator(spec, parameters, faultInjector),
-                DeviceType.Lift => new LiftSimulator(spec, parameters, faultInjector),
+                DeviceType.Lift => new LiftSimulator(spec, parameters, faultInjector, world),
                 _ => throw new InvalidDataException($"不支持的设备类型：{spec.DeviceType}"),
             };
             world.Register(device);

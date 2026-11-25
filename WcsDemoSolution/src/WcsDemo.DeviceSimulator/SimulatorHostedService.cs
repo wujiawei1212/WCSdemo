@@ -64,9 +64,8 @@ public sealed class SimulatorHostedService : BackgroundService
         {
             foreach (var device in _registry.All)
             {
-                var events = device.Tick(tick);
-                if (events.Count > 0)
-                    Dispatch(device.DeviceId, events);
+                foreach (var deviceEvent in device.Tick(tick))
+                    Dispatch(deviceEvent);
             }
 
             sinceHeartbeat += tick;
@@ -91,31 +90,29 @@ public sealed class SimulatorHostedService : BackgroundService
         await _server.StopAsync();
     }
 
-    private void Dispatch(string deviceId, IReadOnlyList<DeviceEvent> events)
+    /// <summary>按事件自身的设备标识路由：提升机移动后上报的穿梭车状态须发往穿梭车端口。</summary>
+    private void Dispatch(DeviceEvent deviceEvent)
     {
-        var binding = _registry.FindBinding(deviceId);
+        var binding = _registry.FindBinding(deviceEvent.DeviceId);
         if (binding is null)
             return;
 
-        foreach (var deviceEvent in events)
+        var envelope = deviceEvent switch
         {
-            var envelope = deviceEvent switch
-            {
-                TaskCompletedEvent completed => Envelope.Create(
-                    MessageType.TaskCompleted, deviceId,
-                    new TaskCompletedPayload(completed.StepId), completed.StepId),
-                TaskFailedEvent failed => Envelope.Create(
-                    MessageType.TaskFailed, deviceId,
-                    new TaskFailedPayload(failed.StepId, failed.ErrorCode, failed.Message), failed.StepId),
-                DeviceStatusChangedEvent status => Envelope.Create(
-                    MessageType.StatusReport, deviceId,
-                    new StatusReportPayload(status.Status)),
-                _ => null,
-            };
+            TaskCompletedEvent completed => Envelope.Create(
+                MessageType.TaskCompleted, completed.DeviceId,
+                new TaskCompletedPayload(completed.StepId), completed.StepId),
+            TaskFailedEvent failed => Envelope.Create(
+                MessageType.TaskFailed, failed.DeviceId,
+                new TaskFailedPayload(failed.StepId, failed.ErrorCode, failed.Message), failed.StepId),
+            DeviceStatusChangedEvent status => Envelope.Create(
+                MessageType.StatusReport, status.Status.DeviceId,
+                new StatusReportPayload(status.Status)),
+            _ => null,
+        };
 
-            if (envelope is not null)
-                _server.SendToPort(binding.Port, envelope);
-        }
+        if (envelope is not null)
+            _server.SendToPort(binding.Port, envelope);
     }
 
     private async Task TryReloadLayoutAsync(CancellationToken cancellationToken)

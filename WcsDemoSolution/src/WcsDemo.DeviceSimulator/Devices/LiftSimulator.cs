@@ -4,12 +4,19 @@ using WcsDemo.DeviceSimulator.Layout;
 
 namespace WcsDemo.DeviceSimulator.Devices;
 
-/// <summary>提升机：命令 MoveTo，耗时按层差计算。</summary>
+/// <summary>提升机：命令 MoveTo，轿厢可载一台穿梭车。</summary>
 public sealed class LiftSimulator : SimulatedDeviceBase
 {
-    public LiftSimulator(DeviceSpec spec, SimulationParameters parameters, FaultInjector faultInjector)
+    private readonly SimulationWorld? _world;
+
+    public LiftSimulator(
+        DeviceSpec spec,
+        SimulationParameters parameters,
+        FaultInjector faultInjector,
+        SimulationWorld? world = null)
         : base(spec, parameters, faultInjector)
     {
+        _world = world;
     }
 
     protected override DeviceCommandPlan? TryPlan(string command, JsonElement args)
@@ -27,4 +34,22 @@ public sealed class LiftSimulator : SimulatedDeviceBase
             0,
             target);
     }
+
+    protected override void OnCommandFinished(List<DeviceEvent> events, bool succeeded)
+    {
+        // 仅成功移动才同步轿厢内穿梭车的层，故障时保持原层并等待清障
+        if (!succeeded)
+            return;
+
+        var shuttle = _world?.FindLoadedShuttle(DeviceId);
+        if (shuttle is null)
+            return;
+
+        _world!.UpdateLoadedShuttleLayer(DeviceId, CurrentPosition.Layer);
+        events.Add(new DeviceStatusChangedEvent(shuttle.Snapshot()));
+    }
+
+    protected override DeviceStatus SnapshotCore() =>
+        new(DeviceId, DeviceType, State, CurrentPosition, null, ChargingState.NotCharging,
+            IsLoaded: _world?.FindLoadedShuttle(DeviceId) is not null);
 }
