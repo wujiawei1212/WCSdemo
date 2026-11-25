@@ -87,6 +87,8 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
             throw new CommandRejectedException("HOIST_BUSY", "提升机忙");
         if (lift.CurrentPosition != CurrentPosition)
             throw new CommandRejectedException("NOT_AT_HOIST", "请先移动到井道口");
+        if (!_world!.TryReserve(hoistId, this))
+            throw new CommandRejectedException("HOIST_BUSY", "提升机忙");
 
         _pendingHoistId = hoistId;
         return new DeviceCommandPlan(
@@ -120,11 +122,12 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
     protected override void OnCommandStarted() =>
         ChargingState = ChargingState.NotCharging;
 
-    protected override void OnCommandFinished(List<DeviceEvent> events)
+    protected override void OnCommandFinished(List<DeviceEvent> events, bool succeeded)
     {
         if (_pendingLoadState is bool loaded)
         {
-            IsLoaded = loaded;
+            if (succeeded)
+                IsLoaded = loaded;
             _pendingLoadState = null;
         }
 
@@ -133,11 +136,20 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
         {
             var hoistId = _pendingHoistId;
             _pendingHoistId = null;
-            HoistId = hoistId;
-            InHoist = true;
-            _world?.Bind(hoistId, this);
+            if (succeeded)
+            {
+                HoistId = hoistId;
+                InHoist = true;
+                _world?.Bind(hoistId, this);
+            }
+            else
+            {
+                // 进入失败：释放进入中预留，避免提升机被永久占用
+                _world?.Release(this);
+            }
         }
-        else if (string.Equals(LastCommand, DeviceCommands.ExitHoist, StringComparison.OrdinalIgnoreCase))
+        else if (succeeded
+                 && string.Equals(LastCommand, DeviceCommands.ExitHoist, StringComparison.OrdinalIgnoreCase))
         {
             if (HoistId is not null)
                 _world?.Unbind(this);

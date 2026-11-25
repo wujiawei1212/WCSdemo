@@ -116,7 +116,7 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
             ApplyBatteryCost(_pendingBatteryCost);
             if (_pendingTarget is not null)
                 CurrentPosition = _pendingTarget;
-            OnCommandFinished(events);
+            OnCommandFinished(events, !_willFail);
 
             if (_willFail)
             {
@@ -165,7 +165,7 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
     protected virtual void OnCommandStarted() { }
 
     /// <summary>任务结束（成功或失败）时的附加逻辑（如更新载货/轿厢状态），默认无操作。</summary>
-    protected virtual void OnCommandFinished(List<DeviceEvent> events) { }
+    protected virtual void OnCommandFinished(List<DeviceEvent> events, bool succeeded) { }
 
     protected virtual DeviceStatus SnapshotCore() =>
         new(DeviceId, DeviceType, State, CurrentPosition);

@@ -96,6 +96,27 @@ public class ShuttleSimulatorTests
     }
 
     [Fact]
+    public void FaultInjectedFetch_DoesNotSetLoaded()
+    {
+        var shuttle = new ShuttleSimulator(
+            new DeviceSpec("SHUTTLE-01", DeviceType.Shuttle, 5101,
+                Row: 2, Column: 1, Layer: 1, InitialBattery: 80),
+            Grid(),
+            new SimulationParameters(),
+            new FaultInjector(new FaultInjectionOptions { FailOnTaskNumber = 1 }, () => 1.0));
+
+        var result = shuttle.HandleCommand("step-1", "Fetch", Args(2, 2));
+        Assert.True(result.Accepted);
+
+        // 1 格 × 1.0s + 叉取 2.0s = 3s，第 1 次任务按计划注入故障
+        var events = shuttle.Tick(TimeSpan.FromSeconds(3));
+
+        Assert.Contains(events, e => e is TaskFailedEvent);
+        Assert.False(shuttle.IsLoaded);
+        Assert.False(shuttle.Snapshot().IsLoaded);
+    }
+
+    [Fact]
     public void CompletingTask_DrainsBattery()
     {
         var shuttle = CreateShuttle(battery: 80);

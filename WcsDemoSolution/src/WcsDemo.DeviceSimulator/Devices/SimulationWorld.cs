@@ -10,6 +10,7 @@ public sealed class SimulationWorld(GridMap grid)
     private readonly Dictionary<string, ISimulatedDevice> _devices = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LiftSimulator> _lifts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ShuttleSimulator> _loaded = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ShuttleSimulator> _reserved = new(StringComparer.Ordinal);
 
     public GridMap Grid { get; } = grid;
 
@@ -35,19 +36,53 @@ public sealed class SimulationWorld(GridMap grid)
             return _loaded.GetValueOrDefault(hoistId);
     }
 
+    /// <summary>进入中预留轿厢：已被绑定或被其他车预留时失败（同车重复预视为成功）。</summary>
+    public bool TryReserve(string hoistId, ShuttleSimulator shuttle)
+    {
+        lock (_gate)
+        {
+            if (_loaded.ContainsKey(hoistId))
+                return false;
+
+            if (_reserved.TryGetValue(hoistId, out var existing))
+                return ReferenceEquals(existing, shuttle);
+
+            _reserved[hoistId] = shuttle;
+            return true;
+        }
+    }
+
+    /// <summary>释放某车的进入中预留（进入失败时调用）。</summary>
+    public void Release(ShuttleSimulator shuttle)
+    {
+        lock (_gate)
+        {
+            var key = _reserved.FirstOrDefault(p => ReferenceEquals(p.Value, shuttle)).Key;
+            if (key is not null)
+                _reserved.Remove(key);
+        }
+    }
+
     public void Bind(string hoistId, ShuttleSimulator shuttle)
     {
         lock (_gate)
+        {
             _loaded[hoistId] = shuttle;
+            _reserved.Remove(hoistId);
+        }
     }
 
     public void Unbind(ShuttleSimulator shuttle)
     {
         lock (_gate)
         {
-            var key = _loaded.FirstOrDefault(p => ReferenceEquals(p.Value, shuttle)).Key;
-            if (key is not null)
-                _loaded.Remove(key);
+            var loadedKey = _loaded.FirstOrDefault(p => ReferenceEquals(p.Value, shuttle)).Key;
+            if (loadedKey is not null)
+                _loaded.Remove(loadedKey);
+
+            var reservedKey = _reserved.FirstOrDefault(p => ReferenceEquals(p.Value, shuttle)).Key;
+            if (reservedKey is not null)
+                _reserved.Remove(reservedKey);
         }
     }
 
