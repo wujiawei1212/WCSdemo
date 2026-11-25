@@ -5158,7 +5158,7 @@ git commit -m "feat: 添加 WCS、布局与系统仓储"
 - Consumes: 任务 7–9 的 DbContext、配置与仓储。
 - Produces: `InitialCreate` 迁移；WebApi 启动时注册 `WcsDbContext`（不自动迁移，避免无数据库时启动失败）。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 创建 `tests/WcsDemo.Infrastructure.Tests/MigrationTests.cs`：
 
@@ -5203,12 +5203,12 @@ public class MigrationTests
 }
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `dotnet test tests/WcsDemo.Infrastructure.Tests --filter MigrationTests`
 Expected: `Migrations_ContainInitialCreate` 失败（迁移列表为空）；`CreateScript_ContainsAllTables` 可能通过（模型已完整）。
 
-- [ ] **Step 3: 生成迁移**
+- [x] **Step 3: 生成迁移**
 
 在仓库根执行（本地工具清单会向上查找）：
 
@@ -5222,7 +5222,7 @@ Expected: 在 `WcsDemoSolution/src/WcsDemo.Infrastructure/Persistence/Migrations
 > 若提示找不到 `dotnet ef`，先在仓库根执行 `dotnet tool restore`；若本机缺少 .NET 8/9 运行时，安装后再执行。
 > 若 `dotnet ef` 无法加载 net10.0 启动项目，先在仓库根执行 `dotnet tool update dotnet-ef --version 11.0.0` 再重试（较新的工具向下兼容 EF Core 9 运行时），并在报告里记录实际使用的工具版本。
 
-- [ ] **Step 4: 宿主接线**
+- [x] **Step 4: 宿主接线**
 
 `src/WcsDemoWebApi/Program.cs` 完整内容：
 
@@ -5271,7 +5271,7 @@ app.Run();
 }
 ```
 
-- [ ] **Step 5: 运行测试与构建**
+- [x] **Step 5: 运行测试与构建**
 
 Run: `dotnet test tests/WcsDemo.Infrastructure.Tests`
 Expected: 全部通过（22 + 2 = 24 个用例）。
@@ -5282,7 +5282,7 @@ Expected: 0 警告、0 错误。
 Run: `dotnet test WcsDemoSolution.slnx`
 Expected: 全部通过（无需启动 MySQL；DbContext 不建立连接）。
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 ```bash
 git add src/WcsDemo.Infrastructure/Persistence/Migrations src/WcsDemoWebApi/Program.cs src/WcsDemoWebApi/appsettings.json tests/WcsDemo.Infrastructure.Tests/MigrationTests.cs
