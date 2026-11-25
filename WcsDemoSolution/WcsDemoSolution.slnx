@@ -8,6 +8,7 @@
   <Project Path="src/WcsDemo.DeviceSimulator/WcsDemo.DeviceSimulator.csproj" />
   <Project Path="tests/WcsDemo.Contracts.Tests/WcsDemo.Contracts.Tests.csproj" />
   <Project Path="tests/WcsDemo.Domain.Tests/WcsDemo.Domain.Tests.csproj" />
+  <Project Path="tests/WcsDemo.Infrastructure.Tests/WcsDemo.Infrastructure.Tests.csproj" />
   <Project Path="tests/WcsDemo.Wms.Tests/WcsDemo.Wms.Tests.csproj" />
   <Project Path="tests/WcsDemo.Wcs.Tests/WcsDemo.Wcs.Tests.csproj" />
   <Project Path="tests/WcsDemoWebApi.Tests/WcsDemoWebApi.Tests.csproj" />
