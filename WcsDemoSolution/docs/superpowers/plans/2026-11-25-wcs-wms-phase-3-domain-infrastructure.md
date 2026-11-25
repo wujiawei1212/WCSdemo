@@ -4384,7 +4384,7 @@ git commit -m "feat: 添加 WMS 仓储与 EF 映射"
 - Consumes: `WcsDbContext`、WCS/布局实体、`OperationLog`（任务 1 已创建）。
 - Produces: `ITransferTaskRepository`（`ListQueuedAsync` 按优先级降序、同优先级按 Id 升序）、`ITaskStepRepository`、`ITaskEventRepository`、`IDeviceStateSnapshotRepository`（`UpsertAsync` 已存在时复制状态）、`ILayoutRepository`、`IOperationLogRepository`；DI 注册。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 创建 `tests/WcsDemo.Infrastructure.Tests/TaskRepositoryTests.cs`：
 
@@ -4567,12 +4567,12 @@ public class OperationLogRepositoryTests
 }
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `dotnet test tests/WcsDemo.Infrastructure.Tests --filter "TaskRepositoryTests|DeviceStateSnapshotRepositoryTests|LayoutRepositoryTests|OperationLogRepositoryTests"`
 Expected: 编译失败（仓储与 `OperationLog` 仓储不存在）。
 
-- [ ] **Step 3: 实现仓储接口（Domain）**
+- [x] **Step 3: 实现仓储接口（Domain）**
 
 `src/WcsDemo.Domain/Wcs/Repositories/TaskRepositories.cs`：
 
@@ -4673,7 +4673,7 @@ public interface IOperationLogRepository
 }
 ```
 
-- [ ] **Step 4: 实现 EF 配置**
+- [x] **Step 4: 实现 EF 配置**
 
 `src/WcsDemo.Infrastructure/Persistence/Configurations/TaskConfigurations.cs`：
 
@@ -4933,7 +4933,7 @@ public sealed class OperationLogConfiguration : IEntityTypeConfiguration<Operati
 }
 ```
 
-- [ ] **Step 5: 实现仓储并注册 DI**
+- [x] **Step 5: 实现仓储并注册 DI**
 
 `src/WcsDemo.Infrastructure/Persistence/Repositories/TaskRepositories.cs`：
 
@@ -5132,12 +5132,12 @@ using WcsDemo.Domain.Wcs.Repositories;
         services.AddScoped<IOperationLogRepository, OperationLogRepository>();
 ```
 
-- [ ] **Step 6: 运行测试确认通过**
+- [x] **Step 6: 运行测试确认通过**
 
 Run: `dotnet test tests/WcsDemo.Infrastructure.Tests`
 Expected: 全部通过（14 + 8 = 22 个用例）。
 
-- [ ] **Step 7: 提交**
+- [x] **Step 7: 提交**
 
 ```bash
 git add src/WcsDemo.Domain src/WcsDemo.Infrastructure tests/WcsDemo.Infrastructure.Tests
