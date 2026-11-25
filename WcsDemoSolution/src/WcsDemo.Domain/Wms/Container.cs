@@ -1,0 +1,100 @@
+using WcsDemo.Domain.Common;
+
+namespace WcsDemo.Domain.Wms;
+
+/// <summary>容器（托盘/料箱）。清障期间可暂存到缓冲位并记录原位。</summary>
+public sealed class Container : Entity
+{
+    private Container()
+    {
+    }
+
+    public Container(string barcode, long itemId, int quantity, long locationId)
+    {
+        if (string.IsNullOrWhiteSpace(barcode))
+            throw new DomainException("容器条码不能为空");
+        if (itemId < 1)
+            throw new DomainException("容器必须关联物料");
+        if (quantity <= 0)
+            throw new DomainException("容器数量必须大于 0");
+        if (locationId < 1)
+            throw new DomainException("容器必须位于库位");
+
+        Barcode = barcode;
+        ItemId = itemId;
+        Quantity = quantity;
+        LocationId = locationId;
+    }
+
+    public string Barcode { get; private set; } = null!;
+
+    public long ItemId { get; private set; }
+
+    public int Quantity { get; private set; }
+
+    public ContainerStatus Status { get; private set; } = ContainerStatus.InStock;
+
+    /// <summary>当前所在库位；出库后为空。</summary>
+    public long? LocationId { get; private set; }
+
+    /// <summary>清障暂存缓冲位；恢复后清空。</summary>
+    public long? StagingLocationId { get; private set; }
+
+    /// <summary>清障前的原库位；恢复后清空。</summary>
+    public long? OriginalLocationId { get; private set; }
+
+    /// <summary>触发清障的父任务编号；恢复后清空。</summary>
+    public long? StagedByTaskId { get; private set; }
+
+    /// <summary>业务移库：更新当前库位。</summary>
+    public void MoveTo(long locationId)
+    {
+        RequireInStock("移动");
+        if (locationId < 1)
+            throw new DomainException("目标库位无效");
+        LocationId = locationId;
+    }
+
+    /// <summary>清障移库：货物从原位移入同层缓冲位。</summary>
+    public void StageTo(long bufferLocationId, long originalLocationId, long parentTaskId)
+    {
+        RequireInStock("暂存");
+        if (bufferLocationId < 1 || originalLocationId < 1 || parentTaskId < 1)
+            throw new DomainException("暂存参数无效");
+
+        Status = ContainerStatus.Staged;
+        LocationId = bufferLocationId;
+        StagingLocationId = bufferLocationId;
+        OriginalLocationId = originalLocationId;
+        StagedByTaskId = parentTaskId;
+    }
+
+    /// <summary>恢复移库完成：货物回到原库位，关闭暂存记录。</summary>
+    public void RestoreTo(long locationId)
+    {
+        if (Status != ContainerStatus.Staged)
+            throw new DomainException($"容器 {Barcode} 未处于暂存状态，不能恢复");
+        if (locationId < 1)
+            throw new DomainException("恢复库位无效");
+
+        Status = ContainerStatus.InStock;
+        LocationId = locationId;
+        StagingLocationId = null;
+        OriginalLocationId = null;
+        StagedByTaskId = null;
+    }
+
+    /// <summary>出库完成：容器离开仓库。</summary>
+    public void Ship()
+    {
+        RequireInStock("出库");
+        Status = ContainerStatus.Outbound;
+        LocationId = null;
+    }
+
+    private void RequireInStock(string action)
+    {
+        if (Status != ContainerStatus.InStock)
+            throw new DomainException($"容器 {Barcode} 当前状态 {Status} 不能{action}");
+    }
+}
