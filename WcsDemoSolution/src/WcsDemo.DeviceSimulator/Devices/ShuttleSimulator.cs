@@ -4,20 +4,25 @@ using WcsDemo.DeviceSimulator.Layout;
 
 namespace WcsDemo.DeviceSimulator.Devices;
 
-/// <summary>穿梭车：命令 Fetch/Store/MoveTo，停靠充电桩时自动充电。</summary>
+/// <summary>四向穿梭车：同层网格移动，命令 MoveTo/Fetch/Store/EnterHoist/ExitHoist。</summary>
 public sealed class ShuttleSimulator : SimulatedDeviceBase
 {
-    private readonly IReadOnlyCollection<ChargingStationSpec> _chargingStations;
+    private readonly GridMap _grid;
+    private readonly SimulationWorld? _world;
     private TimeSpan _sinceStatusReport;
+    private bool? _pendingLoadState;
+    private string? _pendingHoistId;
 
     public ShuttleSimulator(
         DeviceSpec spec,
-        IReadOnlyCollection<ChargingStationSpec> chargingStations,
+        GridMap grid,
         SimulationParameters parameters,
-        FaultInjector faultInjector)
+        FaultInjector faultInjector,
+        SimulationWorld? world = null)
         : base(spec, parameters, faultInjector)
     {
-        _chargingStations = chargingStations;
+        _grid = grid;
+        _world = world;
         BatteryLevel = Math.Clamp(spec.InitialBattery, 0, 100);
     }
 
@@ -25,44 +30,134 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
 
     public ChargingState ChargingState { get; private set; } = ChargingState.NotCharging;
 
+    public bool IsLoaded { get; private set; }
+
+    public bool InHoist { get; private set; }
+
+    public string? HoistId { get; private set; }
+
     protected override DeviceCommandPlan? TryPlan(string command, JsonElement args)
     {
-        var isMoveOnly = string.Equals(command, "MoveTo", StringComparison.OrdinalIgnoreCase);
-        var isFork = string.Equals(command, "Fetch", StringComparison.OrdinalIgnoreCase)
-                     || string.Equals(command, "Store", StringComparison.OrdinalIgnoreCase);
-        if (!isMoveOnly && !isFork)
+        if (InHoist && !IsCommand(command, DeviceCommands.ExitHoist))
+            throw new CommandRejectedException("IN_HOIST", "穿梭车在提升机内，只能执行 ExitHoist");
+
+        if (IsCommand(command, DeviceCommands.EnterHoist))
+            return PlanEnterHoist(args);
+        if (IsCommand(command, DeviceCommands.ExitHoist))
+            return PlanExitHoist(args);
+
+        var isMove = IsCommand(command, DeviceCommands.MoveTo);
+        var isFetch = IsCommand(command, DeviceCommands.Fetch);
+        var isStore = IsCommand(command, DeviceCommands.Store);
+        if (!isMove && !isFetch && !isStore)
             return null;
 
-        var target = new Position(CurrentPosition.Row,
-            args.GetProperty("column").GetInt32(),
-            args.GetProperty("layer").GetInt32());
-        var cells = Math.Abs(target.Column - CurrentPosition.Column)
-                    + Math.Abs(target.Layer - CurrentPosition.Layer);
+        var targetRow = args.TryGetProperty("row", out var rowElement)
+            ? rowElement.GetInt32()
+            : CurrentPosition.Row;
+        var targetColumn = args.GetProperty("column").GetInt32();
+        if (args.TryGetProperty("layer", out var layerElement)
+            && layerElement.GetInt32() != CurrentPosition.Layer)
+            throw new CommandRejectedException("LAYER_MISMATCH", "穿梭车移动目标必须在同一层，跨层请乘提升机");
+
+        var target = new Position(targetRow, targetColumn, CurrentPosition.Layer);
+        var path = _grid.FindPath(CurrentPosition, target)
+            ?? throw new CommandRejectedException("UNREACHABLE", "目标格不可达");
+        var cells = path.Count - 1;
 
         var seconds = cells * Parameters.TravelSecondsPerCell;
         var drain = cells * Parameters.BatteryDrainPerCell;
-        if (isFork)
+        if (isFetch || isStore)
         {
             seconds += Parameters.ForkSecondsPerOperation;
             drain += Parameters.ForkBatteryDrain;
         }
 
+        _pendingLoadState = isFetch ? true : isStore ? false : null;
         return new DeviceCommandPlan(command, TimeSpan.FromSeconds(seconds), drain, target);
+    }
+
+    private DeviceCommandPlan PlanEnterHoist(JsonElement args)
+    {
+        var hoistId = args.GetProperty("hoistId").GetString()
+            ?? throw new InvalidOperationException("hoistId 不能为空");
+        var lift = _world?.FindLift(hoistId)
+            ?? throw new CommandRejectedException("UNKNOWN_HOIST", $"提升机不存在：{hoistId}");
+        if (_world!.FindLoadedShuttle(hoistId) is not null || lift.State != DeviceState.Idle)
+            throw new CommandRejectedException("HOIST_BUSY", "提升机忙");
+        if (lift.CurrentPosition != CurrentPosition)
+            throw new CommandRejectedException("NOT_AT_HOIST", "请先移动到井道口");
+
+        _pendingHoistId = hoistId;
+        return new DeviceCommandPlan(
+            DeviceCommands.EnterHoist,
+            TimeSpan.FromSeconds(Parameters.TravelSecondsPerCell),
+            Parameters.BatteryDrainPerCell,
+            CurrentPosition);
+    }
+
+    private DeviceCommandPlan PlanExitHoist(JsonElement args)
+    {
+        if (!InHoist || HoistId is null)
+            throw new CommandRejectedException("NOT_IN_HOIST", "穿梭车不在提升机内");
+
+        var targetRow = args.GetProperty("row").GetInt32();
+        var targetColumn = args.GetProperty("column").GetInt32();
+        var target = new Position(targetRow, targetColumn, CurrentPosition.Layer);
+        if (!_grid.Contains(target.Layer, target.Row, target.Column))
+            throw new CommandRejectedException("UNREACHABLE", "目标格越界");
+
+        var path = _grid.FindPath(CurrentPosition, target)
+            ?? throw new CommandRejectedException("UNREACHABLE", "目标格不可达");
+        var cells = path.Count - 1;
+        return new DeviceCommandPlan(
+            DeviceCommands.ExitHoist,
+            TimeSpan.FromSeconds(cells * Parameters.TravelSecondsPerCell),
+            cells * Parameters.BatteryDrainPerCell,
+            target);
+    }
+
+    protected override void OnCommandStarted() =>
+        ChargingState = ChargingState.NotCharging;
+
+    protected override void OnCommandFinished(List<DeviceEvent> events)
+    {
+        if (_pendingLoadState is bool loaded)
+        {
+            IsLoaded = loaded;
+            _pendingLoadState = null;
+        }
+
+        if (string.Equals(LastCommand, DeviceCommands.EnterHoist, StringComparison.OrdinalIgnoreCase)
+            && _pendingHoistId is not null)
+        {
+            var hoistId = _pendingHoistId;
+            _pendingHoistId = null;
+            HoistId = hoistId;
+            InHoist = true;
+            _world?.Bind(hoistId, this);
+        }
+        else if (string.Equals(LastCommand, DeviceCommands.ExitHoist, StringComparison.OrdinalIgnoreCase))
+        {
+            if (HoistId is not null)
+                _world?.Unbind(this);
+            InHoist = false;
+            HoistId = null;
+        }
     }
 
     protected override void ApplyBatteryCost(double cost) =>
         BatteryLevel = BatteryModel.Drain(BatteryLevel, cost);
 
-    protected override void OnCommandStarted() =>
-        ChargingState = ChargingState.NotCharging;
-
     protected override void OnTick(TimeSpan delta, List<DeviceEvent> events)
     {
-        if (State is DeviceState.Busy or DeviceState.Fault)
+        if (InHoist || State is DeviceState.Busy or DeviceState.Fault)
             return;
 
-        var atStation = _chargingStations.Any(s =>
-            s.Layer == CurrentPosition.Layer && s.Column == CurrentPosition.Column);
+        var atStation = _grid.ChargingStations.Any(s =>
+            s.Layer == CurrentPosition.Layer
+            && s.Row == CurrentPosition.Row
+            && s.Column == CurrentPosition.Column);
 
         if (!atStation)
         {
@@ -110,6 +205,13 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
         }
     }
 
+    /// <summary>提升机移动期间由 SimulationWorld 更新车的位置（车在轿厢内）。</summary>
+    internal void SetPositionFromHoist(Position position) => CurrentPosition = position;
+
     protected override DeviceStatus SnapshotCore() =>
-        new(DeviceId, DeviceType, State, CurrentPosition, BatteryLevel, ChargingState);
+        new(DeviceId, DeviceType, State, CurrentPosition, BatteryLevel, ChargingState,
+            IsLoaded, InHoist, HoistId);
+
+    private static bool IsCommand(string command, string expected) =>
+        string.Equals(command, expected, StringComparison.OrdinalIgnoreCase);
 }

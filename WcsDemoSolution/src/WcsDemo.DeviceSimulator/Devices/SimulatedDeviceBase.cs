@@ -39,6 +39,9 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
 
     protected SimulationParameters Parameters { get; }
 
+    /// <summary>当前执行的命令名。</summary>
+    protected string? LastCommand { get; private set; }
+
     public bool IsBusy
     {
         get
@@ -62,6 +65,10 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
             {
                 plan = TryPlan(command, args);
             }
+            catch (CommandRejectedException ex)
+            {
+                return DeviceCommandResult.Rejected(ex.Code, ex.Message);
+            }
             catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or FormatException)
             {
                 return DeviceCommandResult.Rejected("INVALID_ARGS", $"任务参数无效：{ex.Message}");
@@ -79,6 +86,7 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
                 _ => null,
             };
             _activeStepId = stepId;
+            LastCommand = plan.Command;
             _remaining = plan.Duration;
             _pendingTarget = plan.TargetPosition;
             _pendingBatteryCost = plan.BatteryCost;
@@ -108,7 +116,7 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
             ApplyBatteryCost(_pendingBatteryCost);
             if (_pendingTarget is not null)
                 CurrentPosition = _pendingTarget;
-            OnCommandFinished();
+            OnCommandFinished(events);
 
             if (_willFail)
             {
@@ -156,8 +164,8 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
     /// <summary>任务开始时的附加逻辑（如退出充电），默认无操作。</summary>
     protected virtual void OnCommandStarted() { }
 
-    /// <summary>任务结束（成功或失败）时的附加逻辑，默认无操作。</summary>
-    protected virtual void OnCommandFinished() { }
+    /// <summary>任务结束（成功或失败）时的附加逻辑（如更新载货/轿厢状态），默认无操作。</summary>
+    protected virtual void OnCommandFinished(List<DeviceEvent> events) { }
 
     protected virtual DeviceStatus SnapshotCore() =>
         new(DeviceId, DeviceType, State, CurrentPosition);
