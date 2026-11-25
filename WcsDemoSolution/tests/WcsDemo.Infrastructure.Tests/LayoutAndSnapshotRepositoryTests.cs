@@ -1,0 +1,98 @@
+using WcsDemo.Domain.Layout;
+using WcsDemo.Domain.System;
+using WcsDemo.Domain.Wcs;
+using WcsDemo.Infrastructure.Persistence.Repositories;
+using Xunit;
+
+namespace WcsDemo.Infrastructure.Tests;
+
+public class DeviceStateSnapshotRepositoryTests
+{
+    [Fact]
+    public async Task Upsert_InsertsThenUpdates()
+    {
+        using var db = TestDbContexts.InMemory();
+        var repository = new DeviceStateSnapshotRepository(db);
+        var snapshot = new DeviceStateSnapshot("SHUTTLE-01", DeviceKind.Shuttle);
+        snapshot.Update(DeviceRunState.Idle, 80, 1, 1, 1, false, false, null);
+
+        await repository.UpsertAsync(snapshot);
+        await db.SaveChangesAsync();
+
+        var created = await repository.GetAsync("SHUTTLE-01");
+        Assert.NotNull(created);
+        Assert.Equal(DeviceRunState.Idle, created!.State);
+
+        var changed = new DeviceStateSnapshot("SHUTTLE-01", DeviceKind.Shuttle);
+        changed.Update(DeviceRunState.Busy, 79, 2, 2, 2, true, false, null);
+        await repository.UpsertAsync(changed);
+        await db.SaveChangesAsync();
+
+        var updated = await repository.GetAsync("SHUTTLE-01");
+        Assert.NotNull(updated);
+        Assert.Equal(DeviceRunState.Busy, updated!.State);
+        Assert.Equal(2, updated.Row);
+        Assert.True(updated.IsLoaded);
+        Assert.Single(await repository.ListAsync());
+    }
+}
+
+public class LayoutRepositoryTests
+{
+    [Fact]
+    public async Task GetLatestVersion_ReturnsHighestVersion()
+    {
+        using var db = TestDbContexts.InMemory();
+        var warehouse = new Warehouse("一号库", 3, 4, 2);
+        await db.Warehouses.AddAsync(warehouse);
+        await db.SaveChangesAsync();
+
+        var repository = new LayoutRepository(db);
+        await repository.AddVersionAsync(new LayoutVersion(warehouse.Id, 1, """{"v":1}"""));
+        await repository.AddVersionAsync(new LayoutVersion(warehouse.Id, 3, """{"v":3}"""));
+        await repository.AddVersionAsync(new LayoutVersion(warehouse.Id, 2, """{"v":2}"""));
+        await db.SaveChangesAsync();
+
+        var latest = await repository.GetLatestVersionAsync(warehouse.Id);
+
+        Assert.NotNull(latest);
+        Assert.Equal(3, latest!.VersionNumber);
+    }
+
+    [Fact]
+    public async Task GetVersion_ReturnsRequestedVersion()
+    {
+        using var db = TestDbContexts.InMemory();
+        var warehouse = new Warehouse("一号库", 3, 4, 2);
+        await db.Warehouses.AddAsync(warehouse);
+        await db.SaveChangesAsync();
+        var repository = new LayoutRepository(db);
+        await repository.AddVersionAsync(new LayoutVersion(warehouse.Id, 1, """{"v":1}"""));
+        await repository.AddVersionAsync(new LayoutVersion(warehouse.Id, 2, """{"v":2}"""));
+        await db.SaveChangesAsync();
+
+        var version = await repository.GetVersionAsync(warehouse.Id, 1);
+
+        Assert.NotNull(version);
+        Assert.Equal("""{"v":1}""", version!.SnapshotJson);
+    }
+}
+
+public class OperationLogRepositoryTests
+{
+    [Fact]
+    public async Task ListRecent_ReturnsNewestFirst()
+    {
+        using var db = TestDbContexts.InMemory();
+        var repository = new OperationLogRepository(db);
+        await repository.AddAsync(new OperationLog("Clearance", "清障完成", "admin"));
+        await repository.AddAsync(new OperationLog("Move", "移库完成", "admin"));
+        await repository.AddAsync(new OperationLog("Fault", "设备故障", "system"));
+        await db.SaveChangesAsync();
+
+        var result = await repository.ListRecentAsync(2);
+
+        Assert.Equal(2, result.Count);
+        Assert.Equal("Fault", result[0].Category);
+    }
+}

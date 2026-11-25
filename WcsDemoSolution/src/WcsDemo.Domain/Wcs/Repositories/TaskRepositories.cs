@@ -1,0 +1,38 @@
+namespace WcsDemo.Domain.Wcs.Repositories;
+
+/// <summary>WCS 任务仓储。</summary>
+public interface ITransferTaskRepository
+{
+    Task<TransferTask?> GetByIdAsync(long id, CancellationToken cancellationToken = default);
+
+    Task<TransferTask?> GetByNoAsync(string taskNo, CancellationToken cancellationToken = default);
+
+    /// <summary>排队任务：优先级降序，同优先级按创建顺序（Id 升序）。</summary>
+    Task<IReadOnlyList<TransferTask>> ListQueuedAsync(CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<TransferTask>> ListChildrenAsync(
+        long parentTaskId,
+        CancellationToken cancellationToken = default);
+
+    Task AddAsync(TransferTask task, CancellationToken cancellationToken = default);
+}
+
+/// <summary>任务步骤仓储。</summary>
+public interface ITaskStepRepository
+{
+    Task<IReadOnlyList<TaskStep>> ListByTaskAsync(
+        long transferTaskId,
+        CancellationToken cancellationToken = default);
+
+    Task AddAsync(TaskStep step, CancellationToken cancellationToken = default);
+}
+
+/// <summary>任务事件仓储。</summary>
+public interface ITaskEventRepository
+{
+    Task<IReadOnlyList<TaskEvent>> ListByTaskAsync(
+        long transferTaskId,
+        CancellationToken cancellationToken = default);
+
+    Task AddAsync(TaskEvent taskEvent, CancellationToken cancellationToken = default);
+}

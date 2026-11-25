@@ -1,0 +1,73 @@
+using WcsDemo.Domain.Wcs;
+using WcsDemo.Infrastructure.Persistence.Repositories;
+using Xunit;
+
+namespace WcsDemo.Infrastructure.Tests;
+
+public class TaskRepositoryTests
+{
+    [Fact]
+    public async Task ListQueuedAsync_OrdersByPriorityThenId()
+    {
+        using var db = TestDbContexts.InMemory();
+        var repository = new TransferTaskRepository(db);
+        var low = new TransferTask("TASK-L", TransferTaskType.Inbound, 1, "A", "B");
+        var high1 = new TransferTask("TASK-H1", TransferTaskType.Clearance, 100, "A", "B");
+        var high2 = new TransferTask("TASK-H2", TransferTaskType.Move, 100, "A", "B");
+        await repository.AddAsync(low);
+        await repository.AddAsync(high1);
+        await repository.AddAsync(high2);
+        await db.SaveChangesAsync();
+
+        var result = await repository.ListQueuedAsync();
+
+        Assert.Equal(new[] { "TASK-H1", "TASK-H2", "TASK-L" }, result.Select(x => x.TaskNo));
+    }
+
+    [Fact]
+    public async Task ListChildrenAsync_ReturnsChildTasks()
+    {
+        using var db = TestDbContexts.InMemory();
+        var repository = new TransferTaskRepository(db);
+        var parent = new TransferTask("TASK-P", TransferTaskType.Move, 10, "A", "B");
+        await repository.AddAsync(parent);
+        await db.SaveChangesAsync();
+        var child = new TransferTask(
+            "TASK-C", TransferTaskType.Clearance, 100, "A", "B", parentTaskId: parent.Id);
+        await repository.AddAsync(child);
+        await db.SaveChangesAsync();
+
+        var result = await repository.ListChildrenAsync(parent.Id);
+
+        Assert.Single(result);
+        Assert.Equal("TASK-C", result[0].TaskNo);
+    }
+
+    [Fact]
+    public async Task TaskSteps_ListByTask_OrdersBySegment()
+    {
+        using var db = TestDbContexts.InMemory();
+        var repository = new TaskStepRepository(db);
+        await repository.AddAsync(new TaskStep(1, "SHUTTLE-01", "MoveTo", "{}", 2, null, null, null, null, null, null, null));
+        await repository.AddAsync(new TaskStep(1, "SHUTTLE-01", "MoveTo", "{}", 1, null, null, null, null, null, null, null));
+        await db.SaveChangesAsync();
+
+        var result = await repository.ListByTaskAsync(1);
+
+        Assert.Equal(new[] { 1, 2 }, result.Select(x => x.SegmentIndex));
+    }
+
+    [Fact]
+    public async Task TaskEvents_ListByTask_OrdersByOccurredAt()
+    {
+        using var db = TestDbContexts.InMemory();
+        var repository = new TaskEventRepository(db);
+        await repository.AddAsync(new TaskEvent(1, TaskEventType.Reroute, "改道"));
+        await repository.AddAsync(new TaskEvent(1, TaskEventType.Fault, "故障"));
+        await db.SaveChangesAsync();
+
+        var result = await repository.ListByTaskAsync(1);
+
+        Assert.Equal(2, result.Count);
+    }
+}

@@ -1,6 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using WcsDemo.Domain.Common;
+using WcsDemo.Domain.Layout.Repositories;
+using WcsDemo.Domain.System.Repositories;
+using WcsDemo.Domain.Wcs.Repositories;
 using WcsDemo.Domain.Wms.Repositories;
 using WcsDemo.Infrastructure.Persistence;
 using WcsDemo.Infrastructure.Persistence.Repositories;
@@ -27,6 +30,12 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<IMoveOrderRepository, MoveOrderRepository>();
         services.AddScoped<IInboundOrderRepository, InboundOrderRepository>();
         services.AddScoped<IOutboundOrderRepository, OutboundOrderRepository>();
+        services.AddScoped<ITransferTaskRepository, TransferTaskRepository>();
+        services.AddScoped<ITaskStepRepository, TaskStepRepository>();
+        services.AddScoped<ITaskEventRepository, TaskEventRepository>();
+        services.AddScoped<IDeviceStateSnapshotRepository, DeviceStateSnapshotRepository>();
+        services.AddScoped<ILayoutRepository, LayoutRepository>();
+        services.AddScoped<IOperationLogRepository, OperationLogRepository>();
 
         return services;
     }
