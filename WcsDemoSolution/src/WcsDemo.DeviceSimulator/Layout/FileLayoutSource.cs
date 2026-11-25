@@ -28,7 +28,7 @@ public sealed class FileLayoutSource(string filePath) : ILayoutSource
             };
         }
 
-        LayoutValidator.Validate(layout);
-        return layout;
+        var gridMap = LayoutValidator.Validate(layout);
+        return layout with { GridMap = gridMap };
     }
 }

@@ -1,0 +1,153 @@
+using WcsDemo.Contracts.Devices;
+
+namespace WcsDemo.DeviceSimulator.Layout;
+
+/// <summary>展开后的网格图：单元类型、四向联通与同层 BFS 寻路。</summary>
+public sealed class GridMap
+{
+    private readonly IReadOnlyDictionary<(int Layer, int Row, int Column), GridCell> _cells;
+
+    public GridMap(
+        int rows,
+        int columns,
+        int layers,
+        IReadOnlyDictionary<(int Layer, int Row, int Column), GridCell> cells)
+    {
+        Rows = rows;
+        Columns = columns;
+        Layers = layers;
+        _cells = cells;
+    }
+
+    public int Rows { get; }
+
+    public int Columns { get; }
+
+    public int Layers { get; }
+
+    public IReadOnlyList<ChargingStationSpec> ChargingStations =>
+        _cells.Values
+            .Where(c => c.Type == GridCellType.ChargingStation)
+            .Select(c => new ChargingStationSpec(c.Position.Layer, c.Position.Column, c.Position.Row))
+            .OrderBy(s => s.Layer).ThenBy(s => s.Row).ThenBy(s => s.Column)
+            .ToArray();
+
+    public bool Contains(int layer, int row, int column) =>
+        _cells.ContainsKey((layer, row, column));
+
+    public GridCell Get(int layer, int row, int column) => _cells[(layer, row, column)];
+
+    public IEnumerable<GridCell> EnumerateCells() => _cells.Values;
+
+    public bool IsLocation(int layer, int row, int column) =>
+        Get(layer, row, column).Type == GridCellType.Location;
+
+    public bool IsHoistAccess(int layer, int row, int column) =>
+        Get(layer, row, column).Type == GridCellType.HoistAccess;
+
+    /// <summary>判断两格是否同层且联通（双向校验已在布局阶段完成）。</summary>
+    public bool CanMove(Position from, Position to)
+    {
+        if (from.Layer != to.Layer || !Contains(from.Layer, from.Row, from.Column)
+            || !Contains(to.Layer, to.Row, to.Column))
+            return false;
+
+        var (direction, opposite) = DirectionTo(from, to);
+        return direction is not null
+               && Get(from.Layer, from.Row, from.Column).Connections
+                   .HasFlag(ToConnection(direction.Value))
+               && Get(to.Layer, to.Row, to.Column).Connections
+                   .HasFlag(ToConnection(opposite!.Value));
+    }
+
+    /// <summary>同层 BFS 最短路；返回包含起终点的格序列，无路返回 null。</summary>
+    public IReadOnlyList<Position>? FindPath(
+        Position from,
+        Position to,
+        Func<Position, bool>? blocked = null)
+    {
+        if (from.Layer != to.Layer
+            || !Contains(from.Layer, from.Row, from.Column)
+            || !Contains(to.Layer, to.Row, to.Column))
+            return null;
+        if (from == to)
+            return new[] { from };
+
+        var queue = new Queue<Position>();
+        var visited = new HashSet<Position> { from };
+        var parent = new Dictionary<Position, Position>();
+        queue.Enqueue(from);
+
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            foreach (var next in Neighbors(current))
+            {
+                if (visited.Contains(next) || blocked?.Invoke(next) == true)
+                    continue;
+
+                visited.Add(next);
+                parent[next] = current;
+
+                if (next == to)
+                {
+                    var path = new List<Position> { next };
+                    while (path[^1] != from)
+                        path.Add(parent[path[^1]]);
+                    path.Reverse();
+                    return path;
+                }
+
+                queue.Enqueue(next);
+            }
+        }
+
+        return null;
+    }
+
+    private IEnumerable<Position> Neighbors(Position position)
+    {
+        var cell = Get(position.Layer, position.Row, position.Column);
+        foreach (var (direction, rowOffset, columnOffset) in Offsets)
+        {
+            if (!cell.Connections.HasFlag(ToConnection(direction)))
+                continue;
+
+            var row = position.Row + rowOffset;
+            var column = position.Column + columnOffset;
+            if (Contains(position.Layer, row, column))
+                yield return new Position(row, column, position.Layer);
+        }
+    }
+
+    internal static readonly (GridDirection Direction, int RowOffset, int ColumnOffset)[] Offsets =
+    [
+        (GridDirection.North, -1, 0),
+        (GridDirection.East, 0, 1),
+        (GridDirection.South, 1, 0),
+        (GridDirection.West, 0, -1),
+    ];
+
+    /// <summary>单个方向转为联通标志位。</summary>
+    internal static GridConnection ToConnection(GridDirection direction) => direction switch
+    {
+        GridDirection.North => GridConnection.North,
+        GridDirection.East => GridConnection.East,
+        GridDirection.South => GridConnection.South,
+        GridDirection.West => GridConnection.West,
+        _ => GridConnection.None,
+    };
+
+    internal static (GridDirection? Direction, GridDirection? Opposite) DirectionTo(Position from, Position to)
+    {
+        if (to.Row == from.Row - 1 && to.Column == from.Column)
+            return (GridDirection.North, GridDirection.South);
+        if (to.Row == from.Row + 1 && to.Column == from.Column)
+            return (GridDirection.South, GridDirection.North);
+        if (to.Column == from.Column + 1 && to.Row == from.Row)
+            return (GridDirection.East, GridDirection.West);
+        if (to.Column == from.Column - 1 && to.Row == from.Row)
+            return (GridDirection.West, GridDirection.East);
+        return (null, null);
+    }
+}

@@ -5,7 +5,7 @@ namespace WcsDemo.DeviceSimulator.Layout;
 /// <summary>布局结构校验。</summary>
 public static class LayoutValidator
 {
-    public static void Validate(SimulatorLayout layout)
+    public static GridMap Validate(SimulatorLayout layout)
     {
         if (layout.Version <= 0)
             throw new InvalidDataException("布局版本号必须大于 0");
@@ -50,6 +50,7 @@ public static class LayoutValidator
         }
 
         ValidateParameters(layout.Simulation ?? new SimulationParameters());
+        return GridMapBuilder.Build(layout);
     }
 
     private static void ValidateParameters(SimulationParameters parameters)
