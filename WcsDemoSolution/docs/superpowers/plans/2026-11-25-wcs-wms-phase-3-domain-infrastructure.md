@@ -5302,13 +5302,13 @@ git commit -m "feat: 添加初始迁移并接线 WebApi 数据访问"
 - Consumes: 任务 1–10 全部交付。
 - Produces: 阶段 3 验收结论与阶段 4 交接信息。
 
-- [ ] **Step 1: 全量验证**
+- [x] **Step 1: 全量验证**
 
 Run: `dotnet build WcsDemoSolution.slnx`
 Run: `dotnet test WcsDemoSolution.slnx`
 Expected: 构建 0 警告；全部测试通过，记录实际测试数（Contracts 29 + DeviceSimulator 78 + Domain + Infrastructure）。
 
-- [ ] **Step 2: 更新 `WcsDemoSolution/docs/progress.md`**
+- [x] **Step 2: 更新 `WcsDemoSolution/docs/progress.md`**
 
 - 阶段总览：阶段 3 改为 ✅ 完成，注明日期 2026年11月25日、`main` 提交号、测试数。
 - 当前状态：阶段 3 交付要点（领域实体与状态机、23 张表的 EF 映射、WMS/WCS/布局/系统仓储、InMemory 仓储单测、`InitialCreate` 迁移、WebApi DI 接线）；下一步为「生成阶段 4（WMS 模块 + REST API + 认证）实施计划」，暂不编码。
@@ -5322,13 +5322,13 @@ Expected: 构建 0 警告；全部测试通过，记录实际测试数（Contrac
 - 新增「关键裁决记录（阶段 3）」：EF 版本回退、Hoists 表合并、枚举字符串存储、Domain.DeviceKind 与 Contracts.DeviceType 分离、R-D1（`DeviceKind` 由任务 5 提前创建）。
 - 新会话启动清单：下一阶段计划待生成。
 
-- [ ] **Step 3: 更新 `CLAUDE.md`**
+- [x] **Step 3: 更新 `CLAUDE.md`**
 
 - 「当前阶段（2026年11月25日）」改为：阶段 1、2、2.5、3 已完成并提交 `main`，测试数；阶段 3 交付摘要；下一步生成阶段 4 计划；暂不编码。
 - 技术栈行补充：数据库访问使用 EF Core 9 + Pomelo 9（MySQL 8），因 Pomelo 尚未支持 EF Core 10。
 - 其余章节保持不变。
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交**
 
 ```bash
 git add WcsDemoSolution/docs/progress.md CLAUDE.md
