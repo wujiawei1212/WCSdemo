@@ -114,7 +114,8 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
             var stepId = _activeStepId;
             _activeStepId = null;
             ApplyBatteryCost(_pendingBatteryCost);
-            if (_pendingTarget is not null)
+            // 故障任务只消耗电量，不结算目标位置，避免设备与关联设备（如轿厢内穿梭车）位置矛盾
+            if (!_willFail && _pendingTarget is not null)
                 CurrentPosition = _pendingTarget;
             OnCommandFinished(events, !_willFail);
 

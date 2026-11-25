@@ -9,7 +9,8 @@ namespace WcsDemo.DeviceSimulator.Tests;
 
 public class ShuttleHoistTests
 {
-    private static (SimulationWorld World, ShuttleSimulator Shuttle, LiftSimulator Lift) Create()
+    private static (SimulationWorld World, ShuttleSimulator Shuttle, LiftSimulator Lift) Create(
+        FaultInjector? liftFaults = null)
     {
         var gridSpec = new GridSpec
         {
@@ -42,7 +43,7 @@ public class ShuttleHoistTests
         var world = new SimulationWorld(grid);
         var lift = new LiftSimulator(
             new DeviceSpec("LIFT-01", DeviceType.Lift, 5301, Row: 1, Column: 1),
-            new SimulationParameters(), NoFaults(), world);
+            new SimulationParameters(), liftFaults ?? NoFaults(), world);
         var shuttle = new ShuttleSimulator(
             new DeviceSpec("SHUTTLE-01", DeviceType.Shuttle, 5101, Row: 1, Column: 1),
             grid, new SimulationParameters(), NoFaults(), world);
@@ -121,5 +122,25 @@ public class ShuttleHoistTests
         var result = second.HandleCommand("step-2", "EnterHoist", EnterArgs("LIFT-01"));
         Assert.False(result.Accepted);
         Assert.Equal("HOIST_BUSY", result.ErrorCode);
+    }
+
+    [Fact]
+    public void FailedLiftMove_KeepsLiftAndShuttleOnOriginalLayer()
+    {
+        var (world, shuttle, lift) = Create(
+            new FaultInjector(new FaultInjectionOptions { FailOnTaskNumber = 1 }, () => 1.0));
+        shuttle.HandleCommand("step-1", "EnterHoist", EnterArgs("LIFT-01"));
+        shuttle.Tick(TimeSpan.FromSeconds(1));
+
+        lift.HandleCommand("step-2", "MoveTo", JsonSerializer.SerializeToElement(new { layer = 2 }));
+        var events = lift.Tick(TimeSpan.FromSeconds(4));
+
+        Assert.Contains(events, e => e is TaskFailedEvent);
+        Assert.Equal(1, lift.CurrentPosition.Layer);
+        Assert.Equal(1, lift.Snapshot().Position!.Layer);
+        Assert.Equal(1, shuttle.CurrentPosition.Layer);
+        Assert.True(shuttle.InHoist);
+        Assert.Same(shuttle, world.FindLoadedShuttle("LIFT-01"));
+        Assert.Equal(DeviceState.Fault, lift.State);
     }
 }
