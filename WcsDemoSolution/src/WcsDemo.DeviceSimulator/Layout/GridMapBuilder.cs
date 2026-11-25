@@ -52,11 +52,17 @@ public static class GridMapBuilder
         {
             foreach (var station in layout.ChargingStations ?? Array.Empty<ChargingStationSpec>())
             {
-                var key = (station.Layer, station.Row, station.Column);
-                if (!cells.TryGetValue(key, out var cell))
+                // 兼容模式沿用旧契约：每层一个充电桩、各排共用，按列覆盖该层所有排。
+                if (station.Layer < 1 || station.Layer > warehouse.Layers
+                    || station.Column < 1 || station.Column > warehouse.Columns)
                     throw new InvalidDataException(
-                        $"充电桩坐标越界：L{station.Layer}-R{station.Row}-C{station.Column}");
-                cells[key] = cell with { Type = GridCellType.ChargingStation };
+                        $"充电桩坐标越界：L{station.Layer}-C{station.Column}");
+
+                for (var row = 1; row <= warehouse.Rows; row++)
+                {
+                    var key = (station.Layer, row, station.Column);
+                    cells[key] = cells[key] with { Type = GridCellType.ChargingStation };
+                }
             }
         }
 

@@ -120,6 +120,13 @@ public class GridShuttleEndToEndTests : IAsyncLifetime
             "lift-1"));
         await ReadUntilAsync(lift, MessageType.TaskCompleted, TimeSpan.FromSeconds(5));
 
+        // 换层完成后同步的穿梭车状态必须按设备标识路由到穿梭车端口，而非提升机端口。
+        var synced = await ReadUntilAsync(shuttle, MessageType.StatusReport, TimeSpan.FromSeconds(5));
+        var syncedStatus = synced.Payload.GetProperty("status");
+        Assert.True(syncedStatus.GetProperty("inHoist").GetBoolean());
+        Assert.Equal(2, syncedStatus.GetProperty("position").GetProperty("layer").GetInt32());
+        Assert.Equal("LIFT-01", syncedStatus.GetProperty("hoistId").GetString());
+
         await SendAsync(shuttle, Envelope.Create(
             MessageType.TaskRequest, "SHUTTLE-01",
             TaskRequestPayload.For("ExitHoist", new { row = 2, column = 1 }),

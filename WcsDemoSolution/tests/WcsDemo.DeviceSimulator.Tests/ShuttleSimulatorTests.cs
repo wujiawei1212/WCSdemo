@@ -142,6 +142,19 @@ public class ShuttleSimulatorTests
     }
 
     [Fact]
+    public void IdleAtChargingStation_NonFirstRow_StartsChargingInCompatibleLayout()
+    {
+        // 兼容模式下充电桩按列覆盖所有排，第 3 排同样可充电并升温电量。
+        var shuttle = CreateShuttle(row: 3, column: 4, battery: 50);
+
+        var events = shuttle.Tick(TimeSpan.FromSeconds(1));
+
+        Assert.Contains(events, e => e is DeviceStatusChangedEvent);
+        Assert.Equal(DeviceState.Charging, shuttle.State);
+        Assert.Equal(50.5, shuttle.BatteryLevel, 3);
+    }
+
+    [Fact]
     public void Charging_ReachesTarget_StopsAndRemainsAtStation()
     {
         var shuttle = CreateShuttle(column: 4, battery: 89.5);
