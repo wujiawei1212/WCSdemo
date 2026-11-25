@@ -20,6 +20,7 @@ public sealed class MoveOrderRepository(WcsDbContext db) : IMoveOrderRepository
         MoveOrderStatus status,
         CancellationToken cancellationToken = default) =>
         await db.MoveOrders
+            .Include(x => x.Lines)
             .Where(x => x.Status == status)
             .OrderBy(x => x.Id)
             .ToListAsync(cancellationToken);

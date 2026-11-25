@@ -112,6 +112,7 @@ public sealed class TransferTask : Entity
         ErrorCode = null;
         StartedAt = null;
         FinishedAt = null;
+        WaitingForClearance = false;
     }
 
     /// <summary>父任务标记为等待清障，期间不允许开始。</summary>

@@ -55,6 +55,27 @@ public class ContainerTests
     }
 
     [Fact]
+    public void StageTo_WithWrongOriginalLocation_Throws()
+    {
+        var container = new Container("TRAY-0001", 1, 10, 5);
+
+        Assert.Throws<DomainException>(() => container.StageTo(99, 6, 42));
+        Assert.Equal(ContainerStatus.InStock, container.Status);
+        Assert.Equal(5L, container.LocationId);
+    }
+
+    [Fact]
+    public void RestoreTo_WrongLocation_Throws()
+    {
+        var container = new Container("TRAY-0001", 1, 10, 5);
+        container.StageTo(99, 5, 42);
+
+        Assert.Throws<DomainException>(() => container.RestoreTo(6));
+        Assert.Equal(ContainerStatus.Staged, container.Status);
+        Assert.Equal(5L, container.OriginalLocationId);
+    }
+
+    [Fact]
     public void RestoreTo_WhenNotStaged_Throws()
     {
         var container = new Container("TRAY-0001", 1, 10, 5);

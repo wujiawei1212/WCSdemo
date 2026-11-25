@@ -9,7 +9,7 @@
 | 1 | 解决方案骨架 + 协议契约 | ✅ 完成（2026年11月23日，main `2ce6046`，已推送） |
 | 2 | 设备模拟器基础（三类设备、电量/充电、故障注入、TCP 服务、布局拉取与热重载） | ✅ 完成（2026年11月24日，main `f417bea`） |
 | 2.5 | 模拟器与协议扩展（四向网格移动、载货状态、多提升机轿厢/井道、进出提升机、桩位/缓冲位/井道口、分段移动、充满离桩） | ✅ 完成（2026年11月25日，main `92f2a69`，测试 Contracts 29 + DeviceSimulator 78 = 107） |
-| 3 | Domain + Infrastructure + 数据库迁移（移库/清障任务模型、载货/暂存、父子任务、网格快照） | ✅ 完成（2026年11月25日，代码交付 main `7472d07`，测试 235） |
+| 3 | Domain + Infrastructure + 数据库迁移（移库/清障任务模型、载货/暂存、父子任务、网格快照） | ✅ 完成（2026年11月25日，代码交付 main `7472d07`，最终审查修复后测试 238） |
 | 4 | WMS 模块 + REST API + 认证（移库业务、清障编排、可达性分配） | ⬜ |
 | 5 | WCS 引擎 + 路径预约 + 设备驱动 + SignalR | ⬜ |
 | 6 | 前端脚手架 + 登录 + 仓库建模器画布（网格类型/联通绘制、特殊格、多提升机） | ⬜ |
@@ -18,15 +18,15 @@
 
 ## 当前状态（2026年11月25日）
 
-- 分支：`main`（阶段 3 代码交付提交点 `7472d07`，文档收尾提交紧随其后）
-- **阶段 3 已完成**（2026年11月25日，测试 235 全绿），交付要点：
+- 分支：`main`（阶段 3 代码交付提交点 `7472d07`；其后还有计划勾选提交与文档收尾提交，并非紧随其后）
+- **阶段 3 已完成**（2026年11月25日，最终审查修复后测试 238 全绿），交付要点：
   - **领域实体与状态机**：Domain 层覆盖库存/容器/订单/任务与步骤（含父子任务）/移库/设备状态/布局/系统设置等聚合物，状态迁移只经实体方法，非法迁移抛 `DomainException`
   - **23 张表 EF 映射**：`WcsDbContext` 的 23 个 `DbSet` 与实体一一对应；枚举统一按字符串 `varchar(32)` 存储（`GridDirection` 位掩码例外，按 `int` 存储）；JSON 列 `longtext`、时间 `datetime(6)`，唯一索引与外键删除行为按计划
   - **仓储**：WMS、WCS、布局与系统仓储接口位于 Domain、EF Core 实现位于 Infrastructure（不暴露 `IQueryable`；`DeviceStateSnapshot.UpsertAsync` 为先查后改）
   - **仓储单测**：基于 EF Core InMemory，覆盖 WMS/WCS/布局/系统仓储
   - **`InitialCreate` 迁移**：由设计时工厂生成，含 Designer 与模型快照，覆盖全部 23 张表
   - **WebApi DI 接线**：注册 Infrastructure 数据访问，但不在启动时连接数据库
-  - **测试**：Contracts 29 + DeviceSimulator 78 + Domain 104 + Infrastructure 24 = 235 个用例全绿，0 失败；Wms/Wcs/WebApi 测试项目暂为空
+  - **测试**：Contracts 29 + DeviceSimulator 78 + Domain 107 + Infrastructure 24 = 238 个用例全绿，0 失败；Wms/Wcs/WebApi 测试项目暂为空
 - **下一步**：生成阶段 4（WMS 模块 + REST API + 认证）实施计划；当前约定暂不开始编码
 - 阶段 2 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-24-wcs-wms-phase-2-device-simulator.md`
 - 阶段 2.5 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-25-wcs-wms-phase-2-5-simulator-extension.md`（已完成）
@@ -45,15 +45,19 @@
   - EF Core 9.0.23 + Pomelo 9.0.0；Pomelo 支持 EF Core 10 后再升级（升级时同步重建迁移）
   - 未加行版本/乐观锁（阶段 5 单调度循环期评估）
   - 仓储单测使用 EF Core InMemory，尚无 MySQL 真实集成测试（阶段 8 Docker）
-  - 未单列 `Hoists` 表（提升机由 `DeviceInstances` Kind=Lift + `GridCells` HoistAccess 表达，见裁决 2）
+  - 未单列 `Hoists` 表（提升机由 `DeviceInstances` Kind=Lift + `GridCells` HoistAccess 表达，见阶段 3 裁决 2）；设计文档 4.x 的 Hoists 表描述以阶段 3 裁决 2 为准
   - Identity 用户/角色表延后到阶段 4
   - 迁移未在启动时自动执行（阶段 8 统一初始化）
   - `MigrationTests.CreateScript_ContainsAllTables` 基于当前模型生成脚本，不校验迁移文件本身；后续补基于迁移的断言
-  - 既有构建告警 NU1902（MySqlConnector）与 MSB3277（EF Relational 版本冲突），后续升级 Pomelo 时一并处理
-  - 仓储单测若干覆盖不足（Include 测试复用同一 DbContext、TaskEvents 排序未断言、TaskStep/TaskEvent 未插父任务、`ListQueuedAsync` 过滤未覆盖、WebApi DI 未断言新仓储）
+  - 阶段 3 引入的构建告警 NU1902（MySqlConnector 2.4.0）与 MSB3277（EF Relational 9.0.0/9.0.23 冲突）已在最终审查修复中解决：显式引用 `MySqlConnector` 2.6.1（首个修复版本）与 `Microsoft.EntityFrameworkCore.Relational` 9.0.23，全量构建 0 告警
+  - 仓储单测若干覆盖不足（TaskEvents 排序未断言、TaskStep/TaskEvent 未插父任务、`ListQueuedAsync` 过滤未覆盖、WebApi DI 未断言新仓储）
 - **阶段 5 执行前确认**：驱动的关联键统一使用 `CorrelationId`、每台设备独立连接
 - **阶段 4**：仿真参数改为 API 下发并由设备管理页编辑；新增 `SimulationSettings` 表
 - **阶段 4**：接入 `ApiLayoutSource` 时，把布局 null 归一化下沉到 `DeviceFactory`/`LayoutValidator`；并考虑给布局 DTO 的 `deviceType` 等关键字段加必填校验（缺失当前会默认 `Shuttle`）
+- **阶段 4**：补齐布局/设置仓储（`AddWarehouseAsync`、GridCells/DeviceInstances/ChargingStations/BufferPositions 批量读写、`GetCurrentVersionAsync`、`ChargingPolicies`/`SimulationSettings` 仓储）；明确 `GetLatestVersionAsync` 是最高版本而非当前版本
+- **阶段 4**：领域校验边界（字符串长度上限、`double.NaN/Infinity`、`MoveOrder.ParentTaskId > 0`、`TaskEvent.Detail` 空白校验、`ContainerStatus.InTransit` 未启用）由 API DTO 或领域补强
+- **阶段 8**：迁移脚本级测试（列类型/索引/FK 删除行为、Up/Down），当前 `GenerateCreateScript` 只来自模型
+- **其他已分诊 Minor**：`OperationLogRepository` 的 take 参数校验、`InventoryTransaction` 同时间戳稳定排序、DI 仓储解析测试、充电桩“每层唯一”数据库约束
 - **注意**：阶段 2 裁决 7（车自行跨层）与裁决 8（充满后停在桩位）已被 2026年11月25日设计修订取代，见下节
 
 阶段 1 技术债 1–5 与 6 的文档漂移已偿还（6 的阶段 1 计划 `Encode` 示例未改）。

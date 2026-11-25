@@ -90,6 +90,20 @@ public class TransferTaskTests
     }
 
     [Fact]
+    public void Requeue_ClearsWaitingForClearance_AllowsStart()
+    {
+        var task = NewTask();
+        task.MarkWaitingForClearance();
+        task.Fail("CLEARANCE_FAILED");
+
+        task.Requeue();
+        task.Start();
+
+        Assert.False(task.WaitingForClearance);
+        Assert.Equal(TransferTaskStatus.Executing, task.Status);
+    }
+
+    [Fact]
     public void Requeue_FromQueued_Throws()
     {
         var task = NewTask();

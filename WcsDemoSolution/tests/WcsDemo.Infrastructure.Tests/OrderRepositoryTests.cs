@@ -15,6 +15,7 @@ public class OrderRepositoryTests
         order.AddLine(1, 10);
         await repository.AddAsync(order);
         await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
 
         var found = await repository.GetByNoAsync("IN-0001");
 
@@ -31,6 +32,7 @@ public class OrderRepositoryTests
         order.AddLine(1, 10);
         await repository.AddAsync(order);
         await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
 
         var found = await repository.GetByNoAsync("OUT-0001");
 

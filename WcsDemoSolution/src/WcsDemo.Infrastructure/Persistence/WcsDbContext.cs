@@ -60,10 +60,6 @@ public sealed class WcsDbContext(DbContextOptions<WcsDbContext> options)
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(WcsDbContext).Assembly);
-
-        // DeviceStateSnapshot 不继承 Entity，需显式指定设备号主键；
-        // 详细配置在 DeviceStateSnapshotConfiguration 中覆盖。
-        modelBuilder.Entity<DeviceStateSnapshot>().HasKey(s => s.DeviceId);
     }
 
     Task<int> IUnitOfWork.SaveChangesAsync(CancellationToken cancellationToken) =>

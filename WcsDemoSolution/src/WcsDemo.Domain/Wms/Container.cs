@@ -61,6 +61,8 @@ public sealed class Container : Entity
         RequireInStock("暂存");
         if (bufferLocationId < 1 || originalLocationId < 1 || parentTaskId < 1)
             throw new DomainException("暂存参数无效");
+        if (LocationId is null || LocationId != originalLocationId)
+            throw new DomainException($"容器 {Barcode} 的原库位 {originalLocationId} 与当前库位 {LocationId} 不一致");
 
         Status = ContainerStatus.Staged;
         LocationId = bufferLocationId;
@@ -76,6 +78,8 @@ public sealed class Container : Entity
             throw new DomainException($"容器 {Barcode} 未处于暂存状态，不能恢复");
         if (locationId < 1)
             throw new DomainException("恢复库位无效");
+        if (OriginalLocationId is null || locationId != OriginalLocationId)
+            throw new DomainException($"容器 {Barcode} 的恢复库位 {locationId} 与原库位 {OriginalLocationId} 不一致");
 
         Status = ContainerStatus.InStock;
         LocationId = locationId;

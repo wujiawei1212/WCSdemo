@@ -106,6 +106,7 @@ public class MoveOrderRepositoryTests
         order.AddLine(1, 2, 3);
         await repository.AddAsync(order);
         await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
 
         var found = await repository.GetByNoAsync("MV-0001");
 
@@ -120,16 +121,20 @@ public class MoveOrderRepositoryTests
         using var db = TestDbContexts.InMemory();
         var repository = new MoveOrderRepository(db);
         var created = new MoveOrder("MV-0001");
+        created.AddLine(1, 2, 3);
         var completed = new MoveOrder("MV-0002");
         completed.Start();
         completed.Complete();
         await repository.AddAsync(created);
         await repository.AddAsync(completed);
         await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
 
         var result = await repository.ListByStatusAsync(MoveOrderStatus.Created);
 
         Assert.Single(result);
         Assert.Equal("MV-0001", result[0].OrderNo);
+        Assert.Single(result[0].Lines);
+        Assert.Equal(3, result[0].Lines.Single().TargetLocationId);
     }
 }
