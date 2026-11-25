@@ -7,4 +7,7 @@ public sealed record DeviceStatus(
     DeviceState State,
     Position? Position = null,
     double? BatteryLevel = null,
-    ChargingState ChargingState = ChargingState.NotCharging);
+    ChargingState ChargingState = ChargingState.NotCharging,
+    bool IsLoaded = false,
+    bool InHoist = false,
+    string? HoistId = null);
