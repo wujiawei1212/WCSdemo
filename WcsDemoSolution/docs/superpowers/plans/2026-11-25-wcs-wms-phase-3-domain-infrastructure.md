@@ -3658,7 +3658,7 @@ git commit -m "feat: 搭建 EF Core 基础设施与数据库上下文"
 - Consumes: `WcsDbContext`、WMS 实体。
 - Produces: `IItemRepository`、`ILocationRepository`、`IContainerRepository`、`IInventoryTransactionRepository`、`IMoveOrderRepository`、`IInboundOrderRepository`、`IOutboundOrderRepository`；对应 EF 实现与 DI 注册。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 创建 `tests/WcsDemo.Infrastructure.Tests/WmsRepositoryTests.cs`：
 
@@ -3866,12 +3866,12 @@ public class OrderRepositoryTests
 }
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `dotnet test tests/WcsDemo.Infrastructure.Tests --filter "ItemRepositoryTests|LocationRepositoryTests|ContainerRepositoryTests|MoveOrderRepositoryTests|OrderRepositoryTests"`
 Expected: 编译失败（仓储类型与实现不存在）。
 
-- [ ] **Step 3: 实现仓储接口（Domain）**
+- [x] **Step 3: 实现仓储接口（Domain）**
 
 `src/WcsDemo.Domain/Wms/Repositories/InventoryRepositories.cs`：
 
@@ -3971,7 +3971,7 @@ public interface IOutboundOrderRepository
 }
 ```
 
-- [ ] **Step 4: 实现 EF 配置**
+- [x] **Step 4: 实现 EF 配置**
 
 `src/WcsDemo.Infrastructure/Persistence/Configurations/DbTypes.cs`：
 
@@ -4176,7 +4176,7 @@ public sealed class OutboundOrderLineConfiguration : IEntityTypeConfiguration<Ou
 }
 ```
 
-- [ ] **Step 5: 实现仓储并注册 DI**
+- [x] **Step 5: 实现仓储并注册 DI**
 
 `src/WcsDemo.Infrastructure/Persistence/Repositories/InventoryRepositories.cs`：
 
@@ -4346,12 +4346,12 @@ using WcsDemo.Infrastructure.Persistence.Repositories;
         services.AddScoped<IOutboundOrderRepository, OutboundOrderRepository>();
 ```
 
-- [ ] **Step 6: 运行测试确认通过**
+- [x] **Step 6: 运行测试确认通过**
 
 Run: `dotnet test tests/WcsDemo.Infrastructure.Tests`
 Expected: 全部通过（4 + 10 = 14 个用例）。
 
-- [ ] **Step 7: 提交**
+- [x] **Step 7: 提交**
 
 ```bash
 git add src/WcsDemo.Domain src/WcsDemo.Infrastructure tests/WcsDemo.Infrastructure.Tests
