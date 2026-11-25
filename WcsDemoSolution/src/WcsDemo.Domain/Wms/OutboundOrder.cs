@@ -1,0 +1,68 @@
+using WcsDemo.Domain.Common;
+
+namespace WcsDemo.Domain.Wms;
+
+/// <summary>出库单。</summary>
+public sealed class OutboundOrder : Entity
+{
+    private readonly List<OutboundOrderLine> _lines = [];
+
+    private OutboundOrder()
+    {
+    }
+
+    public OutboundOrder(string orderNo)
+    {
+        if (string.IsNullOrWhiteSpace(orderNo))
+            throw new DomainException("出库单号不能为空");
+
+        OrderNo = orderNo;
+        CreatedAt = DateTime.UtcNow;
+    }
+
+    public string OrderNo { get; private set; } = null!;
+
+    public OutboundOrderStatus Status { get; private set; } = OutboundOrderStatus.Created;
+
+    public DateTime CreatedAt { get; private set; }
+
+    public IReadOnlyCollection<OutboundOrderLine> Lines => _lines;
+
+    public OutboundOrderLine AddLine(long itemId, int quantity)
+    {
+        if (Status != OutboundOrderStatus.Created)
+            throw new DomainException($"出库单 {OrderNo} 已分配，不能再添加明细");
+
+        var line = new OutboundOrderLine(itemId, quantity);
+        _lines.Add(line);
+        return line;
+    }
+
+    public void Allocate()
+    {
+        if (Status != OutboundOrderStatus.Created)
+            throw new DomainException($"出库单 {OrderNo} 当前状态 {Status} 不能分配");
+        Status = OutboundOrderStatus.Allocated;
+    }
+
+    public void StartPicking()
+    {
+        if (Status != OutboundOrderStatus.Allocated)
+            throw new DomainException($"出库单 {OrderNo} 当前状态 {Status} 不能开始拣货");
+        Status = OutboundOrderStatus.Picking;
+    }
+
+    public void Complete()
+    {
+        if (Status != OutboundOrderStatus.Picking)
+            throw new DomainException($"出库单 {OrderNo} 当前状态 {Status} 不能完成");
+        Status = OutboundOrderStatus.Completed;
+    }
+
+    public void Cancel()
+    {
+        if (Status is not (OutboundOrderStatus.Created or OutboundOrderStatus.Allocated))
+            throw new DomainException($"出库单 {OrderNo} 当前状态 {Status} 不能取消");
+        Status = OutboundOrderStatus.Cancelled;
+    }
+}
