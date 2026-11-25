@@ -108,7 +108,7 @@
 **Interfaces:**
 - Produces: `Entity`（`long Id { get; protected set; }`）、`DomainException(string message)`、`LocationStatus { Free, Occupied, Locked, Disabled }`、`Location(string code, int row, int column, int layer)` 与 `Lock/Occupy/Release/Disable/Enable`、`OperationLog(string category, string message, string? userName = null)`。后续任务全部继承 `Entity`（`DeviceStateSnapshot` 除外）。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 创建 `tests/WcsDemo.Domain.Tests/WcsDemo.Domain.Tests.csproj`：
 
@@ -277,12 +277,12 @@ public class OperationLogTests
   <Project Path="tests/WcsDemo.Domain.Tests/WcsDemo.Domain.Tests.csproj" />
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `dotnet test tests/WcsDemo.Domain.Tests --filter LocationTests`
 Expected: 编译失败（`WcsDemo.Domain.Common`、`WcsDemo.Domain.Wms`、`Location` 不存在）。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `src/WcsDemo.Domain/Common/Entity.cs`：
 
@@ -439,12 +439,12 @@ public sealed class OperationLog : Entity
 }
 ```
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `dotnet test tests/WcsDemo.Domain.Tests`
 Expected: 全部通过（16 个用例）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add WcsDemoSolution.slnx src/WcsDemo.Domain tests/WcsDemo.Domain.Tests
@@ -465,7 +465,7 @@ git commit -m "feat: 添加领域实体基类、库位与操作日志模型"
 - Consumes: `Entity`、`DomainException`。
 - Produces: `Item(string sku, string name, string? specification = null)`；`ContainerStatus { InStock, Staged, InTransit, Outbound }`；`Container(string barcode, long itemId, int quantity, long locationId)` 与 `MoveTo(long)/StageTo(long bufferLocationId, long originalLocationId, long parentTaskId)/RestoreTo(long)/Ship()`；属性 `LocationId/StagingLocationId/OriginalLocationId/StagedByTaskId`。阶段 4 清障编排与阶段 5 恢复任务依赖这些字段。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 创建 `tests/WcsDemo.Domain.Tests/ContainerTests.cs`：
 
@@ -576,12 +576,12 @@ public class ContainerTests
 }
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `dotnet test tests/WcsDemo.Domain.Tests --filter ContainerTests`
 Expected: 编译失败（`Container`、`ContainerStatus` 不存在）。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `src/WcsDemo.Domain/Wms/Item.cs`：
 
@@ -737,12 +737,12 @@ public sealed class Container : Entity
 }
 ```
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `dotnet test tests/WcsDemo.Domain.Tests`
 Expected: 全部通过（11 + 12 = 23 个用例）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/WcsDemo.Domain tests/WcsDemo.Domain.Tests
@@ -766,7 +766,7 @@ git commit -m "feat: 添加物料与容器暂存状态机"
 - Consumes: `Entity`、`DomainException`。
 - Produces: `MoveOrderStatus { Created, Executing, Completed, Failed, Cancelled }`；`MoveOrder(string orderNo, long? parentTaskId = null)` 与 `AddLine(long containerId, long sourceLocationId, long targetLocationId)/Start()/Complete()/Fail()/Cancel()`、`Lines`；`InventoryTransactionType { Inbound, Outbound, Move, Clearance, Restore }`；`InventoryTransaction(InventoryTransactionType type, long itemId, int quantity, long? containerId, long? fromLocationId, long? toLocationId, string? orderNo, DateTime? occurredAt = null)`。阶段 4 移库与清障编排依赖这些类型。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 创建 `tests/WcsDemo.Domain.Tests/MoveOrderTests.cs`：
 
@@ -929,12 +929,12 @@ public class InventoryTransactionTests
 }
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `dotnet test tests/WcsDemo.Domain.Tests --filter "MoveOrderTests|InventoryTransactionTests"`
 Expected: 编译失败（类型不存在）。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `src/WcsDemo.Domain/Wms/MoveOrderStatus.cs`：
 
@@ -1136,12 +1136,12 @@ public sealed class InventoryTransaction : Entity
 }
 ```
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `dotnet test tests/WcsDemo.Domain.Tests`
 Expected: 全部通过（23 + 15 = 38 个用例）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/WcsDemo.Domain tests/WcsDemo.Domain.Tests
@@ -1165,7 +1165,7 @@ git commit -m "feat: 添加移库单与库存流水模型"
 - Consumes: `Entity`、`DomainException`。
 - Produces: `InboundOrderStatus { Created, Receiving, Completed, Cancelled }`、`OutboundOrderStatus { Created, Allocated, Picking, Completed, Cancelled }`；`InboundOrder(string orderNo)` + `AddLine(long itemId, int quantity)`、`StartReceiving()/Complete()/Cancel()`；`InboundOrderLine.AssignTarget(long locationId)`；`OutboundOrder(string orderNo)` + `AddLine(long itemId, int quantity)`、`Allocate()/StartPicking()/Complete()/Cancel()`；`OutboundOrderLine.Reserve(long containerId, long sourceLocationId)`。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 创建 `tests/WcsDemo.Domain.Tests/InboundOutboundOrderTests.cs`：
 
@@ -1324,12 +1324,12 @@ public class InboundOutboundOrderTests
 }
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `dotnet test tests/WcsDemo.Domain.Tests --filter InboundOutboundOrderTests`
 Expected: 编译失败（类型不存在）。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `src/WcsDemo.Domain/Wms/InboundOrderStatus.cs`：
 
@@ -1595,12 +1595,12 @@ public sealed class OutboundOrder : Entity
 }
 ```
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `dotnet test tests/WcsDemo.Domain.Tests`
 Expected: 全部通过（38 + 17 = 55 个用例）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/WcsDemo.Domain tests/WcsDemo.Domain.Tests
@@ -1635,7 +1635,7 @@ git commit -m "feat: 添加入库单与出库单模型"
 
 > **执行顺序说明（裁决 R-D1）**：`DeviceStateSnapshot` 引用 `DeviceKind`，而 `DeviceKind` 属于布局枚举。为避免任务边界不自洽，**任务 5 执行时先创建 `src/WcsDemo.Domain/Layout/DeviceKind.cs`**（内容见任务 6 Step 3），任务 6 不再重复创建该文件。其余布局文件仍由任务 6 创建。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 先创建 `src/WcsDemo.Domain/Layout/DeviceKind.cs`（本任务只需该文件即可编译测试）：
 
@@ -1972,12 +1972,12 @@ public class DeviceStateSnapshotTests
 }
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `dotnet test tests/WcsDemo.Domain.Tests --filter "TransferTaskTests|TaskStepTests|DeviceStateSnapshotTests"`
 Expected: 编译失败（`TransferTask` 等不存在；`DeviceKind` 已由 Step 1 创建）。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `src/WcsDemo.Domain/Wcs/TransferTaskType.cs`：
 
@@ -2477,12 +2477,12 @@ public sealed class DeviceStateSnapshot
 }
 ```
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `dotnet test tests/WcsDemo.Domain.Tests`
 Expected: 全部通过（55 + 32 = 87 个用例）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/WcsDemo.Domain tests/WcsDemo.Domain.Tests
@@ -2520,7 +2520,7 @@ git commit -m "feat: 添加 WCS 任务、步骤、事件与设备快照模型"
   `ChargingPolicy(double low = 20, double critical = 10, double target = 90, bool allowDuringTask = false, ChargingPriority priority = ChargingPriority.High)` + `Update(...)`；
   `SimulationSetting()`（默认值）+ `Update(...)`。阶段 4 布局发布 API 与阶段 5 驱动依赖这些类型。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 创建 `tests/WcsDemo.Domain.Tests/LayoutModelTests.cs`：
 
@@ -2671,12 +2671,12 @@ public class LayoutModelTests
 }
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `dotnet test tests/WcsDemo.Domain.Tests --filter LayoutModelTests`
 Expected: 编译失败（`Warehouse` 等不存在）。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `src/WcsDemo.Domain/Layout/DeviceKind.cs`（若任务 5 已创建则跳过）：
 
@@ -3247,12 +3247,12 @@ public sealed class SimulationSetting : Entity
 }
 ```
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `dotnet test tests/WcsDemo.Domain.Tests`
 Expected: 全部通过（87 + 11 = 98 个用例）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add src/WcsDemo.Domain tests/WcsDemo.Domain.Tests
@@ -3280,7 +3280,7 @@ git commit -m "feat: 添加布局快照与仿真设置模型"
 - Consumes: 任务 1–6 的全部实体。
 - Produces: `IUnitOfWork.SaveChangesAsync(CancellationToken = default)`；`WcsDbContext(DbContextOptions<WcsDbContext>)` 与 23 个 `DbSet`；`WcsDbContextFactory.ServerVersion`；`AddWcsInfrastructure(this IServiceCollection, string connectionString)`。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 创建 `tests/WcsDemo.Infrastructure.Tests/WcsDemo.Infrastructure.Tests.csproj`：
 
@@ -3428,12 +3428,12 @@ public class InfrastructureRegistrationTests
   <Project Path="tests/WcsDemo.Infrastructure.Tests/WcsDemo.Infrastructure.Tests.csproj" />
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run: `dotnet test tests/WcsDemo.Infrastructure.Tests`
 Expected: 编译失败（`WcsDbContext`、`AddWcsInfrastructure`、`IUnitOfWork` 不存在）。
 
-- [ ] **Step 3: 实现**
+- [x] **Step 3: 实现**
 
 `src/WcsDemo.Infrastructure/WcsDemo.Infrastructure.csproj` 完整内容：
 
@@ -3620,7 +3620,7 @@ public static class InfrastructureServiceCollectionExtensions
 }
 ```
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run: `dotnet test tests/WcsDemo.Infrastructure.Tests`
 Expected: 4 个用例全部通过（模型 2 + 注册 2）。
@@ -3628,7 +3628,7 @@ Expected: 4 个用例全部通过（模型 2 + 注册 2）。
 Run: `dotnet tool restore`（在仓库根或解决方案目录执行均可）
 Expected: 恢复 `dotnet-ef 9.0.23`；`dotnet ef --version` 输出 `Entity Framework Core .NET Command-line Tools 9.0.23`。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add WcsDemoSolution.slnx .config src/WcsDemo.Domain src/WcsDemo.Infrastructure tests/WcsDemo.Infrastructure.Tests
@@ -4017,7 +4017,7 @@ public sealed class LocationConfiguration : IEntityTypeConfiguration<Location>
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Code).HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.Code).IsUnique();
-        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.Status);
     }
 }
@@ -4030,7 +4030,7 @@ public sealed class ContainerConfiguration : IEntityTypeConfiguration<Container>
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Barcode).HasMaxLength(64).IsRequired();
         builder.HasIndex(x => x.Barcode).IsUnique();
-        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.Status);
         builder.HasIndex(x => x.LocationId);
         builder.HasIndex(x => x.StagingLocationId);
@@ -4048,7 +4048,7 @@ public sealed class InventoryTransactionConfiguration : IEntityTypeConfiguration
     {
         builder.ToTable("InventoryTransactions");
         builder.HasKey(x => x.Id);
-        builder.Property(x => x.Type).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(x => x.Type).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.Property(x => x.OrderNo).HasMaxLength(32);
         builder.Property(x => x.OccurredAt).HasColumnType(DbTypes.Timestamp).IsRequired();
         builder.HasIndex(x => x.OccurredAt);
@@ -4078,7 +4078,7 @@ public sealed class MoveOrderConfiguration : IEntityTypeConfiguration<MoveOrder>
         builder.HasKey(x => x.Id);
         builder.Property(x => x.OrderNo).HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.OrderNo).IsUnique();
-        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.Status);
         builder.HasIndex(x => x.ParentTaskId);
         builder.HasMany(x => x.Lines)
@@ -4118,7 +4118,7 @@ public sealed class InboundOrderConfiguration : IEntityTypeConfiguration<Inbound
         builder.HasKey(x => x.Id);
         builder.Property(x => x.OrderNo).HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.OrderNo).IsUnique();
-        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.Status);
         builder.HasMany(x => x.Lines)
             .WithOne()
@@ -4150,7 +4150,7 @@ public sealed class OutboundOrderConfiguration : IEntityTypeConfiguration<Outbou
         builder.HasKey(x => x.Id);
         builder.Property(x => x.OrderNo).HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.OrderNo).IsUnique();
-        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.Status);
         builder.HasMany(x => x.Lines)
             .WithOne()
@@ -4692,8 +4692,8 @@ public sealed class TransferTaskConfiguration : IEntityTypeConfiguration<Transfe
         builder.HasKey(x => x.Id);
         builder.Property(x => x.TaskNo).HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.TaskNo).IsUnique();
-        builder.Property(x => x.Type).HasConversion<string>().HasMaxLength(16).IsRequired();
-        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(x => x.Type).HasConversion<string>().HasMaxLength(32).IsRequired();
+        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.Property(x => x.SourceCode).HasMaxLength(32).IsRequired();
         builder.Property(x => x.TargetCode).HasMaxLength(32).IsRequired();
         builder.Property(x => x.OrderNo).HasMaxLength(32);
@@ -4722,7 +4722,7 @@ public sealed class TaskStepConfiguration : IEntityTypeConfiguration<TaskStep>
         builder.Property(x => x.Command).HasMaxLength(32).IsRequired();
         builder.Property(x => x.ArgsJson).HasColumnType(DbTypes.Json).IsRequired();
         builder.Property(x => x.ResourceKey).HasMaxLength(64);
-        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.Property(x => x.ErrorCode).HasMaxLength(64);
         builder.Property(x => x.CreatedAt).HasColumnType(DbTypes.Timestamp).IsRequired();
         builder.Property(x => x.StartedAt).HasColumnType(DbTypes.Timestamp);
@@ -4741,7 +4741,7 @@ public sealed class TaskEventConfiguration : IEntityTypeConfiguration<TaskEvent>
     {
         builder.ToTable("TaskEvents");
         builder.HasKey(x => x.Id);
-        builder.Property(x => x.Type).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(x => x.Type).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.Property(x => x.Detail).HasColumnType(DbTypes.Json).IsRequired();
         builder.Property(x => x.OccurredAt).HasColumnType(DbTypes.Timestamp).IsRequired();
         builder.HasIndex(x => new { x.TransferTaskId, x.OccurredAt });
@@ -4769,8 +4769,8 @@ public sealed class DeviceStateSnapshotConfiguration : IEntityTypeConfiguration<
         builder.ToTable("DeviceStateSnapshots");
         builder.HasKey(x => x.DeviceId);
         builder.Property(x => x.DeviceId).HasMaxLength(32);
-        builder.Property(x => x.Kind).HasConversion<string>().HasMaxLength(16).IsRequired();
-        builder.Property(x => x.State).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(x => x.Kind).HasConversion<string>().HasMaxLength(32).IsRequired();
+        builder.Property(x => x.State).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.Property(x => x.HoistId).HasMaxLength(32);
         builder.Property(x => x.UpdatedAt).HasColumnType(DbTypes.Timestamp).IsRequired();
         builder.HasIndex(x => x.UpdatedAt);
@@ -4820,7 +4820,7 @@ public sealed class GridCellConfiguration : IEntityTypeConfiguration<GridCell>
     {
         builder.ToTable("GridCells");
         builder.HasKey(x => x.Id);
-        builder.Property(x => x.Kind).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(x => x.Kind).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.Property(x => x.Connectivity).HasConversion<int>();
         builder.HasIndex(x => new { x.LayoutVersionId, x.Layer, x.Row, x.Column }).IsUnique();
         builder.HasOne<LayoutVersion>()
@@ -4837,7 +4837,7 @@ public sealed class DeviceInstanceConfiguration : IEntityTypeConfiguration<Devic
         builder.ToTable("DeviceInstances");
         builder.HasKey(x => x.Id);
         builder.Property(x => x.DeviceId).HasMaxLength(32).IsRequired();
-        builder.Property(x => x.Kind).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(x => x.Kind).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.HasIndex(x => new { x.LayoutVersionId, x.DeviceId }).IsUnique();
         builder.HasIndex(x => new { x.LayoutVersionId, x.Port }).IsUnique();
         builder.HasOne<LayoutVersion>()
@@ -4895,7 +4895,7 @@ public sealed class ChargingPolicyConfiguration : IEntityTypeConfiguration<Charg
     {
         builder.ToTable("ChargingPolicies");
         builder.HasKey(x => x.Id);
-        builder.Property(x => x.ChargeTaskPriority).HasConversion<string>().HasMaxLength(16).IsRequired();
+        builder.Property(x => x.ChargeTaskPriority).HasConversion<string>().HasMaxLength(32).IsRequired();
     }
 }
 
@@ -5339,16 +5339,16 @@ git commit -m "docs: 阶段 3 收尾"
 
 ## 自审清单（执行前）
 
-- [ ] 每个任务的测试先失败、再实现、再通过
-- [ ] `WcsDemo.Domain` 无任何 PackageReference / ProjectReference
-- [ ] 所有实体属性 `private set`，状态迁移只经方法；`DomainException` 覆盖非法迁移
-- [ ] `WcsDbContext` 的 23 个 `DbSet` 与实体一一对应
-- [ ] EF 配置：枚举字符串、JSON `longtext`、时间 `datetime(6)`、唯一索引与外键删除行为符合计划
-- [ ] 仓储接口不暴露 `IQueryable`；`ListQueuedAsync` 排序与规格一致
-- [ ] `DeviceStateSnapshot.UpsertAsync` 已存在时复制状态而非重复插入
-- [ ] 迁移由设计时工厂生成，文件提交完整（含 Designer 与 Snapshot）
-- [ ] WebApi 注册 Infrastructure 但不在启动时连接数据库
-- [ ] 文档中的测试数、提交号与实际一致
+- [x] 每个任务的测试先失败、再实现、再通过
+- [x] `WcsDemo.Domain` 无任何 PackageReference / ProjectReference
+- [x] 所有实体属性 `private set`，状态迁移只经方法；`DomainException` 覆盖非法迁移
+- [x] `WcsDbContext` 的 23 个 `DbSet` 与实体一一对应
+- [x] EF 配置：枚举字符串、JSON `longtext`、时间 `datetime(6)`、唯一索引与外键删除行为符合计划
+- [x] 仓储接口不暴露 `IQueryable`；`ListQueuedAsync` 排序与规格一致
+- [x] `DeviceStateSnapshot.UpsertAsync` 已存在时复制状态而非重复插入
+- [x] 迁移由设计时工厂生成，文件提交完整（含 Designer 与 Snapshot）
+- [x] WebApi 注册 Infrastructure 但不在启动时连接数据库
+- [x] 文档中的测试数、提交号与实际一致
 
 
 
