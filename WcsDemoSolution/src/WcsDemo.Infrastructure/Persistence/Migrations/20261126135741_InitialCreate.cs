@@ -21,6 +21,8 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                 {
                     Id = table.Column<long>(type: "bigint", nullable: false)
                         .Annotation("MySql:ValueGenerationStrategy", MySqlValueGenerationStrategy.IdentityColumn),
+                    DeviceId = table.Column<string>(type: "varchar(32)", maxLength: 32, nullable: true)
+                        .Annotation("MySql:CharSet", "utf8mb4"),
                     LowBatteryThreshold = table.Column<double>(type: "double", nullable: false),
                     CriticalBatteryThreshold = table.Column<double>(type: "double", nullable: false),
                     TargetChargeLevel = table.Column<double>(type: "double", nullable: false),
@@ -45,6 +47,8 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                     State = table.Column<string>(type: "varchar(32)", maxLength: 32, nullable: false)
                         .Annotation("MySql:CharSet", "utf8mb4"),
                     BatteryLevel = table.Column<double>(type: "double", nullable: true),
+                    ChargingState = table.Column<string>(type: "varchar(32)", maxLength: 32, nullable: false)
+                        .Annotation("MySql:CharSet", "utf8mb4"),
                     Row = table.Column<int>(type: "int", nullable: true),
                     Column = table.Column<int>(type: "int", nullable: true),
                     Layer = table.Column<int>(type: "int", nullable: true),
@@ -272,7 +276,7 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                     Status = table.Column<string>(type: "varchar(32)", maxLength: 32, nullable: false)
                         .Annotation("MySql:CharSet", "utf8mb4"),
                     LocationId = table.Column<long>(type: "bigint", nullable: true),
-                    StagingLocationId = table.Column<long>(type: "bigint", nullable: true),
+                    StagingBufferId = table.Column<long>(type: "bigint", nullable: true),
                     OriginalLocationId = table.Column<long>(type: "bigint", nullable: true),
                     StagedByTaskId = table.Column<long>(type: "bigint", nullable: true)
                 },
@@ -330,6 +334,8 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                     ContainerId = table.Column<long>(type: "bigint", nullable: true),
                     FromLocationId = table.Column<long>(type: "bigint", nullable: true),
                     ToLocationId = table.Column<long>(type: "bigint", nullable: true),
+                    FromBufferId = table.Column<long>(type: "bigint", nullable: true),
+                    ToBufferId = table.Column<long>(type: "bigint", nullable: true),
                     OrderNo = table.Column<string>(type: "varchar(32)", maxLength: 32, nullable: true)
                         .Annotation("MySql:CharSet", "utf8mb4"),
                     OccurredAt = table.Column<DateTime>(type: "datetime(6)", nullable: false)
@@ -354,8 +360,10 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                         .Annotation("MySql:ValueGenerationStrategy", MySqlValueGenerationStrategy.IdentityColumn),
                     MoveOrderId = table.Column<long>(type: "bigint", nullable: false),
                     ContainerId = table.Column<long>(type: "bigint", nullable: false),
-                    SourceLocationId = table.Column<long>(type: "bigint", nullable: false),
-                    TargetLocationId = table.Column<long>(type: "bigint", nullable: false)
+                    SourceLocationId = table.Column<long>(type: "bigint", nullable: true),
+                    SourceBufferId = table.Column<long>(type: "bigint", nullable: true),
+                    TargetLocationId = table.Column<long>(type: "bigint", nullable: true),
+                    TargetBufferId = table.Column<long>(type: "bigint", nullable: true)
                 },
                 constraints: table =>
                 {
@@ -609,15 +617,21 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                 unique: true);
 
             migrationBuilder.CreateIndex(
+                name: "IX_ChargingPolicies_DeviceId",
+                table: "ChargingPolicies",
+                column: "DeviceId",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
                 name: "IX_ChargingStations_LayoutVersionId_Code",
                 table: "ChargingStations",
                 columns: new[] { "LayoutVersionId", "Code" },
                 unique: true);
 
             migrationBuilder.CreateIndex(
-                name: "IX_ChargingStations_LayoutVersionId_Layer_Row_Column",
+                name: "IX_ChargingStations_LayoutVersionId_Layer",
                 table: "ChargingStations",
-                columns: new[] { "LayoutVersionId", "Layer", "Row", "Column" },
+                columns: new[] { "LayoutVersionId", "Layer" },
                 unique: true);
 
             migrationBuilder.CreateIndex(
@@ -642,9 +656,9 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                 column: "StagedByTaskId");
 
             migrationBuilder.CreateIndex(
-                name: "IX_Containers_StagingLocationId",
+                name: "IX_Containers_StagingBufferId",
                 table: "Containers",
-                column: "StagingLocationId");
+                column: "StagingBufferId");
 
             migrationBuilder.CreateIndex(
                 name: "IX_Containers_Status",
@@ -701,6 +715,11 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                 column: "ContainerId");
 
             migrationBuilder.CreateIndex(
+                name: "IX_InventoryTransactions_FromBufferId",
+                table: "InventoryTransactions",
+                column: "FromBufferId");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_InventoryTransactions_ItemId",
                 table: "InventoryTransactions",
                 column: "ItemId");
@@ -709,6 +728,11 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                 name: "IX_InventoryTransactions_OccurredAt",
                 table: "InventoryTransactions",
                 column: "OccurredAt");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_InventoryTransactions_ToBufferId",
+                table: "InventoryTransactions",
+                column: "ToBufferId");
 
             migrationBuilder.CreateIndex(
                 name: "IX_Items_Sku",
@@ -729,6 +753,12 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                 unique: true);
 
             migrationBuilder.CreateIndex(
+                name: "IX_Locations_Row_Column_Layer",
+                table: "Locations",
+                columns: new[] { "Row", "Column", "Layer" },
+                unique: true);
+
+            migrationBuilder.CreateIndex(
                 name: "IX_Locations_Status",
                 table: "Locations",
                 column: "Status");
@@ -742,6 +772,16 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                 name: "IX_MoveOrderLines_MoveOrderId",
                 table: "MoveOrderLines",
                 column: "MoveOrderId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_MoveOrderLines_SourceBufferId",
+                table: "MoveOrderLines",
+                column: "SourceBufferId");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_MoveOrderLines_TargetBufferId",
+                table: "MoveOrderLines",
+                column: "TargetBufferId");
 
             migrationBuilder.CreateIndex(
                 name: "IX_MoveOrders_OrderNo",

@@ -20,6 +20,14 @@ public sealed class TransferTaskRepository(WcsDbContext db) : ITransferTaskRepos
             .ThenBy(x => x.Id)
             .ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<TransferTask>> ListDispatchableQueuedAsync(
+        CancellationToken cancellationToken = default) =>
+        await db.TransferTasks
+            .Where(x => x.Status == TransferTaskStatus.Queued && !x.WaitingForClearance)
+            .OrderByDescending(x => x.Priority)
+            .ThenBy(x => x.Id)
+            .ToListAsync(cancellationToken);
+
     public async Task<IReadOnlyList<TransferTask>> ListChildrenAsync(
         long parentTaskId,
         CancellationToken cancellationToken = default) =>

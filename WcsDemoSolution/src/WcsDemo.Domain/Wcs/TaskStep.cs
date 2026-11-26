@@ -130,7 +130,7 @@ public sealed class TaskStep : Entity
 
     public void Timeout()
     {
-        if (Status is not (TaskStepStatus.Accepted or TaskStepStatus.Running))
+        if (Status is not (TaskStepStatus.Dispatching or TaskStepStatus.Accepted or TaskStepStatus.Running))
             throw new DomainException($"步骤当前状态 {Status} 不能超时");
 
         Status = TaskStepStatus.TimedOut;

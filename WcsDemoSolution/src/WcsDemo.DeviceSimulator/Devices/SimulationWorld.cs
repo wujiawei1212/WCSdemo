@@ -7,7 +7,6 @@ namespace WcsDemo.DeviceSimulator.Devices;
 public sealed class SimulationWorld(GridMap grid)
 {
     private readonly object _gate = new();
-    private readonly Dictionary<string, ISimulatedDevice> _devices = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LiftSimulator> _lifts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ShuttleSimulator> _loaded = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ShuttleSimulator> _reserved = new(StringComparer.Ordinal);
@@ -16,12 +15,11 @@ public sealed class SimulationWorld(GridMap grid)
 
     public void Register(ISimulatedDevice device)
     {
+        if (device is not LiftSimulator lift)
+            return;
+
         lock (_gate)
-        {
-            _devices[device.DeviceId] = device;
-            if (device is LiftSimulator lift)
-                _lifts[lift.DeviceId] = lift;
-        }
+            _lifts[lift.DeviceId] = lift;
     }
 
     public LiftSimulator? FindLift(string hoistId)
@@ -34,6 +32,12 @@ public sealed class SimulationWorld(GridMap grid)
     {
         lock (_gate)
             return _loaded.GetValueOrDefault(hoistId);
+    }
+
+    public bool IsReserved(string hoistId)
+    {
+        lock (_gate)
+            return _reserved.ContainsKey(hoistId);
     }
 
     /// <summary>进入中预留轿厢：已被绑定或被其他车预留时失败（同车重复预视为成功）。</summary>

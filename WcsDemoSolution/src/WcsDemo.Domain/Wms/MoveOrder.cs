@@ -15,6 +15,8 @@ public sealed class MoveOrder : Entity
     {
         if (string.IsNullOrWhiteSpace(orderNo))
             throw new DomainException("移库单号不能为空");
+        if (parentTaskId is <= 0)
+            throw new DomainException("父任务编号无效");
 
         OrderNo = orderNo;
         ParentTaskId = parentTaskId;
@@ -32,12 +34,35 @@ public sealed class MoveOrder : Entity
 
     public IReadOnlyCollection<MoveOrderLine> Lines => _lines;
 
+    /// <summary>业务移库明细：库位 → 库位。</summary>
     public MoveOrderLine AddLine(long containerId, long sourceLocationId, long targetLocationId)
     {
         if (Status != MoveOrderStatus.Created)
             throw new DomainException($"移库单 {OrderNo} 已开始执行，不能再添加明细");
 
-        var line = new MoveOrderLine(containerId, sourceLocationId, targetLocationId);
+        var line = new MoveOrderLine(containerId, sourceLocationId, null, targetLocationId, null);
+        _lines.Add(line);
+        return line;
+    }
+
+    /// <summary>清障移库明细：库位 → 缓冲位。</summary>
+    public MoveOrderLine AddClearanceLine(long containerId, long sourceLocationId, long targetBufferId)
+    {
+        if (Status != MoveOrderStatus.Created)
+            throw new DomainException($"移库单 {OrderNo} 已开始执行，不能再添加明细");
+
+        var line = new MoveOrderLine(containerId, sourceLocationId, null, null, targetBufferId);
+        _lines.Add(line);
+        return line;
+    }
+
+    /// <summary>恢复移库明细：缓冲位 → 库位。</summary>
+    public MoveOrderLine AddRestoreLine(long containerId, long sourceBufferId, long targetLocationId)
+    {
+        if (Status != MoveOrderStatus.Created)
+            throw new DomainException($"移库单 {OrderNo} 已开始执行，不能再添加明细");
+
+        var line = new MoveOrderLine(containerId, null, sourceBufferId, targetLocationId, null);
         _lines.Add(line);
         return line;
     }
@@ -46,6 +71,8 @@ public sealed class MoveOrder : Entity
     {
         if (Status != MoveOrderStatus.Created)
             throw new DomainException($"移库单 {OrderNo} 当前状态 {Status} 不能开始执行");
+        if (_lines.Count == 0)
+            throw new DomainException($"移库单 {OrderNo} 没有明细，不能开始执行");
         Status = MoveOrderStatus.Executing;
     }
 

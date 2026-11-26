@@ -30,6 +30,8 @@ public sealed class DeviceStateSnapshot
 
     public double? BatteryLevel { get; private set; }
 
+    public DeviceChargingState ChargingState { get; private set; } = DeviceChargingState.NotCharging;
+
     public int? Row { get; private set; }
 
     public int? Column { get; private set; }
@@ -52,17 +54,22 @@ public sealed class DeviceStateSnapshot
         int? layer,
         bool isLoaded,
         bool inHoist,
-        string? hoistId)
+        string? hoistId,
+        DeviceChargingState chargingState = DeviceChargingState.NotCharging,
+        DeviceKind? kind = null)
     {
-        if (batteryLevel is < 0 or > 100)
+        if (batteryLevel is double level && (!double.IsFinite(level) || level is < 0 or > 100))
             throw new DomainException("电量必须在 0–100 之间");
         if (row is < 1 || column is < 1 || layer is < 1)
             throw new DomainException("设备坐标必须从 1 开始");
         if (inHoist && string.IsNullOrWhiteSpace(hoistId))
             throw new DomainException("在轿厢内必须记录提升机编号");
 
+        if (kind.HasValue)
+            Kind = kind.Value;
         State = state;
         BatteryLevel = batteryLevel;
+        ChargingState = chargingState;
         Row = row;
         Column = column;
         Layer = layer;

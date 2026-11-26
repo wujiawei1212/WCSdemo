@@ -74,4 +74,19 @@ public class MessageSerializationTests
         Assert.Throws<JsonException>(() =>
             JsonSerializer.Deserialize<Envelope>(json, ProtocolJson.Options));
     }
+
+    [Fact]
+    public void StatusQueryPayload_RoundTrips()
+    {
+        var envelope = Envelope.Create(
+            MessageType.StatusQuery, "SHUTTLE-01", new StatusQueryPayload(), correlationId: "query-1");
+
+        var json = JsonSerializer.Serialize(envelope, ProtocolJson.Options);
+        var decoded = JsonSerializer.Deserialize<Envelope>(json, ProtocolJson.Options)!;
+        var payload = decoded.Payload.Deserialize<StatusQueryPayload>(ProtocolJson.Options);
+
+        Assert.Equal(MessageType.StatusQuery, decoded.MessageType);
+        Assert.Equal("query-1", decoded.CorrelationId);
+        Assert.NotNull(payload);
+    }
 }

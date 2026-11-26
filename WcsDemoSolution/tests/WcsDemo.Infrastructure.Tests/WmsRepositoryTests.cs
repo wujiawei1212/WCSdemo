@@ -93,6 +93,23 @@ public class ContainerRepositoryTests
         Assert.NotNull(found);
         Assert.Equal(container.Id, found!.Id);
     }
+
+    [Fact]
+    public async Task StagedContainer_DoesNotCollideWithLocationId_AndListsByBuffer()
+    {
+        using var db = TestDbContexts.InMemory();
+        var repository = new ContainerRepository(db);
+        var staged = new Container("TRAY-1", 1, 5, locationId: 10);
+        staged.StageTo(bufferPositionId: 1, originalLocationId: 10, parentTaskId: 42);
+        await repository.AddAsync(staged);
+        await db.SaveChangesAsync();
+
+        Assert.Null(await repository.GetByLocationAsync(1));
+        Assert.Null(await repository.GetByLocationAsync(10));
+        var byBuffer = await repository.ListByStagingBufferAsync(1);
+        Assert.Single(byBuffer);
+        Assert.Equal("TRAY-1", byBuffer[0].Barcode);
+    }
 }
 
 public class MoveOrderRepositoryTests
@@ -123,6 +140,7 @@ public class MoveOrderRepositoryTests
         var created = new MoveOrder("MV-0001");
         created.AddLine(1, 2, 3);
         var completed = new MoveOrder("MV-0002");
+        completed.AddLine(2, 4, 5);
         completed.Start();
         completed.Complete();
         await repository.AddAsync(created);
@@ -136,5 +154,28 @@ public class MoveOrderRepositoryTests
         Assert.Equal("MV-0001", result[0].OrderNo);
         Assert.Single(result[0].Lines);
         Assert.Equal(3, result[0].Lines.Single().TargetLocationId);
+    }
+
+    [Fact]
+    public async Task ClearanceAndRestoreLines_PersistDistinctBufferIds()
+    {
+        using var db = TestDbContexts.InMemory();
+        var repository = new MoveOrderRepository(db);
+        var clearance = new MoveOrder("MV-CLR", parentTaskId: 10);
+        clearance.AddClearanceLine(containerId: 1, sourceLocationId: 5, targetBufferId: 2);
+        var restore = new MoveOrder("MV-RST", parentTaskId: 10);
+        restore.AddRestoreLine(containerId: 1, sourceBufferId: 2, targetLocationId: 5);
+        await repository.AddAsync(clearance);
+        await repository.AddAsync(restore);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var loadedClearance = await repository.GetByNoAsync("MV-CLR");
+        var loadedRestore = await repository.GetByNoAsync("MV-RST");
+
+        Assert.Equal(2L, loadedClearance!.Lines.Single().TargetBufferId);
+        Assert.Null(loadedClearance.Lines.Single().TargetLocationId);
+        Assert.Equal(2L, loadedRestore!.Lines.Single().SourceBufferId);
+        Assert.Null(loadedRestore.Lines.Single().SourceLocationId);
     }
 }

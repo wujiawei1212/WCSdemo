@@ -13,8 +13,8 @@ public sealed class TaskEvent : Entity
     {
         if (transferTaskId < 1)
             throw new DomainException("任务事件必须关联任务");
-        if (detail is null)
-            throw new DomainException("任务事件详情不能为 null");
+        if (string.IsNullOrWhiteSpace(detail))
+            throw new DomainException("任务事件详情不能为空");
 
         TransferTaskId = transferTaskId;
         Type = type;

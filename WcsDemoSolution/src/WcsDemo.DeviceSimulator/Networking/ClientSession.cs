@@ -109,6 +109,9 @@ public sealed class ClientSession : IAsyncDisposable
             case MessageType.ClearFault:
                 HandleClearFault(envelope);
                 break;
+            case MessageType.StatusQuery:
+                HandleStatusQuery(envelope);
+                break;
             case MessageType.Heartbeat:
                 break;
             default:
@@ -137,15 +140,11 @@ public sealed class ClientSession : IAsyncDisposable
             return;
         }
 
-        var device = _devices.Find(envelope.DeviceId);
-        if (device is null)
-        {
-            EnqueueFailure(envelope, "UNKNOWN_DEVICE", $"未知设备：{envelope.DeviceId}");
+        if (!TryResolvePortDevice(envelope, out var device))
             return;
-        }
 
         var stepId = envelope.CorrelationId ?? envelope.MessageId;
-        var result = device.HandleCommand(stepId, request.Command, request.Args);
+        var result = device!.HandleCommand(stepId, request.Command, request.Args);
 
         if (result.Accepted)
         {
@@ -164,16 +163,42 @@ public sealed class ClientSession : IAsyncDisposable
 
     private void HandleClearFault(Envelope envelope)
     {
-        var device = _devices.Find(envelope.DeviceId);
-        if (device is null)
-        {
-            EnqueueFailure(envelope, "UNKNOWN_DEVICE", $"未知设备：{envelope.DeviceId}");
+        if (!TryResolvePortDevice(envelope, out var device))
             return;
-        }
 
-        if (device.ClearFault())
+        if (device!.ClearFault())
             Enqueue(Envelope.Create(MessageType.StatusReport, device.DeviceId,
                 new StatusReportPayload(device.Snapshot()), envelope.CorrelationId));
+    }
+
+    private void HandleStatusQuery(Envelope envelope)
+    {
+        if (!TryResolvePortDevice(envelope, out var device))
+            return;
+
+        Enqueue(Envelope.Create(MessageType.StatusReport, device!.DeviceId,
+            new StatusReportPayload(device.Snapshot()), envelope.CorrelationId));
+    }
+
+    private bool TryResolvePortDevice(Envelope envelope, out ISimulatedDevice? device)
+    {
+        var binding = _devices.FindBinding(envelope.DeviceId);
+        if (binding is null)
+        {
+            device = null;
+            EnqueueFailure(envelope, "UNKNOWN_DEVICE", $"未知设备：{envelope.DeviceId}");
+            return false;
+        }
+
+        if (binding.Port != Port)
+        {
+            device = null;
+            EnqueueFailure(envelope, "PORT_MISMATCH", $"设备 {envelope.DeviceId} 不在端口 {Port} 上");
+            return false;
+        }
+
+        device = binding.Device;
+        return true;
     }
 
     private void EnqueueFailure(Envelope source, string errorCode, string message)

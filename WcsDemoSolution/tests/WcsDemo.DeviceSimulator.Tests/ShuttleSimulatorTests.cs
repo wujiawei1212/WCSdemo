@@ -177,4 +177,28 @@ public class ShuttleSimulatorTests
         Assert.False(result.Accepted);
         Assert.Equal("INVALID_ARGS", result.ErrorCode);
     }
+
+    [Fact]
+    public void Fetch_WhenAlreadyLoaded_IsRejected()
+    {
+        var shuttle = CreateShuttle(column: 1);
+        shuttle.HandleCommand("step-1", "Fetch", Args(2, 2));
+        shuttle.Tick(TimeSpan.FromSeconds(3));
+
+        var result = shuttle.HandleCommand("step-2", "Fetch", Args(2, 3));
+
+        Assert.False(result.Accepted);
+        Assert.Equal("ALREADY_LOADED", result.ErrorCode);
+    }
+
+    [Fact]
+    public void Store_WhenNotLoaded_IsRejected()
+    {
+        var shuttle = CreateShuttle(column: 1);
+
+        var result = shuttle.HandleCommand("step-1", "Store", Args(2, 2));
+
+        Assert.False(result.Accepted);
+        Assert.Equal("NOT_LOADED", result.ErrorCode);
+    }
 }

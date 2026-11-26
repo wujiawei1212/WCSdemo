@@ -168,6 +168,13 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
     /// <summary>任务结束（成功或失败）时的附加逻辑（如更新载货/轿厢状态），默认无操作。</summary>
     protected virtual void OnCommandFinished(List<DeviceEvent> events, bool succeeded) { }
 
+    /// <summary>在设备锁内更新当前位置（供关联设备如提升机同步轿厢内穿梭车坐标）。</summary>
+    protected void UpdatePosition(Position position)
+    {
+        lock (_gate)
+            CurrentPosition = position;
+    }
+
     protected virtual DeviceStatus SnapshotCore() =>
         new(DeviceId, DeviceType, State, CurrentPosition);
 }

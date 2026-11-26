@@ -61,13 +61,17 @@ public class TcpServerTests : IAsyncLifetime
                ?? throw new IOException("连接已关闭");
     }
 
-    private static async Task<Envelope> ReadUntilAsync(Stream stream, MessageType type, TimeSpan timeout)
+    private static async Task<Envelope> ReadUntilAsync(
+        Stream stream,
+        MessageType type,
+        TimeSpan timeout,
+        Func<Envelope, bool>? predicate = null)
     {
         var deadline = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < deadline)
         {
             var envelope = await ReadAsync(stream, deadline - DateTime.UtcNow);
-            if (envelope.MessageType == type)
+            if (envelope.MessageType == type && (predicate is null || predicate(envelope)))
                 return envelope;
         }
         throw new TimeoutException($"未收到 {type} 消息");
@@ -99,7 +103,11 @@ public class TcpServerTests : IAsyncLifetime
             TaskRequestPayload.For("Wait", new { }),
             correlationId: "step-1"));
 
-        var status = await ReadUntilAsync(stream, MessageType.StatusReport, TimeSpan.FromSeconds(5));
+        var status = await ReadUntilAsync(
+            stream,
+            MessageType.StatusReport,
+            TimeSpan.FromSeconds(5),
+            e => e.Payload.GetProperty("status").GetProperty("state").GetString() == "Busy");
         Assert.Equal("Busy", status.Payload.GetProperty("status").GetProperty("state").GetString());
     }
 
@@ -121,6 +129,7 @@ public class TcpServerTests : IAsyncLifetime
     public async Task InvalidJsonFrame_ClosesConnection()
     {
         await using var stream = await ConnectAsync();
+        await ReadUntilAsync(stream, MessageType.StatusReport, TimeSpan.FromSeconds(5));
 
         var body = System.Text.Encoding.UTF8.GetBytes("not-json");
         var frame = new byte[4 + body.Length];
@@ -176,7 +185,11 @@ public class TcpServerTests : IAsyncLifetime
         await using var stream = await ConnectAsync();
         await SendAsync(stream, Envelope.Create(MessageType.ClearFault, "FAKE-01", new ClearFaultPayload(), "corr-1"));
 
-        var status = await ReadUntilAsync(stream, MessageType.StatusReport, TimeSpan.FromSeconds(5));
+        var status = await ReadUntilAsync(
+            stream,
+            MessageType.StatusReport,
+            TimeSpan.FromSeconds(5),
+            e => e.Payload.GetProperty("status").GetProperty("state").GetString() == "Idle");
         Assert.Equal("Idle", status.Payload.GetProperty("status").GetProperty("state").GetString());
     }
 
@@ -222,6 +235,7 @@ public class TcpServerTests : IAsyncLifetime
     public async Task InvalidFrame_ClosesConnection()
     {
         await using var stream = await ConnectAsync();
+        await ReadUntilAsync(stream, MessageType.StatusReport, TimeSpan.FromSeconds(5));
 
         await stream.WriteAsync(new byte[] { 0, 0, 0, 0 });
         await stream.FlushAsync();
@@ -230,5 +244,75 @@ public class TcpServerTests : IAsyncLifetime
         var buffer = new byte[1];
         var read = await stream.ReadAsync(buffer, cts.Token);
         Assert.Equal(0, read);
+    }
+
+    [Fact]
+    public async Task Connect_ImmediatelyPushesInitialStatusReport()
+    {
+        await using var stream = await ConnectAsync();
+
+        var status = await ReadUntilAsync(stream, MessageType.StatusReport, TimeSpan.FromSeconds(5));
+        Assert.Equal("FAKE-01", status.DeviceId);
+        Assert.Equal("Idle", status.Payload.GetProperty("status").GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task StatusQuery_ReturnsDeviceStatusWithCorrelationId()
+    {
+        await using var stream = await ConnectAsync();
+        // 消费建连初始状态上报
+        await ReadUntilAsync(stream, MessageType.StatusReport, TimeSpan.FromSeconds(5));
+
+        await SendAsync(stream, Envelope.Create(
+            MessageType.StatusQuery, "FAKE-01", new StatusQueryPayload(), correlationId: "query-1"));
+
+        var status = await ReadUntilAsync(
+            stream,
+            MessageType.StatusReport,
+            TimeSpan.FromSeconds(5),
+            e => e.CorrelationId == "query-1");
+        Assert.Equal("FAKE-01", status.DeviceId);
+        Assert.Equal("Idle", status.Payload.GetProperty("status").GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task TaskRequest_WrongPort_ReturnsPortMismatch()
+    {
+        var otherPort = _port + 1;
+        var faultInjector = new FaultInjector(new FaultInjectionOptions { RandomFailureRate = 0 }, () => 1.0);
+        var otherDevice = new FakeDevice(faultInjector);
+        _registry.Replace(new Dictionary<string, DeviceBinding>
+        {
+            ["FAKE-01"] = new(new FakeDevice(faultInjector), _port),
+            ["OTHER-01"] = new(otherDevice, otherPort),
+        });
+
+        await using var stream = await ConnectAsync();
+        await SendAsync(stream, Envelope.Create(
+            MessageType.TaskRequest, "OTHER-01",
+            TaskRequestPayload.For("Wait", new { }),
+            correlationId: "step-wrong-port"));
+
+        var failed = await ReadUntilAsync(stream, MessageType.TaskFailed, TimeSpan.FromSeconds(5));
+        Assert.Equal("PORT_MISMATCH", failed.Payload.GetProperty("errorCode").GetString());
+    }
+
+    [Fact]
+    public async Task StopAndRestart_CleansUpSessionsAndAllowsReconnect()
+    {
+        await using var stream = await ConnectAsync();
+        await ReadUntilAsync(stream, MessageType.StatusReport, TimeSpan.FromSeconds(5));
+
+        await _server.StopAsync();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var buffer = new byte[1];
+        var read = await stream.ReadAsync(buffer, cts.Token);
+        Assert.Equal(0, read);
+
+        await _server.StartAsync([_port]);
+        await using var reconnected = await ConnectAsync();
+        var status = await ReadUntilAsync(reconnected, MessageType.StatusReport, TimeSpan.FromSeconds(5));
+        Assert.Equal("FAKE-01", status.DeviceId);
     }
 }

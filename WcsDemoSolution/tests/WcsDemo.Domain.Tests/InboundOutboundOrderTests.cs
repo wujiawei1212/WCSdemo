@@ -22,15 +22,25 @@ public class InboundOutboundOrderTests
     public void Inbound_AddLine_AfterReceiving_Throws()
     {
         var order = new InboundOrder("IN-0001");
+        order.AddLine(1, 5);
         order.StartReceiving();
 
         Assert.Throws<DomainException>(() => order.AddLine(1, 1));
     }
 
     [Fact]
+    public void Inbound_StartReceivingWithoutLines_Throws()
+    {
+        var order = new InboundOrder("IN-0001");
+
+        Assert.Throws<DomainException>(() => order.StartReceiving());
+    }
+
+    [Fact]
     public void Inbound_TransitionsInOrder()
     {
         var order = new InboundOrder("IN-0001");
+        order.AddLine(1, 5);
 
         order.StartReceiving();
         order.Complete();
@@ -50,6 +60,7 @@ public class InboundOutboundOrderTests
     public void Inbound_CancelFromCompleted_Throws()
     {
         var order = new InboundOrder("IN-0001");
+        order.AddLine(1, 5);
         order.StartReceiving();
         order.Complete();
 
@@ -70,12 +81,21 @@ public class InboundOutboundOrderTests
     public void Outbound_TransitionsInOrder()
     {
         var order = new OutboundOrder("OUT-0001");
+        order.AddLine(1, 5);
 
         order.Allocate();
         order.StartPicking();
         order.Complete();
 
         Assert.Equal(OutboundOrderStatus.Completed, order.Status);
+    }
+
+    [Fact]
+    public void Outbound_AllocateWithoutLines_Throws()
+    {
+        var order = new OutboundOrder("OUT-0001");
+
+        Assert.Throws<DomainException>(() => order.Allocate());
     }
 
     [Fact]
@@ -90,6 +110,7 @@ public class InboundOutboundOrderTests
     public void Outbound_CancelFromAllocated_Succeeds()
     {
         var order = new OutboundOrder("OUT-0001");
+        order.AddLine(1, 5);
         order.Allocate();
 
         order.Cancel();
@@ -101,6 +122,7 @@ public class InboundOutboundOrderTests
     public void Outbound_AddLine_AfterAllocate_Throws()
     {
         var order = new OutboundOrder("OUT-0001");
+        order.AddLine(1, 5);
         order.Allocate();
 
         Assert.Throws<DomainException>(() => order.AddLine(1, 1));

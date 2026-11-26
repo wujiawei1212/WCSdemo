@@ -25,6 +25,27 @@ public class TaskRepositoryTests
     }
 
     [Fact]
+    public async Task ListDispatchableQueuedAsync_ExcludesWaitingForClearance()
+    {
+        using var db = TestDbContexts.InMemory();
+        var repository = new TransferTaskRepository(db);
+        var waitingParent = new TransferTask("TASK-P", TransferTaskType.Outbound, 10, "A", "B");
+        waitingParent.MarkWaitingForClearance();
+        var clearance = new TransferTask("TASK-C", TransferTaskType.Clearance, 100, "A", "BUF-1");
+        var executing = new TransferTask("TASK-E", TransferTaskType.Move, 50, "A", "B");
+        executing.Start();
+        await repository.AddAsync(waitingParent);
+        await repository.AddAsync(clearance);
+        await repository.AddAsync(executing);
+        await db.SaveChangesAsync();
+
+        var result = await repository.ListDispatchableQueuedAsync();
+
+        Assert.Single(result);
+        Assert.Equal("TASK-C", result[0].TaskNo);
+    }
+
+    [Fact]
     public async Task ListChildrenAsync_ReturnsChildTasks()
     {
         using var db = TestDbContexts.InMemory();

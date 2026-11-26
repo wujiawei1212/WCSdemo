@@ -57,6 +57,14 @@ public sealed class ContainerRepository(WcsDbContext db) : IContainerRepository
             .OrderBy(x => x.Id)
             .ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<Container>> ListByStagingBufferAsync(
+        long bufferPositionId,
+        CancellationToken cancellationToken = default) =>
+        await db.Containers
+            .Where(x => x.Status == ContainerStatus.Staged && x.StagingBufferId == bufferPositionId)
+            .OrderBy(x => x.Id)
+            .ToListAsync(cancellationToken);
+
     public async Task AddAsync(Container container, CancellationToken cancellationToken = default) =>
         await db.Containers.AddAsync(container, cancellationToken);
 }
@@ -74,5 +82,6 @@ public sealed class InventoryTransactionRepository(WcsDbContext db) : IInventory
         await db.InventoryTransactions
             .Where(x => x.ContainerId == containerId)
             .OrderByDescending(x => x.OccurredAt)
+            .ThenByDescending(x => x.Id)
             .ToListAsync(cancellationToken);
 }

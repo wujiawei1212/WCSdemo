@@ -34,5 +34,11 @@ public class MigrationTests
 
         foreach (var table in tables)
             Assert.Contains($"`{table}`", script);
+
+        Assert.Contains("`StagingBufferId`", script);
+        Assert.Contains("`ChargingState`", script);
+        Assert.Contains("`IX_Locations_Row_Column_Layer`", script);
+        Assert.Contains("`IX_ChargingStations_LayoutVersionId_Layer`", script);
+        Assert.Contains("`IX_ChargingPolicies_DeviceId`", script);
     }
 }

@@ -42,6 +42,8 @@ public sealed class InboundOrder : Entity
     {
         if (Status != InboundOrderStatus.Created)
             throw new DomainException($"入库单 {OrderNo} 当前状态 {Status} 不能开始收货");
+        if (_lines.Count == 0)
+            throw new DomainException($"入库单 {OrderNo} 没有明细，不能开始收货");
         Status = InboundOrderStatus.Receiving;
     }
 

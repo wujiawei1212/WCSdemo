@@ -8,4 +8,6 @@ public enum TransferTaskType
     Move,
     Clearance,
     Restore,
+    Charge,
+    LeaveCharger,
 }

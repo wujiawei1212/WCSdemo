@@ -17,6 +17,11 @@ public sealed class GridMap
         Columns = columns;
         Layers = layers;
         _cells = cells;
+        ChargingStations = _cells.Values
+            .Where(c => c.Type == GridCellType.ChargingStation)
+            .Select(c => new ChargingStationSpec(c.Position.Layer, c.Position.Column, c.Position.Row))
+            .OrderBy(s => s.Layer).ThenBy(s => s.Row).ThenBy(s => s.Column)
+            .ToArray();
     }
 
     public int Rows { get; }
@@ -25,12 +30,7 @@ public sealed class GridMap
 
     public int Layers { get; }
 
-    public IReadOnlyList<ChargingStationSpec> ChargingStations =>
-        _cells.Values
-            .Where(c => c.Type == GridCellType.ChargingStation)
-            .Select(c => new ChargingStationSpec(c.Position.Layer, c.Position.Column, c.Position.Row))
-            .OrderBy(s => s.Layer).ThenBy(s => s.Row).ThenBy(s => s.Column)
-            .ToArray();
+    public IReadOnlyList<ChargingStationSpec> ChargingStations { get; }
 
     public bool Contains(int layer, int row, int column) =>
         _cells.ContainsKey((layer, row, column));

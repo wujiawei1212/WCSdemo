@@ -80,6 +80,10 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                     b.Property<double>("CriticalBatteryThreshold")
                         .HasColumnType("double");
 
+                    b.Property<string>("DeviceId")
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)");
+
                     b.Property<double>("LowBatteryThreshold")
                         .HasColumnType("double");
 
@@ -87,6 +91,9 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                         .HasColumnType("double");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("DeviceId")
+                        .IsUnique();
 
                     b.ToTable("ChargingPolicies", (string)null);
                 });
@@ -121,7 +128,7 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                     b.HasIndex("LayoutVersionId", "Code")
                         .IsUnique();
 
-                    b.HasIndex("LayoutVersionId", "Layer", "Row", "Column")
+                    b.HasIndex("LayoutVersionId", "Layer")
                         .IsUnique();
 
                     b.ToTable("ChargingStations", (string)null);
@@ -363,6 +370,11 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
 
                     b.Property<double?>("BatteryLevel")
                         .HasColumnType("double");
+
+                    b.Property<string>("ChargingState")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)");
 
                     b.Property<int?>("Column")
                         .HasColumnType("int");
@@ -614,7 +626,7 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                     b.Property<long?>("StagedByTaskId")
                         .HasColumnType("bigint");
 
-                    b.Property<long?>("StagingLocationId")
+                    b.Property<long?>("StagingBufferId")
                         .HasColumnType("bigint");
 
                     b.Property<string>("Status")
@@ -633,7 +645,7 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("StagedByTaskId");
 
-                    b.HasIndex("StagingLocationId");
+                    b.HasIndex("StagingBufferId");
 
                     b.HasIndex("Status");
 
@@ -711,6 +723,9 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                     b.Property<long?>("ContainerId")
                         .HasColumnType("bigint");
 
+                    b.Property<long?>("FromBufferId")
+                        .HasColumnType("bigint");
+
                     b.Property<long?>("FromLocationId")
                         .HasColumnType("bigint");
 
@@ -727,6 +742,9 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                     b.Property<int>("Quantity")
                         .HasColumnType("int");
 
+                    b.Property<long?>("ToBufferId")
+                        .HasColumnType("bigint");
+
                     b.Property<long?>("ToLocationId")
                         .HasColumnType("bigint");
 
@@ -739,9 +757,13 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("ContainerId");
 
+                    b.HasIndex("FromBufferId");
+
                     b.HasIndex("ItemId");
 
                     b.HasIndex("OccurredAt");
+
+                    b.HasIndex("ToBufferId");
 
                     b.ToTable("InventoryTransactions", (string)null);
                 });
@@ -810,6 +832,9 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Status");
 
+                    b.HasIndex("Row", "Column", "Layer")
+                        .IsUnique();
+
                     b.ToTable("Locations", (string)null);
                 });
 
@@ -863,10 +888,16 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                     b.Property<long>("MoveOrderId")
                         .HasColumnType("bigint");
 
-                    b.Property<long>("SourceLocationId")
+                    b.Property<long?>("SourceBufferId")
                         .HasColumnType("bigint");
 
-                    b.Property<long>("TargetLocationId")
+                    b.Property<long?>("SourceLocationId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("TargetBufferId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("TargetLocationId")
                         .HasColumnType("bigint");
 
                     b.HasKey("Id");
@@ -874,6 +905,10 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                     b.HasIndex("ContainerId");
 
                     b.HasIndex("MoveOrderId");
+
+                    b.HasIndex("SourceBufferId");
+
+                    b.HasIndex("TargetBufferId");
 
                     b.ToTable("MoveOrderLines", (string)null);
                 });

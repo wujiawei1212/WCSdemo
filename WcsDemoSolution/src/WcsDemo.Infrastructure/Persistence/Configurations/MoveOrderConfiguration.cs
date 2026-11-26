@@ -13,6 +13,7 @@ public sealed class MoveOrderConfiguration : IEntityTypeConfiguration<MoveOrder>
         builder.Property(x => x.OrderNo).HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.OrderNo).IsUnique();
         builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
+        builder.Property(x => x.CreatedAt).HasColumnType(DbTypes.Timestamp).IsRequired();
         builder.HasIndex(x => x.Status);
         builder.HasIndex(x => x.ParentTaskId);
         builder.HasMany(x => x.Lines)
@@ -31,5 +32,7 @@ public sealed class MoveOrderLineConfiguration : IEntityTypeConfiguration<MoveOr
         builder.HasKey(x => x.Id);
         builder.HasIndex(x => x.MoveOrderId);
         builder.HasIndex(x => x.ContainerId);
+        builder.HasIndex(x => x.SourceBufferId);
+        builder.HasIndex(x => x.TargetBufferId);
     }
 }

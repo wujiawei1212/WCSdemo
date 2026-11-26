@@ -10,6 +10,9 @@ public interface ITransferTaskRepository
     /// <summary>排队任务：优先级降序，同优先级按创建顺序（Id 升序）。</summary>
     Task<IReadOnlyList<TransferTask>> ListQueuedAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>可立即调度的排队任务（排除等待清障中的父任务）：优先级降序，Id 升序。</summary>
+    Task<IReadOnlyList<TransferTask>> ListDispatchableQueuedAsync(CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<TransferTask>> ListChildrenAsync(
         long parentTaskId,
         CancellationToken cancellationToken = default);

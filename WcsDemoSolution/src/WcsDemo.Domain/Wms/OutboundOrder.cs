@@ -42,6 +42,8 @@ public sealed class OutboundOrder : Entity
     {
         if (Status != OutboundOrderStatus.Created)
             throw new DomainException($"出库单 {OrderNo} 当前状态 {Status} 不能分配");
+        if (_lines.Count == 0)
+            throw new DomainException($"出库单 {OrderNo} 没有明细，不能分配");
         Status = OutboundOrderStatus.Allocated;
     }
 

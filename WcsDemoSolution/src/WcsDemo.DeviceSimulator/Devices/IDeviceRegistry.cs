@@ -11,5 +11,7 @@ public interface IDeviceRegistry
 
     DeviceBinding? FindBinding(string deviceId);
 
+    IReadOnlyList<ISimulatedDevice> FindByPort(int port);
+
     void Replace(IReadOnlyDictionary<string, DeviceBinding> bindings);
 }

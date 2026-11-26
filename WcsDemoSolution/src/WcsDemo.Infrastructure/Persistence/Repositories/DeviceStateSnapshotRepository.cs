@@ -38,6 +38,8 @@ public sealed class DeviceStateSnapshotRepository(WcsDbContext db) : IDeviceStat
             snapshot.Layer,
             snapshot.IsLoaded,
             snapshot.InHoist,
-            snapshot.HoistId);
+            snapshot.HoistId,
+            snapshot.ChargingState,
+            snapshot.Kind);
     }
 }

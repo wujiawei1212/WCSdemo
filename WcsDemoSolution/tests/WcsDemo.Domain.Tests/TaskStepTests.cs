@@ -73,12 +73,29 @@ public class TaskStepTests
     }
 
     [Fact]
-    public void Timeout_FromDispatching_Throws()
+    public void Timeout_FromDispatching_TimesOut()
     {
         var step = NewStep();
         step.Dispatch();
 
-        Assert.Throws<DomainException>(() => step.Timeout());
+        step.Timeout();
+
+        Assert.Equal(TaskStepStatus.TimedOut, step.Status);
+        Assert.NotNull(step.FinishedAt);
+    }
+
+    [Fact]
+    public void Timeout_FromPendingOrCompleted_Throws()
+    {
+        var pending = NewStep();
+        Assert.Throws<DomainException>(() => pending.Timeout());
+
+        var completed = NewStep();
+        completed.Dispatch();
+        completed.Accept();
+        completed.Start();
+        completed.Complete();
+        Assert.Throws<DomainException>(() => completed.Timeout());
     }
 
     [Theory]

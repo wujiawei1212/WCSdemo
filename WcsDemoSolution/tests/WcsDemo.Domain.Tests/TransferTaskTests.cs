@@ -149,4 +149,36 @@ public class TransferTaskTests
         Assert.Throws<DomainException>(() =>
             new TransferTask("TASK-1", TransferTaskType.Clearance, 1, "A", "B", parentTaskId: 0));
     }
+
+    [Fact]
+    public void Requeue_WithWaitingForClearance_PreservesFlag()
+    {
+        var task = NewTask();
+        task.MarkWaitingForClearance();
+        task.Fail("CLEARANCE_FAILED");
+
+        task.Requeue(waitingForClearance: true);
+
+        Assert.Equal(TransferTaskStatus.Queued, task.Status);
+        Assert.True(task.WaitingForClearance);
+        Assert.Throws<DomainException>(() => task.Start());
+    }
+
+    [Theory]
+    [InlineData(TransferTaskType.Charge)]
+    [InlineData(TransferTaskType.LeaveCharger)]
+    public void Constructor_SupportsChargingTaskTypes(TransferTaskType type)
+    {
+        var task = new TransferTask("TASK-CHG-1", type, 90, "L1-R1-C1", "L1-R1-C3");
+
+        Assert.Equal(type, task.Type);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void TaskEvent_BlankDetail_Throws(string detail)
+    {
+        Assert.Throws<DomainException>(() => new TaskEvent(1, TaskEventType.Fault, detail));
+    }
 }

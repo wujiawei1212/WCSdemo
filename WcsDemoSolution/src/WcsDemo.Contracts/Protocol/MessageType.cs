@@ -23,4 +23,7 @@ public enum MessageType
 
     /// <summary>清故障复位。</summary>
     ClearFault,
+
+    /// <summary>主动查询设备状态。</summary>
+    StatusQuery,
 }

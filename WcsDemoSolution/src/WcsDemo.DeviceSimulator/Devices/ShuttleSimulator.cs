@@ -52,6 +52,11 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
         if (!isMove && !isFetch && !isStore)
             return null;
 
+        if (isFetch && IsLoaded)
+            throw new CommandRejectedException("ALREADY_LOADED", "穿梭车已载货，不能重复取货");
+        if (isStore && !IsLoaded)
+            throw new CommandRejectedException("NOT_LOADED", "穿梭车未载货，不能执行放货");
+
         var targetRow = args.TryGetProperty("row", out var rowElement)
             ? rowElement.GetInt32()
             : CurrentPosition.Row;
@@ -102,6 +107,10 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
     {
         if (!InHoist || HoistId is null)
             throw new CommandRejectedException("NOT_IN_HOIST", "穿梭车不在提升机内");
+
+        var lift = _world?.FindLift(HoistId);
+        if (lift is not null && lift.State != DeviceState.Idle)
+            throw new CommandRejectedException("HOIST_BUSY", "提升机非空闲状态，不能驶出轿厢");
 
         var targetRow = args.GetProperty("row").GetInt32();
         var targetColumn = args.GetProperty("column").GetInt32();
@@ -218,7 +227,7 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
     }
 
     /// <summary>提升机移动期间由 SimulationWorld 更新车的位置（车在轿厢内）。</summary>
-    internal void SetPositionFromHoist(Position position) => CurrentPosition = position;
+    internal void SetPositionFromHoist(Position position) => UpdatePosition(position);
 
     protected override DeviceStatus SnapshotCore() =>
         new(DeviceId, DeviceType, State, CurrentPosition, BatteryLevel, ChargingState,

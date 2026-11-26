@@ -63,4 +63,31 @@ public class DeviceStateSnapshotTests
     {
         Assert.Throws<DomainException>(() => new DeviceStateSnapshot("", DeviceKind.Shuttle));
     }
+
+    [Fact]
+    public void Update_SetsChargingStateAndKind()
+    {
+        var snapshot = new DeviceStateSnapshot("SHUTTLE-01", DeviceKind.Shuttle);
+
+        snapshot.Update(
+            DeviceRunState.Charging, 65.5, 1, 3, 1,
+            isLoaded: false, inHoist: false, hoistId: null,
+            chargingState: DeviceChargingState.Charging,
+            kind: DeviceKind.Lift);
+
+        Assert.Equal(DeviceChargingState.Charging, snapshot.ChargingState);
+        Assert.Equal(DeviceKind.Lift, snapshot.Kind);
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public void Update_NonFiniteBattery_Throws(double battery)
+    {
+        var snapshot = new DeviceStateSnapshot("SHUTTLE-01", DeviceKind.Shuttle);
+
+        Assert.Throws<DomainException>(() =>
+            snapshot.Update(DeviceRunState.Idle, battery, 1, 1, 1, false, false, null));
+    }
 }

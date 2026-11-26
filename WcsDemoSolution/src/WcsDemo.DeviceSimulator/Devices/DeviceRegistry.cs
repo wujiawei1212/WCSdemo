@@ -37,6 +37,12 @@ public sealed class DeviceRegistry : IDeviceRegistry
             return _bindings.TryGetValue(deviceId, out var binding) ? binding : null;
     }
 
+    public IReadOnlyList<ISimulatedDevice> FindByPort(int port)
+    {
+        lock (_gate)
+            return _bindings.Values.Where(b => b.Port == port).Select(b => b.Device).ToArray();
+    }
+
     public void Replace(IReadOnlyDictionary<string, DeviceBinding> bindings)
     {
         lock (_gate)

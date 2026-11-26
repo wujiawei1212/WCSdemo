@@ -13,19 +13,19 @@ public class ContainerTests
 
         Assert.Equal(ContainerStatus.InStock, container.Status);
         Assert.Equal(5L, container.LocationId);
-        Assert.Null(container.StagingLocationId);
+        Assert.Null(container.StagingBufferId);
     }
 
     [Fact]
-    public void StageTo_SetsStagingFieldsAndLocation()
+    public void StageTo_SetsStagingFieldsAndClearsLocation()
     {
         var container = new Container("TRAY-0001", 1, 10, 5);
 
         container.StageTo(99, 5, 42);
 
         Assert.Equal(ContainerStatus.Staged, container.Status);
-        Assert.Equal(99L, container.LocationId);
-        Assert.Equal(99L, container.StagingLocationId);
+        Assert.Null(container.LocationId);
+        Assert.Equal(99L, container.StagingBufferId);
         Assert.Equal(5L, container.OriginalLocationId);
         Assert.Equal(42L, container.StagedByTaskId);
     }
@@ -40,7 +40,7 @@ public class ContainerTests
 
         Assert.Equal(ContainerStatus.InStock, container.Status);
         Assert.Equal(5L, container.LocationId);
-        Assert.Null(container.StagingLocationId);
+        Assert.Null(container.StagingBufferId);
         Assert.Null(container.OriginalLocationId);
         Assert.Null(container.StagedByTaskId);
     }

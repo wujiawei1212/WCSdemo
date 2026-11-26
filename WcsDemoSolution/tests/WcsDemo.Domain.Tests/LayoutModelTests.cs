@@ -141,4 +141,30 @@ public class LayoutModelTests
         Assert.Equal(2, version.VersionNumber);
         Assert.NotEqual(default, version.PublishedAt);
     }
+
+    [Fact]
+    public void ChargingPolicy_DeviceOverride_ValidatesDeviceId()
+    {
+        Assert.Throws<DomainException>(() => new ChargingPolicy(deviceId: "   "));
+
+        var policy = new ChargingPolicy(deviceId: "SHUTTLE-01");
+
+        Assert.Equal("SHUTTLE-01", policy.DeviceId);
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void ChargingPolicy_NonFiniteThreshold_Throws(double value)
+    {
+        Assert.Throws<DomainException>(() => new ChargingPolicy(lowBatteryThreshold: value));
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void SimulationSetting_NonFiniteValue_Throws(double value)
+    {
+        Assert.Throws<DomainException>(() => new SimulationSetting(travelSecondsPerCell: value));
+    }
 }

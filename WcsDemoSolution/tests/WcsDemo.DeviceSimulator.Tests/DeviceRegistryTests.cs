@@ -58,6 +58,9 @@ public class DeviceRegistryTests
         Assert.Equal(new[] { 5101, 5102, 5301 }, registry.Ports);
         Assert.NotNull(registry.Find("SHUTTLE-02"));
         Assert.Equal(5101, registry.FindBinding("SHUTTLE-01")!.Port);
+        Assert.Single(registry.FindByPort(5101));
+        Assert.Equal("SHUTTLE-01", registry.FindByPort(5101)[0].DeviceId);
+        Assert.Empty(registry.FindByPort(5999));
         Assert.Null(registry.Find("UNKNOWN"));
     }
 }

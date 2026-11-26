@@ -18,6 +18,9 @@ public sealed class ConveyorSimulator : SimulatedDeviceBase
 
         var from = args.GetProperty("from").GetInt32();
         var to = args.GetProperty("to").GetInt32();
+        if (from < 1 || to < 1)
+            throw new CommandRejectedException("INVALID_SEGMENT", $"输送线段号必须大于 0：from={from}, to={to}");
+
         var segments = Math.Abs(to - from);
 
         return new DeviceCommandPlan(

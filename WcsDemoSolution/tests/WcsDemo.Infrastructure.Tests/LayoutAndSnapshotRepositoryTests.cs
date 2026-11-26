@@ -24,13 +24,17 @@ public class DeviceStateSnapshotRepositoryTests
         Assert.Equal(DeviceRunState.Idle, created!.State);
 
         var changed = new DeviceStateSnapshot("SHUTTLE-01", DeviceKind.Shuttle);
-        changed.Update(DeviceRunState.Busy, 79, 2, 2, 2, true, false, null);
+        changed.Update(
+            DeviceRunState.Charging, 79, 2, 2, 2, true, false, null,
+            DeviceChargingState.Charging, DeviceKind.Lift);
         await repository.UpsertAsync(changed);
         await db.SaveChangesAsync();
 
         var updated = await repository.GetAsync("SHUTTLE-01");
         Assert.NotNull(updated);
-        Assert.Equal(DeviceRunState.Busy, updated!.State);
+        Assert.Equal(DeviceRunState.Charging, updated!.State);
+        Assert.Equal(DeviceChargingState.Charging, updated.ChargingState);
+        Assert.Equal(DeviceKind.Lift, updated.Kind);
         Assert.Equal(2, updated.Row);
         Assert.True(updated.IsLoaded);
         Assert.Single(await repository.ListAsync());
@@ -94,5 +98,16 @@ public class OperationLogRepositoryTests
 
         Assert.Equal(2, result.Count);
         Assert.Equal("Fault", result[0].Category);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    public async Task ListRecent_NonPositiveTake_Throws(int take)
+    {
+        using var db = TestDbContexts.InMemory();
+        var repository = new OperationLogRepository(db);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => repository.ListRecentAsync(take));
     }
 }

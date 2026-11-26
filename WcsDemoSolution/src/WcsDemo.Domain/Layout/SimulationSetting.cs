@@ -92,6 +92,16 @@ public sealed class SimulationSetting : Entity
         int waitTimeoutSeconds,
         int rerouteLimit)
     {
+        if (!double.IsFinite(travelSecondsPerCell)
+            || !double.IsFinite(forkSecondsPerOperation)
+            || !double.IsFinite(conveyorSecondsPerSegment)
+            || !double.IsFinite(liftSecondsPerLayer)
+            || !double.IsFinite(batteryDrainPerCell)
+            || !double.IsFinite(forkBatteryDrain)
+            || !double.IsFinite(chargeRatePerSecond)
+            || !double.IsFinite(targetChargeLevel)
+            || !double.IsFinite(randomFailureRate))
+            throw new DomainException("仿真参数必须为有限数值");
         if (travelSecondsPerCell <= 0
             || conveyorSecondsPerSegment <= 0
             || liftSecondsPerLayer <= 0

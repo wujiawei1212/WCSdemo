@@ -10,23 +10,23 @@
 | 2 | 设备模拟器基础（三类设备、电量/充电、故障注入、TCP 服务、布局拉取与热重载） | ✅ 完成（2026年11月24日，main `f417bea`） |
 | 2.5 | 模拟器与协议扩展（四向网格移动、载货状态、多提升机轿厢/井道、进出提升机、桩位/缓冲位/井道口、分段移动、充满离桩） | ✅ 完成（2026年11月25日，main `92f2a69`，测试 Contracts 29 + DeviceSimulator 78 = 107） |
 | 3 | Domain + Infrastructure + 数据库迁移（移库/清障任务模型、载货/暂存、父子任务、网格快照） | ✅ 完成（2026年11月25日，代码交付 main `7472d07`，最终审查修复 `ea3b9db`，测试 238） |
+| 3.5 | 基础架构与模拟器缺陷修复（暂存/缓冲位分离、库位预留、建连状态推送与端口隔离、提升机互锁、充电任务/快照补齐、迁移重建） | ✅ 完成（2026年11月26日，测试 285 全绿） |
 | 4 | WMS 模块 + REST API + 认证（移库业务、清障编排、可达性分配） | ⬜ |
 | 5 | WCS 引擎 + 路径预约 + 设备驱动 + SignalR | ⬜ |
 | 6 | 前端脚手架 + 登录 + 仓库建模器画布（网格类型/联通绘制、特殊格、多提升机） | ⬜ |
 | 7 | 前端业务页面 + 监控大屏 + 设备管理（移库单、清障时间线、载货/轿厢） | ⬜ |
 | 8 | 测试补齐 + Docker Compose + CI + README | ⬜ |
 
-## 当前状态（2026年11月25日）
+## 当前状态（2026年11月26日）
 
-- 分支：`main`（阶段 3 代码交付 `7472d07`，最终审查修复 `ea3b9db`；其后为计划勾选与文档收尾提交）
-- **阶段 3 已完成**（2026年11月25日，最终审查修复后测试 238 全绿），交付要点：
-  - **领域实体与状态机**：Domain 层覆盖库存/容器/订单/任务与步骤（含父子任务）/移库/设备状态/布局/系统设置等聚合物，状态迁移只经实体方法，非法迁移抛 `DomainException`
-  - **23 张表 EF 映射**：`WcsDbContext` 的 23 个 `DbSet` 与实体一一对应；枚举统一按字符串 `varchar(32)` 存储（`GridDirection` 位掩码例外，按 `int` 存储）；JSON 列 `longtext`、时间 `datetime(6)`，唯一索引与外键删除行为按计划
-  - **仓储**：WMS、WCS、布局与系统仓储接口位于 Domain、EF Core 实现位于 Infrastructure（不暴露 `IQueryable`；`DeviceStateSnapshot.UpsertAsync` 为先查后改）
-  - **仓储单测**：基于 EF Core InMemory，覆盖 WMS/WCS/布局/系统仓储
-  - **`InitialCreate` 迁移**：由设计时工厂生成，含 Designer 与模型快照，覆盖全部 23 张表
-  - **WebApi DI 接线**：注册 Infrastructure 数据访问，但不在启动时连接数据库
-  - **测试**：Contracts 29 + DeviceSimulator 78 + Domain 107 + Infrastructure 24 = 238 个用例全绿，0 失败；Wms/Wcs/WebApi 测试项目暂为空
+- 分支：`main`（阶段 3.5 已提交）
+- **阶段 3.5 已完成**（2026年11月26日，全量构建 0 警告，测试 285 全绿），修复与交付要点：
+  - **缓冲位与库位 ID 彻底隔离**：`Container.StagingBufferId`、`MoveOrderLine`（`SourceLocationId`/`SourceBufferId`/`TargetLocationId`/`TargetBufferId`）、`InventoryTransaction`（`FromBufferId`/`ToBufferId`）与库位表作用域分离；暂存期间 `Container.LocationId = null`，消除跨表自增 ID 冲突
+  - **库位预留与单据守卫**：`LocationStatus` 新增 `Reserved`（`Occupied ↔ Reserved → Free`），支持出库/移库锁定有货源库位；入库/出库/移库单禁止空明细流转；`MoveOrder` 校验 `ParentTaskId > 0`
+  - **WCS 领域补齐**：`TransferTaskType` 新增 `Charge`/`LeaveCharger`；`DeviceStateSnapshot` 新增 `ChargingState` 并支持 `UpsertAsync` 同步 `Kind`；`TaskStep.Timeout()` 允许 `Dispatching` 超时；`TransferTask.Requeue(bool waitingForClearance = false)` 支持保留清障等待标记；新增 `ListDispatchableQueuedAsync` 与 `ListByStagingBufferAsync`
+  - **协议与模拟器加固**：新增 `MessageType.StatusQuery` 与 `StatusQueryPayload`；`DeviceTcpServer` 建连即推初始 `StatusReport`，`StopAsync` 完整等待会话任务并释放 `CancellationTokenSource`；`ClientSession` 校验设备归属端口（`PORT_MISMATCH`）；穿梭车与提升机双向互锁（`HOIST_RESERVED` / `HOIST_BUSY` / `INVALID_LAYER`），补齐 `ALREADY_LOADED`、`NOT_LOADED`、`INVALID_SEGMENT` 及布局设备坐标越界校验；`SetPositionFromHoist` 加锁、`GridMap.ChargingStations` 缓存、`SimulationWorld._devices` 清理
+  - **EF 映射与迁移重建**：补齐 `Locations(Row,Column,Layer)`、`ChargingStations(LayoutVersionId,Layer)`、`ChargingPolicies(DeviceId)` 唯一索引及订单 `CreatedAt` 列类型显式配置；重建 `InitialCreate` 迁移（`20261126135741_InitialCreate`），无模型漂移
+  - **测试**：Contracts 30 + DeviceSimulator 92 + Domain 134 + Infrastructure 29 = 285 个用例全绿，0 失败；Wms/Wcs/WebApi 测试项目暂为空
 - **下一步**：生成阶段 4（WMS 模块 + REST API + 认证）实施计划；当前约定暂不开始编码
 - 阶段 2 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-24-wcs-wms-phase-2-device-simulator.md`
 - 阶段 2.5 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-25-wcs-wms-phase-2-5-simulator-extension.md`（已完成）
@@ -35,13 +35,10 @@
 ## 待办 / 已延后的技术债
 
 - **阶段 2.5 遗留**：
-  - 穿梭车 `SetPositionFromHoist` 未加设备锁（窄竞争窗口）
-  - `GridMap.ChargingStations` 每 tick 重新分配
   - 无提升机布局跳过可达性校验（零提升机配置未定义）
-  - `SimulationWorld._devices` 只写不读
   - 帧/网格 JSON 经 `FileLayoutSource` 的端到端反序列化仅由端到端用例覆盖
   - 从仓库根运行模拟器找不到 `layout.json`（既有相对路径配置）
-- **阶段 3 新增**：
+- **阶段 3 / 3.5 延后**：
   - EF Core 9.0.23 + Pomelo 9.0.0；Pomelo 支持 EF Core 10 后再升级（升级时同步重建迁移）
   - 未加行版本/乐观锁（阶段 5 单调度循环期评估）
   - 仓储单测使用 EF Core InMemory，尚无 MySQL 真实集成测试（阶段 8 Docker）
@@ -49,15 +46,13 @@
   - Identity 用户/角色表延后到阶段 4
   - 迁移未在启动时自动执行（阶段 8 统一初始化）
   - `MigrationTests.CreateScript_ContainsAllTables` 基于当前模型生成脚本，不校验迁移文件本身；后续补基于迁移的断言
-  - 阶段 3 引入的构建告警 NU1902（MySqlConnector 2.4.0）与 MSB3277（EF Relational 9.0.0/9.0.23 冲突）已在最终审查修复中解决：显式引用 `MySqlConnector` 2.6.1（首个修复版本）与 `Microsoft.EntityFrameworkCore.Relational` 9.0.23，全量构建 0 告警
-  - 仓储单测若干覆盖不足（TaskEvents 排序未断言、TaskStep/TaskEvent 未插父任务、`ListQueuedAsync` 过滤未覆盖、WebApi DI 未断言新仓储）
+  - 仓储单测若干覆盖不足（TaskEvents 排序未断言、TaskStep/TaskEvent 未插父任务）
 - **阶段 5 执行前确认**：驱动的关联键统一使用 `CorrelationId`、每台设备独立连接
-- **阶段 4**：仿真参数改为 API 下发并由设备管理页编辑；新增 `SimulationSettings` 表
+- **阶段 4**：仿真参数改为 API 下发并由设备管理页编辑；新增 `SimulationSettings` 表读写；确保 `ChargingPolicy.TargetChargeLevel` 同步下发到模拟器
 - **阶段 4**：接入 `ApiLayoutSource` 时，把布局 null 归一化下沉到 `DeviceFactory`/`LayoutValidator`；并考虑给布局 DTO 的 `deviceType` 等关键字段加必填校验（缺失当前会默认 `Shuttle`）
 - **阶段 4**：补齐布局/设置仓储（`AddWarehouseAsync`、GridCells/DeviceInstances/ChargingStations/BufferPositions 批量读写、`GetCurrentVersionAsync`、`ChargingPolicies`/`SimulationSettings` 仓储）；明确 `GetLatestVersionAsync` 是最高版本而非当前版本
-- **阶段 4**：领域校验边界（字符串长度上限、`double.NaN/Infinity`、`MoveOrder.ParentTaskId > 0`、`TaskEvent.Detail` 空白校验、`ContainerStatus.InTransit` 未启用）由 API DTO 或领域补强
+- **阶段 4**：领域校验边界（字符串长度上限、`ContainerStatus.InTransit` 是否启用及出库明细整托校验）由 API DTO 或领域补强
 - **阶段 8**：迁移脚本级测试（列类型/索引/FK 删除行为、Up/Down），当前 `GenerateCreateScript` 只来自模型
-- **其他已分诊 Minor**：`OperationLogRepository` 的 take 参数校验、`InventoryTransaction` 同时间戳稳定排序、DI 仓储解析测试、充电桩“每层唯一”数据库约束
 - **注意**：阶段 2 裁决 7（车自行跨层）与裁决 8（充满后停在桩位）已被 2026年11月25日设计修订取代，见下节
 
 阶段 1 技术债 1–5 与 6 的文档漂移已偿还（6 的阶段 1 计划 `Encode` 示例未改）。
@@ -113,6 +108,15 @@
 6. **跨聚合松散引用**：`Container.LocationId/StagingLocationId/OriginalLocationId/StagedByTaskId`、`MoveOrderLine.ContainerId/SourceLocationId/TargetLocationId`、`OutboundOrderLine.SourceLocationId`、`InventoryTransaction.*LocationId` 仅有索引，无数据库外键；引用完整性由业务层保证（后续阶段评估是否补 FK）。
 7. **设备状态快照并发**：`DeviceStateSnapshot.UpsertAsync` 为“先查后改”，同一设备并发写入无重试（本阶段不加乐观锁）。
 8. **计划缺陷修正**：`TaskStep` 构造参数 `argsJson` 的空字符串也视为非法（测试要求），实现由 `is null` 改为 `IsNullOrWhiteSpace`。
+
+## 关键裁决记录（阶段 3.5）
+
+1. **库位与缓冲位主键作用域分离**：暂存期间 `Container.LocationId = null`，由 `StagingBufferId` 指向 `BufferPositions.Id`；`MoveOrderLine`（`AddLine` / `AddClearanceLine` / `AddRestoreLine`）与 `InventoryTransaction` 均显式区分 `*LocationId` 与 `*BufferId` 且互斥校验，避免跨表自增 ID 碰撞。
+2. **有货库位预留状态**：`LocationStatus` 新增 `Reserved`，`Occupy()` 保持仅对空闲/锁定库位生效，`Reserve()` / `CancelReservation()` 专门用于出库/移库/清障锁定有货源库位。
+3. **模拟器建连推状态与端口隔离**：`DeviceTcpServer` 在新会话接受后立即推送绑定该端口设备的当前 `StatusReport`；新增 `MessageType.StatusQuery` 支持主动查询；`ClientSession` 严格校验 `Envelope.DeviceId` 所属端口（不匹配返回 `PORT_MISMATCH`）。
+4. **车与提升机双向互锁**：穿梭车在 `EnterHoist` 预留期间提升机拒绝 `MoveTo`（`HOIST_RESERVED`）；提升机运行期间穿梭车拒绝 `ExitHoist`（`HOIST_BUSY`）；`LiftSimulator` 拒绝越界层（`INVALID_LAYER`）；`ShuttleSimulator` 拒绝重复 `Fetch`（`ALREADY_LOADED`）与空车 `Store`（`NOT_LOADED`）。
+5. **充电任务与状态快照补齐**：`TransferTaskType` 新增 `Charge` 与 `LeaveCharger`；`DeviceStateSnapshot` 新增 `ChargingState`（`DeviceChargingState`）以承接协议层的 `ChargingState`；`TaskStep.Timeout()` 允许从 `Dispatching` 超时。
+6. **目标电量单一事实来源**：`ChargingPolicy.TargetChargeLevel` 明确为业务层与模拟器目标电量的唯一事实来源，阶段 4 下发仿真配置给模拟器时以此为准同步；并预留 `ChargingPolicy.DeviceId` 单车覆写（唯一索引，允许多个空值）。
 
 ## 新会话启动清单
 

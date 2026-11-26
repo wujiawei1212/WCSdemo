@@ -10,6 +10,8 @@ public sealed class ChargingPolicyConfiguration : IEntityTypeConfiguration<Charg
     {
         builder.ToTable("ChargingPolicies");
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.DeviceId).HasMaxLength(32);
+        builder.HasIndex(x => x.DeviceId).IsUnique();
         builder.Property(x => x.ChargeTaskPriority).HasConversion<string>().HasMaxLength(32).IsRequired();
     }
 }

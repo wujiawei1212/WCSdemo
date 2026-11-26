@@ -83,4 +83,47 @@ public class LocationTests
     {
         Assert.Throws<DomainException>(() => new Location(code, row, column, layer));
     }
+
+    [Fact]
+    public void Reserve_FromOccupied_BecomesReserved()
+    {
+        var location = new Location("R1-C01-L1", 1, 1, 1);
+        location.Occupy();
+
+        location.Reserve();
+
+        Assert.Equal(LocationStatus.Reserved, location.Status);
+    }
+
+    [Fact]
+    public void Reserve_FromFree_Throws()
+    {
+        var location = new Location("R1-C01-L1", 1, 1, 1);
+
+        Assert.Throws<DomainException>(() => location.Reserve());
+    }
+
+    [Fact]
+    public void CancelReservation_FromReserved_ReturnsToOccupied()
+    {
+        var location = new Location("R1-C01-L1", 1, 1, 1);
+        location.Occupy();
+        location.Reserve();
+
+        location.CancelReservation();
+
+        Assert.Equal(LocationStatus.Occupied, location.Status);
+    }
+
+    [Fact]
+    public void Release_FromReserved_BecomesFree()
+    {
+        var location = new Location("R1-C01-L1", 1, 1, 1);
+        location.Occupy();
+        location.Reserve();
+
+        location.Release();
+
+        Assert.Equal(LocationStatus.Free, location.Status);
+    }
 }

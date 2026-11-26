@@ -16,7 +16,7 @@ public sealed class DeviceTcpServer : IAsyncDisposable
     private readonly SimulatorOptions _options;
     private readonly object _gate = new();
     private readonly List<TcpListener> _listeners = new();
-    private readonly List<ClientSession> _sessions = new();
+    private readonly Dictionary<ClientSession, Task> _sessions = new();
     private readonly List<Task> _acceptTasks = new();
     private CancellationTokenSource? _cts;
 
@@ -68,22 +68,32 @@ public sealed class DeviceTcpServer : IAsyncDisposable
         return Task.CompletedTask;
     }
 
-    public Task StopAsync()
+    public async Task StopAsync()
     {
-        List<Task> acceptTasks;
+        List<Task> tasksToAwait;
+        CancellationTokenSource? ctsToDispose;
         lock (_gate)
         {
-            _cts?.Cancel();
+            ctsToDispose = _cts;
             _cts = null;
+            ctsToDispose?.Cancel();
             foreach (var listener in _listeners)
                 listener.Stop();
             _listeners.Clear();
-            acceptTasks = _acceptTasks.ToList();
+            tasksToAwait = [.. _acceptTasks, .. _sessions.Values];
             _acceptTasks.Clear();
             _sessions.Clear();
             BoundPorts = Array.Empty<int>();
         }
-        return Task.WhenAll(acceptTasks);
+
+        try
+        {
+            await Task.WhenAll(tasksToAwait);
+        }
+        finally
+        {
+            ctsToDispose?.Dispose();
+        }
     }
 
     /// <summary>向指定端口上的所有会话发送消息。</summary>
@@ -91,7 +101,7 @@ public sealed class DeviceTcpServer : IAsyncDisposable
     {
         ClientSession[] targets;
         lock (_gate)
-            targets = _sessions.Where(s => s.Port == port).ToArray();
+            targets = _sessions.Keys.Where(s => s.Port == port).ToArray();
 
         foreach (var session in targets)
             session.Enqueue(envelope);
@@ -102,18 +112,14 @@ public sealed class DeviceTcpServer : IAsyncDisposable
     {
         ClientSession[] targets;
         lock (_gate)
-            targets = _sessions.ToArray();
+            targets = _sessions.Keys.ToArray();
 
         var heartbeat = Envelope.Create(MessageType.Heartbeat, "SIMULATOR", new HeartbeatPayload());
         foreach (var session in targets)
             session.Enqueue(heartbeat);
     }
 
-    public async ValueTask DisposeAsync()
-    {
-        await StopAsync();
-        _cts?.Dispose();
-    }
+    public async ValueTask DisposeAsync() => await StopAsync();
 
     private async Task AcceptLoopAsync(TcpListener listener, int port, CancellationToken cancellationToken)
     {
@@ -142,10 +148,24 @@ public sealed class DeviceTcpServer : IAsyncDisposable
             client.NoDelay = true;
 
             var session = new ClientSession(client, port, _devices, _logger, RemoveSession);
-            lock (_gate)
-                _sessions.Add(session);
+            foreach (var device in _devices.FindByPort(port))
+            {
+                session.Enqueue(Envelope.Create(
+                    MessageType.StatusReport,
+                    device.DeviceId,
+                    new StatusReportPayload(device.Snapshot())));
+            }
 
-            _ = session.RunAsync(cancellationToken);
+            lock (_gate)
+            {
+                if (_cts is null || cancellationToken.IsCancellationRequested)
+                {
+                    client.Dispose();
+                    return;
+                }
+
+                _sessions[session] = session.RunAsync(cancellationToken);
+            }
         }
     }
 

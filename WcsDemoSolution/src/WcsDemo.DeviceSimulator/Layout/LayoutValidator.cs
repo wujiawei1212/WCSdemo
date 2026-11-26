@@ -32,6 +32,11 @@ public static class LayoutValidator
                 throw new InvalidDataException($"设备 {device.DeviceId} 的端口非法：{device.Port}");
             if (!usedPorts.Add(device.Port))
                 throw new InvalidDataException($"端口 {device.Port} 被多台设备占用（要求每台设备独立端口）");
+            if (device.Row < 1 || device.Row > warehouse.Rows
+                || device.Column < 1 || device.Column > warehouse.Columns
+                || device.Layer < 1 || device.Layer > warehouse.Layers)
+                throw new InvalidDataException(
+                    $"设备 {device.DeviceId} 的初始坐标越界：L{device.Layer}-R{device.Row}-C{device.Column}");
             if (device.DeviceType == DeviceType.Shuttle && (device.InitialBattery is < 0 or > 100))
                 throw new InvalidDataException($"穿梭车 {device.DeviceId} 的初始电量必须在 0–100 之间");
         }

@@ -32,11 +32,25 @@ public sealed class Location : Entity
 
     public LocationStatus Status { get; private set; } = LocationStatus.Free;
 
-    /// <summary>分配锁位：仅空闲库位可锁定。</summary>
+    /// <summary>分配锁位：仅空闲库位可锁定（用于入库/移库目标）。</summary>
     public void Lock()
     {
         Require(LocationStatus.Free, "锁定");
         Status = LocationStatus.Locked;
+    }
+
+    /// <summary>库存预留：仅已占用库位可预留（用于出库/移库/清障源库位）。</summary>
+    public void Reserve()
+    {
+        Require(LocationStatus.Occupied, "预留");
+        Status = LocationStatus.Reserved;
+    }
+
+    /// <summary>取消预留：仅已预留库位可还原为占用。</summary>
+    public void CancelReservation()
+    {
+        Require(LocationStatus.Reserved, "取消预留");
+        Status = LocationStatus.Occupied;
     }
 
     /// <summary>放置容器：空闲或已锁定的库位可占用。</summary>
@@ -47,10 +61,10 @@ public sealed class Location : Entity
         Status = LocationStatus.Occupied;
     }
 
-    /// <summary>释放库位：占用或已锁定的库位可释放。</summary>
+    /// <summary>释放库位：占用、已锁定或已预留的库位可释放。</summary>
     public void Release()
     {
-        if (Status is not (LocationStatus.Occupied or LocationStatus.Locked))
+        if (Status is not (LocationStatus.Occupied or LocationStatus.Locked or LocationStatus.Reserved))
             throw new DomainException($"库位 {Code} 当前状态 {Status} 不能释放");
         Status = LocationStatus.Free;
     }

@@ -34,11 +34,11 @@ public sealed class Container : Entity
 
     public ContainerStatus Status { get; private set; } = ContainerStatus.InStock;
 
-    /// <summary>当前所在库位；出库后为空。</summary>
+    /// <summary>当前所在库位；出库或清障暂存缓冲位期间为空。</summary>
     public long? LocationId { get; private set; }
 
-    /// <summary>清障暂存缓冲位；恢复后清空。</summary>
-    public long? StagingLocationId { get; private set; }
+    /// <summary>清障暂存缓冲位编号（对应 BufferPositions.Id）；恢复后清空。</summary>
+    public long? StagingBufferId { get; private set; }
 
     /// <summary>清障前的原库位；恢复后清空。</summary>
     public long? OriginalLocationId { get; private set; }
@@ -55,18 +55,18 @@ public sealed class Container : Entity
         LocationId = locationId;
     }
 
-    /// <summary>清障移库：货物从原位移入同层缓冲位。</summary>
-    public void StageTo(long bufferLocationId, long originalLocationId, long parentTaskId)
+    /// <summary>清障移库：货物从原位移入同层缓冲位（离开库位表作用域）。</summary>
+    public void StageTo(long bufferPositionId, long originalLocationId, long parentTaskId)
     {
         RequireInStock("暂存");
-        if (bufferLocationId < 1 || originalLocationId < 1 || parentTaskId < 1)
+        if (bufferPositionId < 1 || originalLocationId < 1 || parentTaskId < 1)
             throw new DomainException("暂存参数无效");
         if (LocationId is null || LocationId != originalLocationId)
             throw new DomainException($"容器 {Barcode} 的原库位 {originalLocationId} 与当前库位 {LocationId} 不一致");
 
         Status = ContainerStatus.Staged;
-        LocationId = bufferLocationId;
-        StagingLocationId = bufferLocationId;
+        LocationId = null;
+        StagingBufferId = bufferPositionId;
         OriginalLocationId = originalLocationId;
         StagedByTaskId = parentTaskId;
     }
@@ -83,7 +83,7 @@ public sealed class Container : Entity
 
         Status = ContainerStatus.InStock;
         LocationId = locationId;
-        StagingLocationId = null;
+        StagingBufferId = null;
         OriginalLocationId = null;
         StagedByTaskId = null;
     }

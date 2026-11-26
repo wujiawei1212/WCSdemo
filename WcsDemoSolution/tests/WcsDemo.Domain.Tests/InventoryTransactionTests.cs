@@ -51,4 +51,31 @@ public class InventoryTransactionTests
         Assert.Throws<DomainException>(() => new InventoryTransaction(
             InventoryTransactionType.Inbound, 0, 1, null, null, 5, null));
     }
+
+    [Fact]
+    public void Constructor_WithBufferIds_KeepsFields()
+    {
+        var clearance = new InventoryTransaction(
+            InventoryTransactionType.Clearance, 1, 10, 100, 5, null, "MV-1", toBufferId: 2);
+        var restore = new InventoryTransaction(
+            InventoryTransactionType.Restore, 1, 10, 100, null, 5, "MV-2", fromBufferId: 2);
+
+        Assert.Equal(5L, clearance.FromLocationId);
+        Assert.Null(clearance.ToLocationId);
+        Assert.Equal(2L, clearance.ToBufferId);
+
+        Assert.Equal(2L, restore.FromBufferId);
+        Assert.Equal(5L, restore.ToLocationId);
+    }
+
+    [Fact]
+    public void Constructor_ConflictingLocationAndBuffer_Throws()
+    {
+        Assert.Throws<DomainException>(() => new InventoryTransaction(
+            InventoryTransactionType.Clearance, 1, 1, 1, 5, null, null, fromBufferId: 2));
+        Assert.Throws<DomainException>(() => new InventoryTransaction(
+            InventoryTransactionType.Clearance, 1, 1, 1, null, 5, null, toBufferId: 2));
+        Assert.Throws<DomainException>(() => new InventoryTransaction(
+            InventoryTransactionType.Clearance, 1, 1, 1, 5, null, null, toBufferId: 0));
+    }
 }

@@ -200,6 +200,23 @@ public class FileLayoutSourceTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() => source.LoadAsync());
     }
 
+    [Fact]
+    public async Task LoadAsync_DevicePositionOutOfBounds_Throws()
+    {
+        const string json = """
+            {
+              "version": 1,
+              "warehouse": { "rows": 2, "columns": 5, "layers": 2 },
+              "devices": [ { "deviceId": "SHUTTLE-01", "deviceType": "Shuttle", "port": 5101, "row": 3, "column": 1, "layer": 1 } ],
+              "chargingStations": []
+            }
+            """;
+        await File.WriteAllTextAsync(_path, json);
+        var source = new FileLayoutSource(_path);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => source.LoadAsync());
+    }
+
     public void Dispose()
     {
         if (File.Exists(_path))

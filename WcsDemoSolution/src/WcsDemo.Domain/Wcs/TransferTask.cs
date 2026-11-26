@@ -102,8 +102,8 @@ public sealed class TransferTask : Entity
         FinishedAt = DateTime.UtcNow;
     }
 
-    /// <summary>人工清障后重新下发：失败 → 排队。</summary>
-    public void Requeue()
+    /// <summary>人工清障后重新下发：失败 → 排队；可选保留等待清障标记。</summary>
+    public void Requeue(bool waitingForClearance = false)
     {
         if (Status != TransferTaskStatus.Failed)
             throw new DomainException($"任务 {TaskNo} 当前状态 {Status} 不能重新下发");
@@ -112,7 +112,7 @@ public sealed class TransferTask : Entity
         ErrorCode = null;
         StartedAt = null;
         FinishedAt = null;
-        WaitingForClearance = false;
+        WaitingForClearance = waitingForClearance;
     }
 
     /// <summary>父任务标记为等待清障，期间不允许开始。</summary>

@@ -78,4 +78,34 @@ public class ConveyorAndLiftSimulatorTests
 
         Assert.Equal(1, lift.Snapshot().Position!.Layer);
     }
+
+    [Theory]
+    [InlineData(0, 3)]
+    [InlineData(1, 0)]
+    public void Conveyor_NonPositiveSegment_IsRejected(int from, int to)
+    {
+        var conveyor = new ConveyorSimulator(
+            new DeviceSpec("CONVEYOR-01", DeviceType.Conveyor, 5201),
+            new SimulationParameters(), NoFaults());
+
+        var result = conveyor.HandleCommand("step-1", "Transfer",
+            JsonSerializer.SerializeToElement(new { from, to }));
+
+        Assert.False(result.Accepted);
+        Assert.Equal("INVALID_SEGMENT", result.ErrorCode);
+    }
+
+    [Fact]
+    public void Lift_NonPositiveLayer_IsRejected()
+    {
+        var lift = new LiftSimulator(
+            new DeviceSpec("LIFT-01", DeviceType.Lift, 5301),
+            new SimulationParameters(), NoFaults());
+
+        var result = lift.HandleCommand("step-1", "MoveTo",
+            JsonSerializer.SerializeToElement(new { layer = 0 }));
+
+        Assert.False(result.Accepted);
+        Assert.Equal("INVALID_LAYER", result.ErrorCode);
+    }
 }

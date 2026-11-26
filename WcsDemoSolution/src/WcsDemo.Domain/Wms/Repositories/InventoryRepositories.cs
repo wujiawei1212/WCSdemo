@@ -37,6 +37,10 @@ public interface IContainerRepository
         long parentTaskId,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<Container>> ListByStagingBufferAsync(
+        long bufferPositionId,
+        CancellationToken cancellationToken = default);
+
     Task AddAsync(Container container, CancellationToken cancellationToken = default);
 }
 

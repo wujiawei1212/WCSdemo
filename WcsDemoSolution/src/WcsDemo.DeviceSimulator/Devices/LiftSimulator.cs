@@ -25,6 +25,11 @@ public sealed class LiftSimulator : SimulatedDeviceBase
             return null;
 
         var layer = args.GetProperty("layer").GetInt32();
+        if (layer < 1 || (_world is not null && layer > _world.Grid.Layers))
+            throw new CommandRejectedException("INVALID_LAYER", $"目标层越界：{layer}");
+        if (_world is not null && _world.IsReserved(DeviceId))
+            throw new CommandRejectedException("HOIST_RESERVED", "穿梭车正在进入轿厢，提升机不可移动");
+
         var floors = Math.Abs(layer - CurrentPosition.Layer);
         var target = new Position(CurrentPosition.Row, CurrentPosition.Column, layer);
 

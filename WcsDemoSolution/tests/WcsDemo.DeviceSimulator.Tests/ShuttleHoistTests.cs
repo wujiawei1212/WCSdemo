@@ -143,4 +143,43 @@ public class ShuttleHoistTests
         Assert.Same(shuttle, world.FindLoadedShuttle("LIFT-01"));
         Assert.Equal(DeviceState.Fault, lift.State);
     }
+
+    [Fact]
+    public void LiftMoveTo_WhileShuttleEntering_IsRejected()
+    {
+        var (_, shuttle, lift) = Create();
+        Assert.True(shuttle.HandleCommand("step-1", "EnterHoist", EnterArgs("LIFT-01")).Accepted);
+
+        var result = lift.HandleCommand("step-2", "MoveTo", JsonSerializer.SerializeToElement(new { layer = 2 }));
+
+        Assert.False(result.Accepted);
+        Assert.Equal("HOIST_RESERVED", result.ErrorCode);
+    }
+
+    [Fact]
+    public void ExitHoist_WhileLiftBusy_IsRejected()
+    {
+        var (_, shuttle, lift) = Create();
+        shuttle.HandleCommand("step-1", "EnterHoist", EnterArgs("LIFT-01"));
+        shuttle.Tick(TimeSpan.FromSeconds(1));
+        Assert.True(lift.HandleCommand("step-2", "MoveTo", JsonSerializer.SerializeToElement(new { layer = 2 })).Accepted);
+
+        var result = shuttle.HandleCommand("step-3", "ExitHoist", MoveArgs(2, 1));
+
+        Assert.False(result.Accepted);
+        Assert.Equal("HOIST_BUSY", result.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    public void LiftMoveTo_OutOfRangeLayer_IsRejected(int layer)
+    {
+        var (_, _, lift) = Create();
+
+        var result = lift.HandleCommand("step-1", "MoveTo", JsonSerializer.SerializeToElement(new { layer }));
+
+        Assert.False(result.Accepted);
+        Assert.Equal("INVALID_LAYER", result.ErrorCode);
+    }
 }

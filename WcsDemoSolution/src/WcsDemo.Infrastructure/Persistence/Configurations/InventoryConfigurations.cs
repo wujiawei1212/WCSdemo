@@ -25,6 +25,7 @@ public sealed class LocationConfiguration : IEntityTypeConfiguration<Location>
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Code).HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.Code).IsUnique();
+        builder.HasIndex(x => new { x.Row, x.Column, x.Layer }).IsUnique();
         builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.Status);
     }
@@ -41,7 +42,7 @@ public sealed class ContainerConfiguration : IEntityTypeConfiguration<Container>
         builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.Status);
         builder.HasIndex(x => x.LocationId);
-        builder.HasIndex(x => x.StagingLocationId);
+        builder.HasIndex(x => x.StagingBufferId);
         builder.HasIndex(x => x.StagedByTaskId);
         builder.HasOne<Item>()
             .WithMany()
@@ -61,6 +62,8 @@ public sealed class InventoryTransactionConfiguration : IEntityTypeConfiguration
         builder.Property(x => x.OccurredAt).HasColumnType(DbTypes.Timestamp).IsRequired();
         builder.HasIndex(x => x.OccurredAt);
         builder.HasIndex(x => x.ContainerId);
+        builder.HasIndex(x => x.FromBufferId);
+        builder.HasIndex(x => x.ToBufferId);
         builder.HasOne<Item>()
             .WithMany()
             .HasForeignKey(x => x.ItemId)
