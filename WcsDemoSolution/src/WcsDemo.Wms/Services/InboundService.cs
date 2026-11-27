@@ -1,0 +1,271 @@
+using WcsDemo.Domain.Common;
+using WcsDemo.Domain.Layout;
+using WcsDemo.Domain.Layout.Repositories;
+using WcsDemo.Domain.System;
+using WcsDemo.Domain.System.Repositories;
+using WcsDemo.Domain.Wcs;
+using WcsDemo.Domain.Wcs.Repositories;
+using WcsDemo.Domain.Wms;
+using WcsDemo.Domain.Wms.Repositories;
+
+namespace WcsDemo.Wms.Services;
+
+/// <summary>单据明细输入（物料与数量）。</summary>
+public sealed record OrderLineInput(long ItemId, int Quantity);
+
+/// <summary>入库/出库服务共享辅助方法。</summary>
+internal static class OrderServiceHelper
+{
+    public const string DefaultConveyorCode = "CONVEYOR-01";
+
+    public static async Task<string> ResolveConveyorCodeAsync(
+        ILayoutRepository layouts,
+        CancellationToken ct)
+    {
+        var warehouse = await layouts.GetDefaultWarehouseAsync(ct);
+        var version = warehouse is null ? null : await layouts.GetCurrentVersionAsync(warehouse.Id, ct);
+        if (version is null)
+            return DefaultConveyorCode;
+
+        var devices = await layouts.ListDeviceInstancesAsync(version.Id, ct);
+        var conveyor = devices.FirstOrDefault(d => d.Kind == DeviceKind.Conveyor);
+        return string.IsNullOrWhiteSpace(conveyor?.DeviceId)
+            ? DefaultConveyorCode
+            : conveyor.DeviceId;
+    }
+
+    public static async Task EnsureItemsExistAsync(
+        IItemRepository items,
+        IEnumerable<OrderLineInput> lines,
+        CancellationToken ct)
+    {
+        var verifiedItemIds = new HashSet<long>();
+        foreach (var line in lines)
+        {
+            if (line.ItemId < 1 || !verifiedItemIds.Add(line.ItemId))
+                continue;
+
+            _ = await items.GetByIdAsync(line.ItemId, ct)
+                ?? throw new KeyNotFoundException($"物料 {line.ItemId} 不存在");
+        }
+    }
+
+    public static async Task ScheduleClearancesAsync(
+        IRelocationService relocation,
+        IUnitOfWork unitOfWork,
+        IReadOnlyList<(TransferTask Task, IReadOnlyList<ClearanceStepPlan> Steps)> tasksWithClearance,
+        string? operatorName,
+        CancellationToken ct)
+    {
+        if (tasksWithClearance.Count == 0)
+            return;
+
+        foreach (var (task, steps) in tasksWithClearance)
+            await relocation.ScheduleClearanceAsync(task, steps, operatorName, ct);
+
+        await unitOfWork.SaveChangesAsync(ct);
+    }
+}
+
+/// <summary>入库单业务服务：创建、收货分配与取消。</summary>
+public interface IInboundService
+{
+    Task<InboundOrder> CreateAsync(
+        string? orderNo,
+        IReadOnlyList<OrderLineInput> lines,
+        string? operatorName = null,
+        CancellationToken ct = default);
+
+    Task<InboundOrder> ReceiveAsync(
+        string orderNo,
+        string? operatorName = null,
+        CancellationToken ct = default);
+
+    Task<InboundOrder> CancelAsync(
+        string orderNo,
+        string? operatorName = null,
+        CancellationToken ct = default);
+
+    Task<InboundOrder?> GetByNoAsync(string orderNo, CancellationToken ct = default);
+
+    Task<IReadOnlyList<InboundOrder>> ListAsync(
+        InboundOrderStatus? status = null,
+        CancellationToken ct = default);
+}
+
+public sealed class InboundService(
+    IInboundOrderRepository inboundOrders,
+    IItemRepository items,
+    ILayoutRepository layouts,
+    ITransferTaskRepository tasks,
+    ILocationService locationService,
+    IReachabilityService reachability,
+    IRelocationService relocation,
+    IOperationLogRepository operationLogs,
+    IUnitOfWork unitOfWork) : IInboundService
+{
+    private const int DefaultInboundPriority = 50;
+
+    public async Task<InboundOrder> CreateAsync(
+        string? orderNo,
+        IReadOnlyList<OrderLineInput> lines,
+        string? operatorName = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+        if (lines.Count == 0)
+            throw new DomainException("入库单明细不能为空");
+
+        var resolvedOrderNo = string.IsNullOrWhiteSpace(orderNo)
+            ? OrderNoGenerator.Next("IN")
+            : orderNo.Trim();
+
+        if (!string.IsNullOrWhiteSpace(orderNo)
+            && await inboundOrders.GetByNoAsync(resolvedOrderNo, ct) is not null)
+        {
+            throw new InvalidOperationException($"入库单号 {resolvedOrderNo} 已存在");
+        }
+
+        var order = new InboundOrder(resolvedOrderNo);
+        foreach (var line in lines)
+            order.AddLine(line.ItemId, line.Quantity);
+
+        await OrderServiceHelper.EnsureItemsExistAsync(items, lines, ct);
+
+        await inboundOrders.AddAsync(order, ct);
+        await operationLogs.AddAsync(
+            new OperationLog("InboundOrder", $"创建入库单 {order.OrderNo}，共 {lines.Count} 条明细", operatorName),
+            ct);
+        await unitOfWork.SaveChangesAsync(ct);
+        return order;
+    }
+
+    public async Task<InboundOrder> ReceiveAsync(
+        string orderNo,
+        string? operatorName = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(orderNo))
+            throw new DomainException("入库单号不能为空");
+
+        var order = await inboundOrders.GetByNoAsync(orderNo.Trim(), ct)
+            ?? throw new KeyNotFoundException($"入库单 {orderNo} 不存在");
+
+        if (order.Status != InboundOrderStatus.Created)
+            throw new DomainException($"入库单 {order.OrderNo} 当前状态 {order.Status} 不能开始收货");
+        if (order.Lines.Count == 0)
+            throw new DomainException($"入库单 {order.OrderNo} 没有明细，不能开始收货");
+
+        // 先对全部明细完成库位分配与可达性/清障预规划，避免部分成功后留下脏锁定状态
+        var chosenLocationIds = new HashSet<long>();
+        var linePlans = new List<(InboundOrderLine Line, Location TargetLocation, ReachabilityPlanResult Plan)>(order.Lines.Count);
+
+        foreach (var line in order.Lines)
+        {
+            var targetLoc = await locationService.AllocateForInboundAsync(line.ItemId, chosenLocationIds, ct)
+                ?? throw new DomainException($"入库单 {order.OrderNo} 可用空闲库位不足");
+
+            var plan = await reachability.PlanForInboundOrOutboundAsync(targetLoc, chosenLocationIds, ct);
+
+            chosenLocationIds.Add(targetLoc.Id);
+            linePlans.Add((line, targetLoc, plan));
+        }
+
+        var conveyorCode = await OrderServiceHelper.ResolveConveyorCodeAsync(layouts, ct);
+
+        order.StartReceiving();
+
+        var tasksWithClearance = new List<(TransferTask Task, IReadOnlyList<ClearanceStepPlan> Steps)>();
+        foreach (var (line, targetLoc, plan) in linePlans)
+        {
+            targetLoc.Lock();
+            line.AssignTarget(targetLoc.Id);
+
+            var task = new TransferTask(
+                OrderNoGenerator.Next("TSK"),
+                TransferTaskType.Inbound,
+                DefaultInboundPriority,
+                conveyorCode,
+                targetLoc.Code,
+                order.OrderNo);
+
+            await tasks.AddAsync(task, ct);
+            if (plan.ClearanceSteps.Count > 0)
+                tasksWithClearance.Add((task, plan.ClearanceSteps));
+        }
+
+        await operationLogs.AddAsync(
+            new OperationLog("InboundOrder", $"开始收货入库单 {order.OrderNo}，生成 {linePlans.Count} 个入库任务", operatorName),
+            ct);
+
+        // 先保存主任务以获取自增 Id，再关联清障子任务
+        await unitOfWork.SaveChangesAsync(ct);
+
+        await OrderServiceHelper.ScheduleClearancesAsync(relocation, unitOfWork, tasksWithClearance, operatorName, ct);
+        return order;
+    }
+
+    public async Task<InboundOrder> CancelAsync(
+        string orderNo,
+        string? operatorName = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(orderNo))
+            throw new DomainException("入库单号不能为空");
+
+        var order = await inboundOrders.GetByNoAsync(orderNo.Trim(), ct)
+            ?? throw new KeyNotFoundException($"入库单 {orderNo} 不存在");
+
+        if (order.Status == InboundOrderStatus.Receiving)
+        {
+            var allInboundTasks = await tasks.ListAllAsync(type: TransferTaskType.Inbound, take: 10000, cancellationToken: ct);
+            var orderTasks = allInboundTasks.Where(t => t.OrderNo == order.OrderNo).ToList();
+
+            if (orderTasks.Any(t =>
+                    t.Status is TransferTaskStatus.Executing or TransferTaskStatus.Completed
+                    || t.WaitingForClearance))
+            {
+                throw new InvalidOperationException($"入库单 {order.OrderNo} 存在已执行或清障中任务，不能直接取消");
+            }
+
+            var lockedLocations = new List<Location>();
+            foreach (var line in order.Lines)
+            {
+                if (!line.TargetLocationId.HasValue)
+                    continue;
+
+                var loc = await locationService.GetByIdAsync(line.TargetLocationId.Value, ct);
+                if (loc is null)
+                    continue;
+
+                if (loc.Status == LocationStatus.Occupied)
+                    throw new InvalidOperationException($"入库单 {order.OrderNo} 目标库位 {loc.Code} 已生成库存，不能直接取消");
+
+                if (loc.Status == LocationStatus.Locked)
+                    lockedLocations.Add(loc);
+            }
+
+            foreach (var loc in lockedLocations)
+                loc.Release();
+
+            foreach (var task in orderTasks.Where(t => t.Status == TransferTaskStatus.Queued))
+                task.Fail("ORDER_CANCELLED");
+        }
+
+        order.Cancel();
+
+        await operationLogs.AddAsync(
+            new OperationLog("InboundOrder", $"取消入库单 {order.OrderNo}", operatorName),
+            ct);
+        await unitOfWork.SaveChangesAsync(ct);
+        return order;
+    }
+
+    public Task<InboundOrder?> GetByNoAsync(string orderNo, CancellationToken ct = default) =>
+        inboundOrders.GetByNoAsync(orderNo, ct);
+
+    public Task<IReadOnlyList<InboundOrder>> ListAsync(
+        InboundOrderStatus? status = null,
+        CancellationToken ct = default) =>
+        inboundOrders.ListAsync(status, ct);
+}
