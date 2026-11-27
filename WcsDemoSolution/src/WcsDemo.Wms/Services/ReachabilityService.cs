@@ -31,6 +31,11 @@ public interface IReachabilityService
         IReadOnlySet<long>? extraBlockedLocationIds = null,
         CancellationToken ct = default);
 
+    Task<IReadOnlyList<ReachabilityPlanResult>> PlanBatchForInboundOrOutboundAsync(
+        IReadOnlyList<Location> targets,
+        IReadOnlySet<long>? extraBlockedLocationIds = null,
+        CancellationToken cancellationToken = default);
+
     Task<ReachabilityPlanResult> PlanForMoveAsync(
         Location source,
         Location target,
@@ -82,23 +87,47 @@ public sealed class ReachabilityService(
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(target);
+        var results = await PlanBatchForInboundOrOutboundAsync([target], extraBlockedLocationIds, ct);
+        return results[0];
+    }
 
-        var state = await LoadPlanningStateAsync(extraBlockedLocationIds, ct);
-        var starts = state.Graph.GetHoistAccessCoords(target.Layer);
-        var steps = new List<ClearanceStepPlan>();
+    public async Task<IReadOnlyList<ReachabilityPlanResult>> PlanBatchForInboundOrOutboundAsync(
+        IReadOnlyList<Location> targets,
+        IReadOnlySet<long>? extraBlockedLocationIds = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(targets);
+        if (targets.Count == 0)
+            return [];
 
-        PlanSegmentOrThrow(
-            state,
-            starts,
-            starts,
-            ToCoord(target),
-            target.Layer,
-            target.Code,
-            unreachablePrefix: "目标库位",
-            excludedPathLocationIds: null,
-            steps);
+        foreach (var target in targets)
+            ArgumentNullException.ThrowIfNull(target);
 
-        return new ReachabilityPlanResult(steps.Count == 0, steps);
+        // 单次加载拓扑与库存状态，并在批内跨目标累加缓冲位占用与已清障移除记录，防止缓冲位双分或重复清障
+        var state = await LoadPlanningStateAsync(extraBlockedLocationIds, cancellationToken);
+        var results = new List<ReachabilityPlanResult>(targets.Count);
+
+        foreach (var target in targets)
+        {
+            var starts = state.Graph.GetHoistAccessCoords(target.Layer);
+            var steps = new List<ClearanceStepPlan>();
+
+            PlanSegmentOrThrow(
+                state,
+                starts,
+                starts,
+                ToCoord(target),
+                target.Layer,
+                target.Code,
+                unreachablePrefix: "目标库位",
+                excludedPathLocationIds: null,
+                steps);
+
+            state.BlockedLocationIds.Add(target.Id);
+            results.Add(new ReachabilityPlanResult(steps.Count == 0, steps));
+        }
+
+        return results;
     }
 
     public async Task<ReachabilityPlanResult> PlanForMoveAsync(

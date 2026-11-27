@@ -173,8 +173,8 @@ public sealed class OutboundService(
         if (order.Status != OutboundOrderStatus.Allocated)
             throw new DomainException($"出库单 {order.OrderNo} 当前状态 {order.Status} 不能开始拣货");
 
-        // 预先对全部明细进行可达性与清障规划，任一明细受阻时不修改单据状态
-        var linePlans = new List<(OutboundOrderLine Line, Location SourceLocation, ReachabilityPlanResult Plan)>(order.Lines.Count);
+        // 预先对全部明细批量规划可达性与清障（共享缓冲位占用状态），任一明细受阻时不修改单据状态
+        var sourceLocations = new List<Location>(order.Lines.Count);
         foreach (var line in order.Lines)
         {
             if (!line.SourceLocationId.HasValue)
@@ -183,17 +183,21 @@ public sealed class OutboundService(
             var sourceLoc = await locations.GetByIdAsync(line.SourceLocationId.Value, ct)
                 ?? throw new KeyNotFoundException($"出库源库位 {line.SourceLocationId.Value} 不存在");
 
-            var plan = await reachability.PlanForInboundOrOutboundAsync(sourceLoc, null, ct);
-            linePlans.Add((line, sourceLoc, plan));
+            sourceLocations.Add(sourceLoc);
         }
+
+        var plans = await reachability.PlanBatchForInboundOrOutboundAsync(sourceLocations, null, ct);
 
         var conveyorCode = await OrderServiceHelper.ResolveConveyorCodeAsync(layouts, ct);
 
         order.StartPicking();
 
         var tasksWithClearance = new List<(TransferTask Task, IReadOnlyList<ClearanceStepPlan> Steps)>();
-        foreach (var (_, sourceLoc, plan) in linePlans)
+        for (var i = 0; i < sourceLocations.Count; i++)
         {
+            var sourceLoc = sourceLocations[i];
+            var plan = plans[i];
+
             var task = new TransferTask(
                 OrderNoGenerator.Next("TSK"),
                 TransferTaskType.Outbound,
@@ -208,7 +212,7 @@ public sealed class OutboundService(
         }
 
         await operationLogs.AddAsync(
-            new OperationLog("OutboundOrder", $"出库单 {order.OrderNo} 开始拣货，生成 {linePlans.Count} 个出库任务", operatorName),
+            new OperationLog("OutboundOrder", $"出库单 {order.OrderNo} 开始拣货，生成 {sourceLocations.Count} 个出库任务", operatorName),
             ct);
 
         await unitOfWork.SaveChangesAsync(ct);

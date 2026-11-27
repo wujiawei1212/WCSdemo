@@ -397,4 +397,250 @@ public sealed class InboundOutboundServiceTests
         Assert.Single(await outbound.ListAsync(OutboundOrderStatus.Cancelled));
         Assert.Empty(await outbound.ListAsync(OutboundOrderStatus.Created));
     }
+
+    [Fact]
+    public async Task Inbound_CancelAsync_RejectsClearanceChildrenAndCompletedOrder()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await ctx.SeedBlindAlleyLayoutAsync(bufferCapacity: 1, buffersPerLayer: 1);
+
+        var blockerItem = new Item("SKU-BLK-IN", "阻挡物料");
+        var inboundItem = new Item("SKU-IN-CLR", "入库清障物料");
+        await ctx.Items.AddAsync(blockerItem);
+        await ctx.Items.AddAsync(inboundItem);
+        await ctx.Db.SaveChangesAsync();
+
+        var blockerLoc = await ctx.Locations.GetByCodeAsync("R2-C01-L01");
+        blockerLoc!.Occupy();
+        await ctx.Containers.AddAsync(new Container("PAL-BLK-IN", blockerItem.Id, 10, blockerLoc.Id));
+        await ctx.Db.SaveChangesAsync();
+
+        var (inbound, _, callback) = BuildServices(ctx);
+
+        var order = await inbound.CreateAsync(null, [new OrderLineInput(inboundItem.Id, 15)], "admin");
+        await inbound.ReceiveAsync(order.OrderNo, "admin");
+
+        var inboundTask = (await ctx.Tasks.ListByOrderNoAsync(order.OrderNo)).Single();
+        var clearanceTask = (await ctx.Tasks.ListChildrenAsync(inboundTask.Id)).Single();
+
+        // 完成清障后，父入库任务仍处于 Queued（WaitingForClearance == false），但已有暂存子任务，仍禁止取消
+        clearanceTask.Start();
+        clearanceTask.Complete();
+        await ctx.Db.SaveChangesAsync();
+        await callback.OnTaskCompletedAsync(clearanceTask.Id);
+
+        var refreshedInboundTask = await ctx.Tasks.GetByIdAsync(inboundTask.Id);
+        Assert.Equal(TransferTaskStatus.Queued, refreshedInboundTask!.Status);
+        Assert.False(refreshedInboundTask.WaitingForClearance);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => inbound.CancelAsync(order.OrderNo, "admin"));
+        Assert.Equal(InboundOrderStatus.Receiving, (await inbound.GetByNoAsync(order.OrderNo))!.Status);
+
+        // 完成入库后，Completed 状态取消应抛 DomainException
+        refreshedInboundTask.Start();
+        refreshedInboundTask.Complete();
+        await ctx.Db.SaveChangesAsync();
+        await callback.OnTaskCompletedAsync(refreshedInboundTask.Id);
+
+        Assert.Equal(InboundOrderStatus.Completed, (await inbound.GetByNoAsync(order.OrderNo))!.Status);
+        await Assert.ThrowsAsync<DomainException>(() => inbound.CancelAsync(order.OrderNo, "admin"));
+    }
+
+    [Fact]
+    public async Task Inbound_ReceiveAsync_BatchPrePlanning_TracksBufferCapacityAcrossLines()
+    {
+        // 场景 1：仅 1 个容量为 1 的缓冲位，两行都需要清障 -> 整单原子拒绝，不锁定任何库位
+        await using (var ctxInsufficient = new InMemoryWmsTestContext())
+        {
+            await SeedDualBranchLayoutAsync(ctxInsufficient, buffersCount: 1, bufferCapacity: 1);
+            var blockerItem = new Item("SKU-BLK-1", "阻挡物料");
+            var inboundItem = new Item("SKU-IN-1", "入库物料");
+            await ctxInsufficient.Items.AddAsync(blockerItem);
+            await ctxInsufficient.Items.AddAsync(inboundItem);
+            await ctxInsufficient.Db.SaveChangesAsync();
+
+            var b1 = await ctxInsufficient.Locations.GetByCodeAsync("R2-C01-L01");
+            var b2 = await ctxInsufficient.Locations.GetByCodeAsync("R2-C04-L01");
+            b1!.Occupy();
+            b2!.Occupy();
+            await ctxInsufficient.Containers.AddAsync(new Container("PAL-B1", blockerItem.Id, 5, b1.Id));
+            await ctxInsufficient.Containers.AddAsync(new Container("PAL-B2", blockerItem.Id, 5, b2.Id));
+            await ctxInsufficient.Db.SaveChangesAsync();
+
+            var (inbound, _, _) = BuildServices(ctxInsufficient);
+            var order = await inbound.CreateAsync(
+                null,
+                [new OrderLineInput(inboundItem.Id, 10), new OrderLineInput(inboundItem.Id, 12)],
+                "admin");
+
+            await Assert.ThrowsAsync<DomainException>(() => inbound.ReceiveAsync(order.OrderNo, "admin"));
+            Assert.Equal(InboundOrderStatus.Created, (await inbound.GetByNoAsync(order.OrderNo))!.Status);
+            Assert.Equal(LocationStatus.Free, (await ctxInsufficient.Locations.GetByCodeAsync("R2-C02-L01"))!.Status);
+            Assert.Equal(LocationStatus.Free, (await ctxInsufficient.Locations.GetByCodeAsync("R2-C03-L01"))!.Status);
+            Assert.Empty(await ctxInsufficient.Tasks.ListAllAsync());
+        }
+
+        // 场景 2：2 个容量为 1 的缓冲位，两行各自占用不同缓冲位，无双分冲突
+        await using (var ctxSufficient = new InMemoryWmsTestContext())
+        {
+            await SeedDualBranchLayoutAsync(ctxSufficient, buffersCount: 2, bufferCapacity: 1);
+            var blockerItem = new Item("SKU-BLK-2", "阻挡物料");
+            var inboundItem = new Item("SKU-IN-2", "入库物料");
+            await ctxSufficient.Items.AddAsync(blockerItem);
+            await ctxSufficient.Items.AddAsync(inboundItem);
+            await ctxSufficient.Db.SaveChangesAsync();
+
+            var b1 = await ctxSufficient.Locations.GetByCodeAsync("R2-C01-L01");
+            var b2 = await ctxSufficient.Locations.GetByCodeAsync("R2-C04-L01");
+            b1!.Occupy();
+            b2!.Occupy();
+            await ctxSufficient.Containers.AddAsync(new Container("PAL-B1", blockerItem.Id, 5, b1.Id));
+            await ctxSufficient.Containers.AddAsync(new Container("PAL-B2", blockerItem.Id, 5, b2.Id));
+            await ctxSufficient.Db.SaveChangesAsync();
+
+            var (inbound, _, _) = BuildServices(ctxSufficient);
+            var order = await inbound.CreateAsync(
+                null,
+                [new OrderLineInput(inboundItem.Id, 10), new OrderLineInput(inboundItem.Id, 12)],
+                "admin");
+
+            var receiving = await inbound.ReceiveAsync(order.OrderNo, "admin");
+            Assert.Equal(InboundOrderStatus.Receiving, receiving.Status);
+
+            var clearanceTasks = (await ctxSufficient.Tasks.ListAllAsync(type: TransferTaskType.Clearance)).ToList();
+            Assert.Equal(2, clearanceTasks.Count);
+            Assert.Equal(2, clearanceTasks.Select(t => t.TargetCode).Distinct().Count());
+        }
+    }
+
+    [Fact]
+    public async Task Outbound_StartPickingAsync_BatchPrePlanning_TracksBufferCapacityAcrossLines()
+    {
+        // 场景 1：仅 1 个容量为 1 的缓冲位，两行出库均被阻挡 -> 整单原子拒绝，状态保持 Allocated
+        await using (var ctxInsufficient = new InMemoryWmsTestContext())
+        {
+            await SeedDualBranchLayoutAsync(ctxInsufficient, buffersCount: 1, bufferCapacity: 1);
+            var blockerItem = new Item("SKU-BLK-OUT1", "阻挡物料");
+            var outItem = new Item("SKU-OUT-1", "出库物料");
+            await ctxInsufficient.Items.AddAsync(blockerItem);
+            await ctxInsufficient.Items.AddAsync(outItem);
+            await ctxInsufficient.Db.SaveChangesAsync();
+
+            var b1 = await ctxInsufficient.Locations.GetByCodeAsync("R2-C01-L01");
+            var b2 = await ctxInsufficient.Locations.GetByCodeAsync("R2-C04-L01");
+            var t1 = await ctxInsufficient.Locations.GetByCodeAsync("R2-C02-L01");
+            var t2 = await ctxInsufficient.Locations.GetByCodeAsync("R2-C03-L01");
+            b1!.Occupy();
+            b2!.Occupy();
+            t1!.Occupy();
+            t2!.Occupy();
+            await ctxInsufficient.Containers.AddAsync(new Container("PAL-B1", blockerItem.Id, 5, b1.Id));
+            await ctxInsufficient.Containers.AddAsync(new Container("PAL-B2", blockerItem.Id, 5, b2.Id));
+            await ctxInsufficient.Containers.AddAsync(new Container("PAL-T1", outItem.Id, 20, t1.Id));
+            await ctxInsufficient.Containers.AddAsync(new Container("PAL-T2", outItem.Id, 20, t2.Id));
+            await ctxInsufficient.Db.SaveChangesAsync();
+
+            var (_, outbound, _) = BuildServices(ctxInsufficient);
+            var order = await outbound.CreateAsync(
+                null,
+                [new OrderLineInput(outItem.Id, 20), new OrderLineInput(outItem.Id, 20)],
+                "admin");
+            await outbound.AllocateAsync(order.OrderNo, "admin");
+
+            await Assert.ThrowsAsync<DomainException>(() => outbound.StartPickingAsync(order.OrderNo, "admin"));
+            Assert.Equal(OutboundOrderStatus.Allocated, (await outbound.GetByNoAsync(order.OrderNo))!.Status);
+            Assert.Empty(await ctxInsufficient.Tasks.ListAllAsync());
+        }
+
+        // 场景 2：2 个容量为 1 的缓冲位，两行出库均成功且分配到不同缓冲位
+        await using (var ctxSufficient = new InMemoryWmsTestContext())
+        {
+            await SeedDualBranchLayoutAsync(ctxSufficient, buffersCount: 2, bufferCapacity: 1);
+            var blockerItem = new Item("SKU-BLK-OUT2", "阻挡物料");
+            var outItem = new Item("SKU-OUT-2", "出库物料");
+            await ctxSufficient.Items.AddAsync(blockerItem);
+            await ctxSufficient.Items.AddAsync(outItem);
+            await ctxSufficient.Db.SaveChangesAsync();
+
+            var b1 = await ctxSufficient.Locations.GetByCodeAsync("R2-C01-L01");
+            var b2 = await ctxSufficient.Locations.GetByCodeAsync("R2-C04-L01");
+            var t1 = await ctxSufficient.Locations.GetByCodeAsync("R2-C02-L01");
+            var t2 = await ctxSufficient.Locations.GetByCodeAsync("R2-C03-L01");
+            b1!.Occupy();
+            b2!.Occupy();
+            t1!.Occupy();
+            t2!.Occupy();
+            await ctxSufficient.Containers.AddAsync(new Container("PAL-B1", blockerItem.Id, 5, b1.Id));
+            await ctxSufficient.Containers.AddAsync(new Container("PAL-B2", blockerItem.Id, 5, b2.Id));
+            await ctxSufficient.Containers.AddAsync(new Container("PAL-T1", outItem.Id, 20, t1.Id));
+            await ctxSufficient.Containers.AddAsync(new Container("PAL-T2", outItem.Id, 20, t2.Id));
+            await ctxSufficient.Db.SaveChangesAsync();
+
+            var (_, outbound, _) = BuildServices(ctxSufficient);
+            var order = await outbound.CreateAsync(
+                null,
+                [new OrderLineInput(outItem.Id, 20), new OrderLineInput(outItem.Id, 20)],
+                "admin");
+            await outbound.AllocateAsync(order.OrderNo, "admin");
+            var picking = await outbound.StartPickingAsync(order.OrderNo, "admin");
+
+            Assert.Equal(OutboundOrderStatus.Picking, picking.Status);
+            var clearanceTasks = (await ctxSufficient.Tasks.ListAllAsync(type: TransferTaskType.Clearance)).ToList();
+            Assert.Equal(2, clearanceTasks.Count);
+            Assert.Equal(2, clearanceTasks.Select(t => t.TargetCode).Distinct().Count());
+        }
+    }
+
+    private static async Task SeedDualBranchLayoutAsync(
+        InMemoryWmsTestContext ctx,
+        int buffersCount,
+        int bufferCapacity)
+    {
+        var warehouse = new Warehouse("双支路清障测试仓", 2, 4, 1);
+        await ctx.Layouts.AddWarehouseAsync(warehouse);
+        await ctx.Db.SaveChangesAsync();
+
+        var version = new LayoutVersion(warehouse.Id, 1, """{"version":1}""");
+        await ctx.Layouts.AddVersionAsync(version);
+        await ctx.Db.SaveChangesAsync();
+        warehouse.SetCurrentVersion(1);
+
+        var cells = new List<GridCell>
+        {
+            new(version.Id, 1, 1, 1, GridCellKind.HoistAccess, GridDirection.East | GridDirection.South),
+            new(version.Id, 1, 1, 2, buffersCount >= 1 ? GridCellKind.Buffer : GridCellKind.Aisle, GridDirection.East | GridDirection.West),
+            new(version.Id, 1, 1, 3, buffersCount >= 2 ? GridCellKind.Buffer : GridCellKind.Aisle, GridDirection.East | GridDirection.West),
+            new(version.Id, 1, 1, 4, GridCellKind.HoistAccess, GridDirection.South | GridDirection.West),
+
+            new(version.Id, 1, 2, 1, GridCellKind.Location, GridDirection.North | GridDirection.East),
+            new(version.Id, 1, 2, 2, GridCellKind.Location, GridDirection.West),
+            new(version.Id, 1, 2, 3, GridCellKind.Location, GridDirection.East),
+            new(version.Id, 1, 2, 4, GridCellKind.Location, GridDirection.North | GridDirection.West),
+        };
+
+        var buffers = new List<BufferPosition>();
+        if (buffersCount >= 1)
+            buffers.Add(new BufferPosition(version.Id, "BUF-L1-R1-C2", 1, 1, 2, bufferCapacity));
+        if (buffersCount >= 2)
+            buffers.Add(new BufferPosition(version.Id, "BUF-L1-R1-C3", 1, 1, 3, bufferCapacity));
+
+        var locations = new List<Location>();
+        for (var col = 1; col <= 4; col++)
+            locations.Add(new Location($"R2-C{col:D2}-L01", 2, col, 1));
+
+        await ctx.Layouts.AddGridCellsAsync(cells);
+        if (buffers.Count > 0)
+            await ctx.Layouts.AddBufferPositionsAsync(buffers);
+        await ctx.Layouts.AddDeviceInstancesAsync(
+        [
+            new DeviceInstance(version.Id, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 1, 1, 1, 80),
+            new DeviceInstance(version.Id, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 1, 1, 1),
+            new DeviceInstance(version.Id, "LIFT-01", DeviceKind.Lift, 5301, 1, 1, 1),
+            new DeviceInstance(version.Id, "LIFT-02", DeviceKind.Lift, 5302, 1, 4, 1),
+        ]);
+        await ctx.Locations.AddRangeAsync(locations);
+        await ctx.ChargingPolicies.AddAsync(new ChargingPolicy());
+        await ctx.SimulationSettings.AddAsync(new SimulationSetting());
+        await ctx.Db.SaveChangesAsync();
+    }
 }

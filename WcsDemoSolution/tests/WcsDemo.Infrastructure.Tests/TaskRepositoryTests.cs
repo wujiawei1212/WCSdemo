@@ -65,6 +65,21 @@ public class TaskRepositoryTests
     }
 
     [Fact]
+    public async Task ListByOrderNoAsync_ReturnsOrderedTasksForOrder()
+    {
+        using var db = TestDbContexts.InMemory();
+        var repository = new TransferTaskRepository(db);
+        await repository.AddAsync(new TransferTask("TASK-1", TransferTaskType.Inbound, 50, "CV", "LOC-1", "IN-001"));
+        await repository.AddAsync(new TransferTask("TASK-2", TransferTaskType.Inbound, 50, "CV", "LOC-2", "IN-002"));
+        await repository.AddAsync(new TransferTask("TASK-3", TransferTaskType.Inbound, 50, "CV", "LOC-3", "IN-001"));
+        await db.SaveChangesAsync();
+
+        var result = await repository.ListByOrderNoAsync("IN-001");
+
+        Assert.Equal(new[] { "TASK-1", "TASK-3" }, result.Select(x => x.TaskNo));
+    }
+
+    [Fact]
     public async Task TaskSteps_ListByTask_OrdersBySegment()
     {
         using var db = TestDbContexts.InMemory();

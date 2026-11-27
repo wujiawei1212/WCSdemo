@@ -156,28 +156,32 @@ public sealed class InboundService(
         if (order.Lines.Count == 0)
             throw new DomainException($"入库单 {order.OrderNo} 没有明细，不能开始收货");
 
-        // 先对全部明细完成库位分配与可达性/清障预规划，避免部分成功后留下脏锁定状态
+        // 先对全部明细完成互异库位分配，再批量预规划可达性与清障（共享缓冲位占用状态），避免部分成功后留下脏锁定状态
         var chosenLocationIds = new HashSet<long>();
-        var linePlans = new List<(InboundOrderLine Line, Location TargetLocation, ReachabilityPlanResult Plan)>(order.Lines.Count);
+        var lineAllocations = new List<(InboundOrderLine Line, Location TargetLocation)>(order.Lines.Count);
 
         foreach (var line in order.Lines)
         {
             var targetLoc = await locationService.AllocateForInboundAsync(line.ItemId, chosenLocationIds, ct)
                 ?? throw new DomainException($"入库单 {order.OrderNo} 可用空闲库位不足");
 
-            var plan = await reachability.PlanForInboundOrOutboundAsync(targetLoc, chosenLocationIds, ct);
-
             chosenLocationIds.Add(targetLoc.Id);
-            linePlans.Add((line, targetLoc, plan));
+            lineAllocations.Add((line, targetLoc));
         }
+
+        var targetLocations = lineAllocations.Select(x => x.TargetLocation).ToList();
+        var plans = await reachability.PlanBatchForInboundOrOutboundAsync(targetLocations, chosenLocationIds, ct);
 
         var conveyorCode = await OrderServiceHelper.ResolveConveyorCodeAsync(layouts, ct);
 
         order.StartReceiving();
 
         var tasksWithClearance = new List<(TransferTask Task, IReadOnlyList<ClearanceStepPlan> Steps)>();
-        foreach (var (line, targetLoc, plan) in linePlans)
+        for (var i = 0; i < lineAllocations.Count; i++)
         {
+            var (line, targetLoc) = lineAllocations[i];
+            var plan = plans[i];
+
             targetLoc.Lock();
             line.AssignTarget(targetLoc.Id);
 
@@ -195,7 +199,7 @@ public sealed class InboundService(
         }
 
         await operationLogs.AddAsync(
-            new OperationLog("InboundOrder", $"开始收货入库单 {order.OrderNo}，生成 {linePlans.Count} 个入库任务", operatorName),
+            new OperationLog("InboundOrder", $"开始收货入库单 {order.OrderNo}，生成 {lineAllocations.Count} 个入库任务", operatorName),
             ct);
 
         // 先保存主任务以获取自增 Id，再关联清障子任务
@@ -218,14 +222,20 @@ public sealed class InboundService(
 
         if (order.Status == InboundOrderStatus.Receiving)
         {
-            var allInboundTasks = await tasks.ListAllAsync(type: TransferTaskType.Inbound, take: 10000, cancellationToken: ct);
-            var orderTasks = allInboundTasks.Where(t => t.OrderNo == order.OrderNo).ToList();
+            var orderTasks = await tasks.ListByOrderNoAsync(order.OrderNo, ct);
 
             if (orderTasks.Any(t =>
                     t.Status is TransferTaskStatus.Executing or TransferTaskStatus.Completed
                     || t.WaitingForClearance))
             {
                 throw new InvalidOperationException($"入库单 {order.OrderNo} 存在已执行或清障中任务，不能直接取消");
+            }
+
+            foreach (var task in orderTasks)
+            {
+                var children = await tasks.ListChildrenAsync(task.Id, ct);
+                if (children.Count > 0)
+                    throw new InvalidOperationException("存在清障或恢复关联任务，不能直接取消入库单");
             }
 
             var lockedLocations = new List<Location>();

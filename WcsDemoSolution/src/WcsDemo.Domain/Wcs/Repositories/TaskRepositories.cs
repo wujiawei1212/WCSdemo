@@ -17,6 +17,10 @@ public interface ITransferTaskRepository
         long parentTaskId,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<TransferTask>> ListByOrderNoAsync(
+        string orderNo,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<TransferTask>> ListAllAsync(
         TransferTaskStatus? status = null,
         TransferTaskType? type = null,
