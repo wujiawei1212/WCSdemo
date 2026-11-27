@@ -1,3 +1,4 @@
+using WcsDemo.Domain.Common;
 using WcsDemo.Domain.Wms;
 using WcsDemo.Domain.Wms.Repositories;
 
@@ -123,7 +124,8 @@ public sealed class InventoryService(
         int take = 100,
         CancellationToken ct = default)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(take, 0);
+        if (take <= 0)
+            throw new DomainException("查询条数必须大于 0");
 
         var txList = containerId.HasValue
             ? (await transactions.ListByContainerAsync(containerId.Value, ct)).Take(take).ToList()

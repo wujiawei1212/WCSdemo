@@ -80,6 +80,37 @@ public class ItemLocationInventoryServiceTests
     }
 
     [Fact]
+    public async Task DefaultAllocationStrategy_PrefersDirectlyReachableOverCloserClearanceRequiredSameSku()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        // 盲巷道布局：Row 2 唯一入口在 (2,1)，向东串联 (2,2)-(2,3)-(2,4)
+        await ctx.SeedBlindAlleyLayoutAsync(bufferCapacity: 1, buffersPerLayer: 1);
+
+        var itemA = new Item("SKU-A", "同SKU物料");
+        var otherItem = new Item("SKU-OTHER", "阻挡物料");
+        await ctx.Items.AddAsync(itemA);
+        await ctx.Items.AddAsync(otherItem);
+        await ctx.Db.SaveChangesAsync();
+
+        // (2,4) 放同 SKU 参考容器，(2,2) 放阻挡容器，使更近的 (2,3)（距离 1）需清障，而稍远的 (2,1)（距离 3）直达
+        var locBlocker = (await ctx.Locations.GetByCodeAsync("R2-C02-L01"))!;
+        var locRefSameSku = (await ctx.Locations.GetByCodeAsync("R2-C04-L01"))!;
+        locBlocker.Occupy();
+        locRefSameSku.Occupy();
+        await ctx.Containers.AddAsync(new Container("PAL-BLOCK", otherItem.Id, 5, locBlocker.Id));
+        await ctx.Containers.AddAsync(new Container("PAL-SAME", itemA.Id, 10, locRefSameSku.Id));
+        await ctx.Db.SaveChangesAsync();
+
+        var reachability = new ReachabilityService(ctx.Layouts, ctx.Locations, ctx.Containers);
+        var strategy = new DefaultLocationAllocationStrategy(ctx.Locations, ctx.Containers, reachability);
+
+        var chosen = await strategy.AllocateAsync(itemA.Id);
+
+        Assert.NotNull(chosen);
+        Assert.Equal("R2-C01-L01", chosen!.Code);
+    }
+
+    [Fact]
     public async Task DefaultAllocationStrategy_WithoutSameSku_OrdersByRowColumnLayerAndRespectsExclusions()
     {
         await using var ctx = new InMemoryWmsTestContext();
@@ -283,5 +314,8 @@ public class ItemLocationInventoryServiceTests
         Assert.Equal(2, recentTx.Count);
         Assert.Contains(recentTx, t => t.ToLocationCode == "R2-C01-L01" && t.ContainerBarcode == "PAL-01");
         Assert.Contains(recentTx, t => t.FromLocationCode == "R2-C02-L01" && t.ContainerBarcode == "PAL-02");
+
+        await Assert.ThrowsAsync<DomainException>(() => service.ListTransactionsAsync(take: 0));
+        await Assert.ThrowsAsync<DomainException>(() => service.ListTransactionsAsync(take: -1));
     }
 }
