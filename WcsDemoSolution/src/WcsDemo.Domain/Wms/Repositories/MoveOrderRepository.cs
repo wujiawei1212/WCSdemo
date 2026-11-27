@@ -11,5 +11,9 @@ public interface IMoveOrderRepository
         MoveOrderStatus status,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<MoveOrder>> ListAllAsync(
+        MoveOrderStatus? status = null,
+        CancellationToken cancellationToken = default);
+
     Task AddAsync(MoveOrder order, CancellationToken cancellationToken = default);
 }

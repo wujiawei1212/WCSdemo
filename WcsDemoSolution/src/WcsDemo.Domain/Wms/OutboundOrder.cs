@@ -15,6 +15,8 @@ public sealed class OutboundOrder : Entity
     {
         if (string.IsNullOrWhiteSpace(orderNo))
             throw new DomainException("出库单号不能为空");
+        if (orderNo.Length > 32)
+            throw new DomainException("单号长度不能超过 32");
 
         OrderNo = orderNo;
         CreatedAt = DateTime.UtcNow;

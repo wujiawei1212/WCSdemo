@@ -13,6 +13,8 @@ public sealed class Container : Entity
     {
         if (string.IsNullOrWhiteSpace(barcode))
             throw new DomainException("容器条码不能为空");
+        if (barcode.Length > 64)
+            throw new DomainException("容器条码长度不能超过 64");
         if (itemId < 1)
             throw new DomainException("容器必须关联物料");
         if (quantity <= 0)

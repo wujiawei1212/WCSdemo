@@ -11,15 +11,7 @@ public sealed class Warehouse : Entity
 
     public Warehouse(string name, int rows, int columns, int layers)
     {
-        if (string.IsNullOrWhiteSpace(name))
-            throw new DomainException("仓库名称不能为空");
-        if (rows < 1 || columns < 1 || layers < 1)
-            throw new DomainException("仓库排/列/层必须大于 0");
-
-        Name = name;
-        Rows = rows;
-        Columns = columns;
-        Layers = layers;
+        UpdateDimensions(name, rows, columns, layers);
     }
 
     public string Name { get; private set; } = null!;
@@ -32,6 +24,22 @@ public sealed class Warehouse : Entity
 
     /// <summary>当前发布的布局版本号；0 表示未发布。</summary>
     public int CurrentVersionNumber { get; private set; }
+
+    /// <summary>更新仓库名称与排/列/层尺寸。</summary>
+    public void UpdateDimensions(string name, int rows, int columns, int layers)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new DomainException("仓库名称不能为空");
+        if (name.Length > 64)
+            throw new DomainException("仓库名称长度不能超过 64");
+        if (rows < 1 || columns < 1 || layers < 1)
+            throw new DomainException("仓库排/列/层必须大于 0");
+
+        Name = name.Trim();
+        Rows = rows;
+        Columns = columns;
+        Layers = layers;
+    }
 
     public void SetCurrentVersion(int versionNumber)
     {

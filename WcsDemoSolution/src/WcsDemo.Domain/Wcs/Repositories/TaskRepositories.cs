@@ -17,6 +17,15 @@ public interface ITransferTaskRepository
         long parentTaskId,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<TransferTask>> ListAllAsync(
+        TransferTaskStatus? status = null,
+        TransferTaskType? type = null,
+        int take = 200,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>是否存在排队中或执行中的搬运任务。</summary>
+    Task<bool> AnyActiveAsync(CancellationToken cancellationToken = default);
+
     Task AddAsync(TransferTask task, CancellationToken cancellationToken = default);
 }
 

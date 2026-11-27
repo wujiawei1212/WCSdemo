@@ -13,6 +13,8 @@ public sealed class Location : Entity
     {
         if (string.IsNullOrWhiteSpace(code))
             throw new DomainException("库位编码不能为空");
+        if (code.Length > 32)
+            throw new DomainException("库位编码长度不能超过 32");
         if (row < 1 || column < 1 || layer < 1)
             throw new DomainException("库位坐标必须从 1 开始");
 

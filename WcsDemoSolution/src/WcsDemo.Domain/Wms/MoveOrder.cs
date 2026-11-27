@@ -15,6 +15,8 @@ public sealed class MoveOrder : Entity
     {
         if (string.IsNullOrWhiteSpace(orderNo))
             throw new DomainException("移库单号不能为空");
+        if (orderNo.Length > 32)
+            throw new DomainException("单号长度不能超过 32");
         if (parentTaskId is <= 0)
             throw new DomainException("父任务编号无效");
 

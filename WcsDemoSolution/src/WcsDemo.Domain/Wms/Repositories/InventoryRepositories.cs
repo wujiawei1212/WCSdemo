@@ -7,6 +7,8 @@ public interface IItemRepository
 
     Task<Item?> GetBySkuAsync(string sku, CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<Item>> ListAsync(CancellationToken cancellationToken = default);
+
     Task AddAsync(Item item, CancellationToken cancellationToken = default);
 }
 
@@ -17,11 +19,19 @@ public interface ILocationRepository
 
     Task<Location?> GetByCodeAsync(string code, CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<Location>> ListAllAsync(CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<Location>> ListByIdsAsync(
+        IEnumerable<long> ids,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<Location>> ListByStatusAsync(
         LocationStatus status,
         CancellationToken cancellationToken = default);
 
     Task AddRangeAsync(IEnumerable<Location> locations, CancellationToken cancellationToken = default);
+
+    Task RemoveAllAsync(CancellationToken cancellationToken = default);
 }
 
 /// <summary>容器仓储。</summary>
@@ -33,6 +43,10 @@ public interface IContainerRepository
 
     Task<Container?> GetByLocationAsync(long locationId, CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<Container>> ListAllAsync(CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<Container>> ListByItemAsync(long itemId, CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<Container>> ListStagedByParentTaskAsync(
         long parentTaskId,
         CancellationToken cancellationToken = default);
@@ -40,6 +54,8 @@ public interface IContainerRepository
     Task<IReadOnlyList<Container>> ListByStagingBufferAsync(
         long bufferPositionId,
         CancellationToken cancellationToken = default);
+
+    Task<bool> AnyActiveAsync(CancellationToken cancellationToken = default);
 
     Task AddAsync(Container container, CancellationToken cancellationToken = default);
 }
@@ -51,5 +67,9 @@ public interface IInventoryTransactionRepository
 
     Task<IReadOnlyList<InventoryTransaction>> ListByContainerAsync(
         long containerId,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<InventoryTransaction>> ListRecentAsync(
+        int take,
         CancellationToken cancellationToken = default);
 }
