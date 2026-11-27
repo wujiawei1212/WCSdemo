@@ -1,15 +1,17 @@
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using WcsDemo.Domain.Common;
 using WcsDemo.Domain.Layout;
 using WcsDemo.Domain.System;
 using WcsDemo.Domain.Wcs;
 using WcsDemo.Domain.Wms;
+using WcsDemo.Infrastructure.Identity;
 
 namespace WcsDemo.Infrastructure.Persistence;
 
 /// <summary>WCS + WMS 统一数据库上下文。</summary>
 public sealed class WcsDbContext(DbContextOptions<WcsDbContext> options)
-    : DbContext(options), IUnitOfWork
+    : IdentityDbContext<ApplicationUser>(options), IUnitOfWork
 {
     public DbSet<Item> Items => Set<Item>();
 
@@ -59,6 +61,7 @@ public sealed class WcsDbContext(DbContextOptions<WcsDbContext> options)
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(WcsDbContext).Assembly);
     }
 
