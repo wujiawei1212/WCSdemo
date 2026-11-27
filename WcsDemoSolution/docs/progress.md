@@ -11,26 +11,26 @@
 | 2.5 | 模拟器与协议扩展（四向网格移动、载货状态、多提升机轿厢/井道、进出提升机、桩位/缓冲位/井道口、分段移动、充满离桩） | ✅ 完成（2026年11月25日，main `92f2a69`，测试 Contracts 29 + DeviceSimulator 78 = 107） |
 | 3 | Domain + Infrastructure + 数据库迁移（移库/清障任务模型、载货/暂存、父子任务、网格快照） | ✅ 完成（2026年11月25日，代码交付 main `7472d07`，最终审查修复 `ea3b9db`，测试 238） |
 | 3.5 | 基础架构与模拟器缺陷修复（暂存/缓冲位分离、库位预留、建连状态推送与端口隔离、提升机互锁、充电任务/快照补齐、迁移重建） | ✅ 完成（2026年11月26日，测试 285 全绿） |
-| 4 | WMS 模块 + REST API + 认证（移库业务、清障编排、可达性分配） | ⬜ |
+| 4 | WMS 模块 + REST API + 认证（移库业务、清障编排、可达性分配） | ✅ 完成（2026年11月27日，main `043b9b8`，测试 398 全绿） |
 | 5 | WCS 引擎 + 路径预约 + 设备驱动 + SignalR | ⬜ |
 | 6 | 前端脚手架 + 登录 + 仓库建模器画布（网格类型/联通绘制、特殊格、多提升机） | ⬜ |
 | 7 | 前端业务页面 + 监控大屏 + 设备管理（移库单、清障时间线、载货/轿厢） | ⬜ |
 | 8 | 测试补齐 + Docker Compose + CI + README | ⬜ |
 
-## 当前状态（2026年11月26日）
+## 当前状态（2026年11月27日）
 
-- 分支：`main`（阶段 3.5 已提交）
-- **阶段 3.5 已完成**（2026年11月26日，全量构建 0 警告，测试 285 全绿），修复与交付要点：
-  - **缓冲位与库位 ID 彻底隔离**：`Container.StagingBufferId`、`MoveOrderLine`（`SourceLocationId`/`SourceBufferId`/`TargetLocationId`/`TargetBufferId`）、`InventoryTransaction`（`FromBufferId`/`ToBufferId`）与库位表作用域分离；暂存期间 `Container.LocationId = null`，消除跨表自增 ID 冲突
-  - **库位预留与单据守卫**：`LocationStatus` 新增 `Reserved`（`Occupied ↔ Reserved → Free`），支持出库/移库锁定有货源库位；入库/出库/移库单禁止空明细流转；`MoveOrder` 校验 `ParentTaskId > 0`
-  - **WCS 领域补齐**：`TransferTaskType` 新增 `Charge`/`LeaveCharger`；`DeviceStateSnapshot` 新增 `ChargingState` 并支持 `UpsertAsync` 同步 `Kind`；`TaskStep.Timeout()` 允许 `Dispatching` 超时；`TransferTask.Requeue(bool waitingForClearance = false)` 支持保留清障等待标记；新增 `ListDispatchableQueuedAsync` 与 `ListByStagingBufferAsync`
-  - **协议与模拟器加固**：新增 `MessageType.StatusQuery` 与 `StatusQueryPayload`；`DeviceTcpServer` 建连即推初始 `StatusReport`，`StopAsync` 完整等待会话任务并释放 `CancellationTokenSource`；`ClientSession` 校验设备归属端口（`PORT_MISMATCH`）；穿梭车与提升机双向互锁（`HOIST_RESERVED` / `HOIST_BUSY` / `INVALID_LAYER`），补齐 `ALREADY_LOADED`、`NOT_LOADED`、`INVALID_SEGMENT` 及布局设备坐标越界校验；`SetPositionFromHoist` 加锁、`GridMap.ChargingStations` 缓存、`SimulationWorld._devices` 清理
-  - **EF 映射与迁移重建**：补齐 `Locations(Row,Column,Layer)`、`ChargingStations(LayoutVersionId,Layer)`、`ChargingPolicies(DeviceId)` 唯一索引及订单 `CreatedAt` 列类型显式配置；重建 `InitialCreate` 迁移（`20261126135741_InitialCreate`），无模型漂移
-  - **测试**：Contracts 30 + DeviceSimulator 92 + Domain 134 + Infrastructure 29 = 285 个用例全绿，0 失败；Wms/Wcs/WebApi 测试项目暂为空
-- **下一步**：生成阶段 4（WMS 模块 + REST API + 认证）实施计划；当前约定暂不开始编码
+- 分支：`main`（阶段 4 已合并，`043b9b8`）
+- **阶段 4 已完成**（2026年11月27日，全量构建 0 警告 0 错误，EF 模型无漂移，测试 398 全绿），交付要点：
+  - **Domain & Infrastructure**：补齐 `Item.Update`/`Warehouse.UpdateDimensions`/长度守卫、`ITaskCompletionCallback`、`IUnitOfWork.ExecuteInTransactionAsync` 与全套布局/设置/订单查询仓储；引入 `Microsoft.AspNetCore.Identity.EntityFrameworkCore` 9.0.23（`ApplicationUser`、`AppRoles`、`IdentitySeeder` 默认 `admin`/`Admin@123`），`WcsDbContext` 升级为 `IdentityDbContext<ApplicationUser>` 并生成 `AddIdentityTables` 迁移（`20261127083736_AddIdentityTables`）。
+  - **WMS 核心业务与清障编排**：实现 `WmsGridGraph`（`LocationCode` `R{row}-C{col:D2}-L{layer:D2}`）、`ReachabilityService`（0-1 BFS + 多行批次缓冲位防双分 + 纯内存原子预规划）、`WmsLayoutValidator` & `LayoutService`（空仓拦截、发布重建库位、版本回滚、模拟器导出）、`SettingsService`（双向同步 `TargetChargeLevel`）、`ItemService`/`LocationService`（`DefaultLocationAllocationStrategy`）/`InventoryService`、`RelocationService`（按清障完成顺序真 LIFO 恢复）与 `WmsTaskCompletionCallback`、`InboundService`/`OutboundService`（整托匹配）及 `AddWcsWms()`。
+  - **WcsDemoWebApi**：实现 `ApiResponse<T>`、RFC 7807 `GlobalExceptionHandler`、Serilog（控制台 + 滚动文件）、`DatabaseHealthCheck`（`/health`）、JWT Bearer（`OnTokenValidated` 实时校验 `IsActive`）+ RBAC（`Admin`/`Operator`/`Viewer`）、以及 `Auth`、`Users`、`Roles`、`OperationLogs`、`Layouts`（含匿名 + `FixedTimeEquals` 可选 `X-Simulator-Key` 的裸 JSON `/api/v1/layouts/simulator`）、`Settings`、`Items`、`Locations`、`Inventory`、`InboundOrders`、`OutboundOrders`、`MoveOrders`、`Tasks`（只读）共 13 个控制器。
+  - **DeviceSimulator 接入**：`DeviceSpec` 增加 `[JsonRequired]`、`LayoutValidator.NormalizeAndValidate` 下沉复用、新增 `ApiLayoutSource`、`SimulatorHostedService` 增加 `Api` 启动等待、HTTP 容错与 `SimulationEquals` 值比较热重载。
+  - **测试**：Contracts 30 + Domain 142 + Infrastructure 37 + Wms 68 + WebApi 20 + DeviceSimulator 101 = **398 个用例全绿**，0 失败；`WcsDemo.Wcs.Tests` 暂为空（待阶段 5）。
+- **下一步**：生成阶段 5（WCS 引擎 + 路径预约 + 设备驱动 + SignalR）实施计划；当前约定暂不开始编码
 - 阶段 2 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-24-wcs-wms-phase-2-device-simulator.md`
 - 阶段 2.5 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-25-wcs-wms-phase-2-5-simulator-extension.md`（已完成）
 - 阶段 3 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-25-wcs-wms-phase-3-domain-infrastructure.md`（已完成）
+- 阶段 4 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-27-wcs-wms-phase-4-wms-webapi-auth.md`（已完成）
 
 ## 待办 / 已延后的技术债
 
@@ -43,17 +43,18 @@
   - 未加行版本/乐观锁（阶段 5 单调度循环期评估）
   - 仓储单测使用 EF Core InMemory，尚无 MySQL 真实集成测试（阶段 8 Docker）
   - 未单列 `Hoists` 表（提升机由 `DeviceInstances` Kind=Lift + `GridCells` HoistAccess 表达，见阶段 3 裁决 2）；设计文档 4.x 的 Hoists 表描述以阶段 3 裁决 2 为准
-  - Identity 用户/角色表延后到阶段 4
   - 迁移未在启动时自动执行（阶段 8 统一初始化）
   - `MigrationTests.CreateScript_ContainsAllTables` 基于当前模型生成脚本，不校验迁移文件本身；后续补基于迁移的断言
   - 仓储单测若干覆盖不足（TaskEvents 排序未断言、TaskStep/TaskEvent 未插父任务）
-- **阶段 5 执行前确认**：驱动的关联键统一使用 `CorrelationId`、每台设备独立连接
-- **阶段 4**：仿真参数改为 API 下发并由设备管理页编辑；新增 `SimulationSettings` 表读写；确保 `ChargingPolicy.TargetChargeLevel` 同步下发到模拟器
-- **阶段 4**：接入 `ApiLayoutSource` 时，把布局 null 归一化下沉到 `DeviceFactory`/`LayoutValidator`；并考虑给布局 DTO 的 `deviceType` 等关键字段加必填校验（缺失当前会默认 `Shuttle`）
-- **阶段 4**：补齐布局/设置仓储（`AddWarehouseAsync`、GridCells/DeviceInstances/ChargingStations/BufferPositions 批量读写、`GetCurrentVersionAsync`、`ChargingPolicies`/`SimulationSettings` 仓储）；明确 `GetLatestVersionAsync` 是最高版本而非当前版本
-- **阶段 4**：领域校验边界（字符串长度上限、`ContainerStatus.InTransit` 是否启用及出库明细整托校验）由 API DTO 或领域补强
-- **阶段 8**：迁移脚本级测试（列类型/索引/FK 删除行为、Up/Down），当前 `GenerateCreateScript` 只来自模型
-- **注意**：阶段 2 裁决 7（车自行跨层）与裁决 8（充满后停在桩位）已被 2026年11月25日设计修订取代，见下节
+- **阶段 5 执行前确认**：
+  - 驱动的关联键统一使用 `CorrelationId`、每台设备独立连接
+  - 调度器接入 `ITaskCompletionCallback`（阶段 4 已由 `WmsTaskCompletionCallback` 实现）
+  - 评估同层多行订单共享前置阻挡时主任务间的等待协调、跨段联合缓冲位回溯以及 `ContainerStatus.InTransit` 在途态启用
+- **阶段 8**：
+  - 迁移脚本级测试（列类型/索引/FK 删除行为、Up/Down），当前 `GenerateCreateScript` 只来自模型
+  - `appsettings.json` 生产环境通过环境变量覆盖 `Jwt__SigningKey`、`SimulatorAuth__ApiKey` 与数据库连接串
+  - 关系型 MySQL 事务回滚实测与启动自动迁移验证
+- **注意**：阶段 2 裁决 7（车自行跨层）与裁决 8（充满后停在桩位）已被 2026年11月25日设计修订取代；原阶段 4 待办（Identity 表、仿真参数 API、`ApiLayoutSource` 校验下沉、仓储补齐、长度守卫与整托出库）均已在阶段 4 偿还（`ContainerStatus.InTransit` 留给阶段 5 在途搬运扩展）。
 
 阶段 1 技术债 1–5 与 6 的文档漂移已偿还（6 的阶段 1 计划 `Encode` 示例未改）。
 
@@ -118,9 +119,17 @@
 5. **充电任务与状态快照补齐**：`TransferTaskType` 新增 `Charge` 与 `LeaveCharger`；`DeviceStateSnapshot` 新增 `ChargingState`（`DeviceChargingState`）以承接协议层的 `ChargingState`；`TaskStep.Timeout()` 允许从 `Dispatching` 超时。
 6. **目标电量单一事实来源**：`ChargingPolicy.TargetChargeLevel` 明确为业务层与模拟器目标电量的唯一事实来源，阶段 4 下发仿真配置给模拟器时以此为准同步；并预留 `ChargingPolicy.DeviceId` 单车覆写（唯一索引，允许多个空值）。
 
+## 关键裁决记录（阶段 4）
+
+1. **Identity 9.0.23 与扩展分离**：`WcsDemo.Infrastructure` 锁定引入 `Microsoft.AspNetCore.Identity.EntityFrameworkCore` 9.0.23；`AddWcsIdentity()` 返回 `IdentityBuilder` 避免污染类库，`WcsDemoWebApi` 链式调用 `.AddDefaultTokenProviders()` 并实现轻量 `DatabaseHealthCheck : IHealthCheck`；`WcsWebApiFactory` 清理 `DbContextOptions<WcsDbContext>` 与 `IDbContextOptionsConfiguration<WcsDbContext>` 后切至 InMemory。
+2. **工作单元事务封装**：`IUnitOfWork` 新增 `ExecuteInTransactionAsync`，在 `WcsDbContext` 中对关系型数据库开启显式事务，对非关系型 InMemory 安全透传；`LayoutService`、`InboundService`、`OutboundService`、`RelocationService` 与 `WmsTaskCompletionCallback` 的多步持久化均纳入事务并延迟修改 `Warehouse` 尺寸/当前版本号。
+3. **清障与 LIFO 恢复**：`ReachabilityService` 通过 `PlanBatchForInboundOrOutboundAsync` 跨行累加缓冲位占用与已清障状态；`RelocationService.TryTriggerRestoreAsync` 按父任务实际 `Clearance` 子任务完成顺序（`FinishedAt ?? CreatedAt`、同秒按 `TransferTask.Id` 降序）逆序恢复（无清障记录时回退 `Container.Id` 降序）；`WmsTaskCompletionCallback` 在入库回调中通过 `ITransferTaskRepository.ListByOrderNoAsync` 判定全部 `Inbound` 任务完成后闭环单据。
+4. **认证与模拟器接口安全**：`JwtBearerEvents.OnTokenValidated` 实时校验用户存在与 `IsActive`（停用即 401）；`/api/v1/layouts/simulator` 匿名返回裸 `SimulatorLayoutExportDto` JSON，配置 `SimulatorAuth:ApiKey` 时使用 `SHA256 + CryptographicOperations.FixedTimeEquals` 校验 `X-Simulator-Key`。
+5. **模拟器热重载值比较**：`SimulatorHostedService` 使用字段级值比较 `SimulationEquals`（含 `FaultInjectionOptions` 字段）替代 record 默认引用比较，避免每 5 秒误触发热重载。
+
 ## 新会话启动清单
 
 1. `CLAUDE.md`（自动加载，含项目定位、技术栈、约定）
 2. 设计文档：`WcsDemoSolution/docs/superpowers/specs/2026-11-23-wcs-wms-design.md`（方案事实来源；多车调度见 5.8）
 3. 本文件：确认当前阶段、待办与裁决
-4. 下一阶段计划文件（阶段 4 计划待生成）→ 生成后开始执行
+4. 下一阶段计划文件（阶段 5 计划待生成）→ 生成后开始执行

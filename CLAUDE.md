@@ -23,11 +23,11 @@
 
 修改任何代码前先读该文档，遵循其中的项目结构与依赖方向（Domain/Contracts 零依赖，依赖只指向内侧）。
 
-## 当前阶段（2026年11月26日）
+## 当前阶段（2026年11月27日）
 
-阶段 1（解决方案骨架 + 协议契约）、阶段 2（设备模拟器基础）、阶段 2.5（模拟器与协议扩展）、阶段 3（Domain + Infrastructure + 数据库迁移）与阶段 3.5（基础架构与模拟器缺陷修复）已完成，285 个测试全绿。
-阶段 3.5 交付：缓冲位与库位主键隔离、`LocationStatus.Reserved`、单据非空明细守卫、充电任务类型与设备 `ChargingState` 快照、模拟器建连初始状态推送与 `StatusQuery`/端口隔离/提升机双向互锁、唯一索引补齐与 `InitialCreate` 迁移重建。
-下一步：生成阶段 4（WMS 模块 + REST API + 认证）实施计划；当前约定暂不开始编码。
+阶段 1（解决方案骨架 + 协议契约）、阶段 2（设备模拟器基础）、阶段 2.5（模拟器与协议扩展）、阶段 3（Domain + Infrastructure + 数据库迁移）、阶段 3.5（基础架构与模拟器缺陷修复）与阶段 4（WMS 模块 + REST API + 认证）已完成，398 个测试全绿。
+阶段 4 交付：`WcsDemo.Wms` 全业务与 0-1 BFS 清障/LIFO 恢复编排、`WcsDemo.Infrastructure` Identity 9.0.23 与 `AddIdentityTables` 迁移、`WcsDemoWebApi`（JWT/RBAC、ProblemDetails、Serilog、`/health`、9 个 REST 控制器含 `/api/v1/layouts/simulator`）、`WcsDemo.DeviceSimulator` `ApiLayoutSource` 接入与校验下沉。
+下一步：生成阶段 5（WCS 引擎 + 路径预约 + 设备驱动 + SignalR）实施计划；当前约定暂不开始编码。
 
 **进度、延后技术债与关键裁决见 `WcsDemoSolution/docs/progress.md`（每个阶段收尾时更新）。**
 

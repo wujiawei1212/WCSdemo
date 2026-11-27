@@ -140,7 +140,7 @@
   - `IChargingPolicyRepository` / `ISimulationSettingRepository`
   - 仓储扩展：`IItemRepository.ListAsync`、`ILocationRepository.ListAllAsync/ListByIdsAsync/RemoveAllAsync`、`IContainerRepository.ListAllAsync/ListByItemAsync/AnyActiveAsync`、`IInventoryTransactionRepository.ListRecentAsync`、`IInboundOrderRepository.ListAsync/GetByIdAsync`、`IOutboundOrderRepository.ListAsync/GetByIdAsync`、`IMoveOrderRepository.ListAllAsync`、`ITransferTaskRepository.ListAllAsync/AnyActiveAsync/SaveChangesAsync?`（保存统一由 `IUnitOfWork` 承担）、`ILayoutRepository`（`GetDefaultWarehouseAsync`/`AddWarehouseAsync`/`GetCurrentVersionAsync`/`ListVersionsAsync`/`AddGridCellsAsync`/`ListGridCellsAsync`/`AddDeviceInstancesAsync`/`ListDeviceInstancesAsync`/`AddChargingStationsAsync`/`ListChargingStationsAsync`/`AddBufferPositionsAsync`/`ListBufferPositionsAsync`）。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 创建 `WcsDemoSolution/tests/WcsDemo.Domain.Tests/Phase4DomainTests.cs`：
 
@@ -201,7 +201,7 @@ public class Phase4DomainTests
 }
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run（在仓库根 `WcsDemoSolution` 下执行，测试用 `BypassSandbox: true`）:
 ```powershell
@@ -209,7 +209,7 @@ dotnet test tests/WcsDemo.Domain.Tests/WcsDemo.Domain.Tests.csproj --filter Phas
 ```
 Expected: 编译失败，提示 `Item` 缺少 `Update`、`Warehouse` 缺少 `UpdateDimensions`。
 
-- [ ] **Step 3: 编写领域实体补强、回调接口与仓储扩展**
+- [x] **Step 3: 编写领域实体补强、回调接口与仓储扩展**
 
 1. 修改 `src/WcsDemo.Domain/Wms/Item.cs`：
 
@@ -505,7 +505,7 @@ public interface ILayoutRepository
 }
 ```
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run:
 ```powershell
@@ -515,7 +515,7 @@ dotnet test tests/WcsDemo.Domain.Tests/WcsDemo.Domain.Tests.csproj
 ```
 Expected: `WcsDemo.Domain.Tests` 全绿通过（若 `WcsDemo.Infrastructure` 尚未实现新接口成员，此时只先 build/test `Domain.Tests` 即可，命令改为 `dotnet test tests/WcsDemo.Domain.Tests/WcsDemo.Domain.Tests.csproj`）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 git add src/WcsDemo.Domain tests/WcsDemo.Domain.Tests
@@ -553,7 +553,7 @@ git commit -m "feat: 扩展领域实体校验、回调契约与阶段 4 仓储�
   - `ChargingPolicyRepository`、`SimulationSettingRepository` 及全部仓储新方法实现
   - 迁移 `AddIdentityTables`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 创建 `tests/WcsDemo.Infrastructure.Tests/Phase4RepositoryAndIdentityTests.cs`：
 
@@ -699,7 +699,7 @@ public class Phase4RepositoryAndIdentityTests
 }
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run:
 ```powershell
@@ -707,7 +707,7 @@ dotnet test tests/WcsDemo.Infrastructure.Tests/WcsDemo.Infrastructure.Tests.cspr
 ```
 Expected: 编译失败，缺少 `ApplicationUser`、`AppRoles`、`IdentitySeeder` 及新仓储类型/方法。
 
-- [ ] **Step 3: 实现 Identity 实体、DbContext、仓储、DI 与迁移**
+- [x] **Step 3: 实现 Identity 实体、DbContext、仓储、DI 与迁移**
 
 1. 修改 `src/WcsDemo.Infrastructure/WcsDemo.Infrastructure.csproj`，添加包引用：
 ```xml
@@ -904,7 +904,7 @@ if ($LASTEXITCODE -eq 0) {
 }
 ```
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run（`BypassSandbox: true`）:
 ```powershell
@@ -912,7 +912,7 @@ dotnet test tests/WcsDemo.Domain.Tests/WcsDemo.Domain.Tests.csproj; if ($LASTEXI
 ```
 Expected: `Domain.Tests` 与 `Infrastructure.Tests` 全部通过（含新增的 `Phase4RepositoryAndIdentityTests` 与既有 `MigrationTests` / `DbContextModelTests`），且 `has-pending-model-changes` 退出码为 0。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 git add src/WcsDemo.Infrastructure tests/WcsDemo.Infrastructure.Tests
@@ -945,7 +945,7 @@ git commit -m "feat: 实现阶段 4 仓储扩展、Identity 集成与数据库�
     - `Task<ReachabilityPlanResult> PlanForMoveAsync(Location source, Location target, CancellationToken ct = default)`
     - `Task<bool> CanRestoreFromBufferAsync(long bufferPositionId, Location originalLocation, IReadOnlySet<long>? extraBlockedLocationIds = null, CancellationToken ct = default)`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 1. 先更新 `tests/WcsDemo.Wms.Tests/WcsDemo.Wms.Tests.csproj`，加入对 `WcsDemo.Infrastructure` 和 `Microsoft.EntityFrameworkCore.InMemory` `9.0.23` 的引用（仅用于测试双替身内存上下文）：
 
@@ -1147,7 +1147,7 @@ internal sealed class InMemoryWmsTestContext : IAsyncDisposable
 
 3. 创建 `tests/WcsDemo.Wms.Tests/ReachabilityServiceTests.cs`（覆盖直达、单阻挡、链式顺序由近及远清障、缓冲位不足抛 `DomainException`、目标库位无路抛 `DomainException`、已有暂存容器占用缓冲位时跳过该缓冲位、同层移库）。
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run:
 ```powershell
@@ -1155,7 +1155,7 @@ dotnet test tests/WcsDemo.Wms.Tests/WcsDemo.Wms.Tests.csproj --filter Reachabili
 ```
 Expected: 编译失败，缺少 `ReachabilityService` 与 `WmsGridGraph`。
 
-- [ ] **Step 3: 实现 `WmsGridGraph` 与 `ReachabilityService`**
+- [x] **Step 3: 实现 `WmsGridGraph` 与 `ReachabilityService`**
 
 1. 修改 `src/WcsDemo.Wms/WcsDemo.Wms.csproj`，加入 `Microsoft.Extensions.DependencyInjection.Abstractions` `10.0.1`。
 
@@ -1412,7 +1412,7 @@ public sealed class WmsGridGraph
      - 在内存中更新：`blockedLocationIds.Remove(blockerLocId)`、`bufferOccupancy[chosenBuf.Id]++`、`blockedBufferIds.Add(chosenBuf.Id)`，向 `steps` 追加 `ClearanceStepPlan(container.Id, blockerLocId, chosenBuf.Id, target.Layer)`，继续下一轮迭代。
 - `CanRestoreFromBufferAsync(bufferPositionId, originalLocation, extraBlockedLocationIds, ct)`：构建当前图后检查 `FindMinBlockerChain([bufferCoord], originalCoord, blockedLocationIds, blockedBufferWithoutSelf)` 是否返回非空且长度为 0 的直达路径（排除自身所在缓冲位，但保留其他被占缓冲位）。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run（`BypassSandbox: true`）:
 ```powershell
@@ -1420,7 +1420,7 @@ dotnet test tests/WcsDemo.Wms.Tests/WcsDemo.Wms.Tests.csproj --filter Reachabili
 ```
 Expected: `ReachabilityServiceTests` 全部通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 git add src/WcsDemo.Wms tests/WcsDemo.Wms.Tests
@@ -1447,7 +1447,7 @@ git commit -m "feat: 实现 WMS 网格图与 0-1 BFS 载货可达性及清障规
   - `ILayoutService`: `GetCurrentLayoutAsync`、`ListVersionsAsync`、`GetVersionAsync`、`PublishAsync`、`RollbackAsync`、`ExportForSimulatorAsync`
   - `ISettingsService`: `GetGlobalChargingPolicyAsync`、`ListChargingPoliciesAsync`、`UpdateGlobalChargingPolicyAsync`、`UpsertDeviceChargingPolicyAsync`、`GetSimulationSettingAsync`、`UpdateSimulationSettingAsync`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 创建 `tests/WcsDemo.Wms.Tests/LayoutAndSettingsServiceTests.cs`，覆盖：
 1. 发布合法布局 → 生成版本 1、`Warehouse.CurrentVersionNumber == 1`、按 `GridCellKind.Location` 自动生成 `Locations`（编码 `R2-C01-L01` 等）、写入 `OperationLog`。
@@ -1456,7 +1456,7 @@ git commit -m "feat: 实现 WMS 网格图与 0-1 BFS 载货可达性及清障规
 4. 发布版本 2 后回滚到版本 1 → `CurrentVersionNumber == 1`、`Locations` 重建为版本 1 库位集合、但 `GetLatestVersionAsync` 仍返回版本 2（验证已延后技术债区分）。
 5. 修改全局 `ChargingPolicy.TargetChargeLevel = 88` → `SimulationSetting.TargetChargeLevel` 同步为 88；导出 `ExportForSimulatorAsync()` 时 `Simulation.TargetChargeLevel == 88`。
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run:
 ```powershell
@@ -1464,7 +1464,7 @@ dotnet test tests/WcsDemo.Wms.Tests/WcsDemo.Wms.Tests.csproj --filter LayoutAndS
 ```
 Expected: 编译失败，缺少 `LayoutService`、`SettingsService` 与 `WmsLayoutValidator`。
 
-- [ ] **Step 3: 实现布局服务、校验器与设置服务**
+- [x] **Step 3: 实现布局服务、校验器与设置服务**
 
 1. 创建 `src/WcsDemo.Wms/Services/LayoutModels.cs`（含请求草稿模型 `LayoutDraft`、视图模型 `PublishedLayoutView`、以及与模拟器 `SimulatorLayout` JSON 契约字段完全对齐的 `SimulatorLayoutExportDto`：`Version`、`Warehouse`、`Grid`、`Devices`、`ChargingStations`、`Simulation`，其中 `GridCellType`、`GridDirection`、`DeviceType` 均以字符串枚举名称输出）。
 
@@ -1611,7 +1611,7 @@ public sealed record SimulatorLayoutExportDto(
 - `UpdateSimulationSettingAsync(...)`：更新（或插入）`SimulationSetting`，同时获取（或创建）全局 `ChargingPolicy` 并将其 `TargetChargeLevel` 同步为 `setting.TargetChargeLevel`（校验满足 `Critical <= Low <= Target`）；记 `OperationLog("Settings", ...)`。
 - `UpsertDeviceChargingPolicyAsync(string deviceId, ...)`：创建或更新单车覆写策略（不改全局 `SimulationSetting`）。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run（`BypassSandbox: true`）:
 ```powershell
@@ -1619,7 +1619,7 @@ dotnet test tests/WcsDemo.Wms.Tests/WcsDemo.Wms.Tests.csproj --filter LayoutAndS
 ```
 Expected: `LayoutAndSettingsServiceTests` 全部通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 git add src/WcsDemo.Wms tests/WcsDemo.Wms.Tests
@@ -1646,7 +1646,7 @@ git commit -m "feat: 实现布局发布回滚与仿真/充电策略配置服务"
   - `ILocationService`: `ListAsync`、`GetByIdAsync`、`EnableAsync`、`DisableAsync`、`AllocateForInboundAsync`
   - `IInventoryService`: `ListContainersAsync`、`GetContainerByIdAsync`、`ListTransactionsAsync`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 创建 `tests/WcsDemo.Wms.Tests/ItemLocationInventoryServiceTests.cs`：
 
@@ -1750,7 +1750,7 @@ public class ItemLocationInventoryServiceTests
 }
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run:
 ```powershell
@@ -1758,7 +1758,7 @@ dotnet test tests/WcsDemo.Wms.Tests/WcsDemo.Wms.Tests.csproj --filter ItemLocati
 ```
 Expected: 编译失败，缺少 `ItemService`、`DefaultLocationAllocationStrategy`、`LocationService`、`InventoryService`。
 
-- [ ] **Step 3: 实现物料、库位分配与库存服务**
+- [x] **Step 3: 实现物料、库位分配与库存服务**
 
 1. 创建 `src/WcsDemo.Wms/Services/ItemService.cs`：
 - `CreateAsync(string sku, string name, string? specification, string? operatorName, CancellationToken ct)`：检查 `GetBySkuAsync` 已存在则抛 `InvalidOperationException($"SKU {sku} 已存在")`；构造 `Item`、写入 `OperationLog("Item", ...)`、`SaveChangesAsync`。
@@ -1796,7 +1796,7 @@ public interface ILocationAllocationStrategy
 4. 创建 `src/WcsDemo.Wms/Services/InventoryService.cs`：
 - 聚合 `Container` + `Item`（SKU、Name）+ `Location`（Code、Row、Column、Layer）返回只读 `ContainerView`；支持按 `sku`、`itemId`、`status` 过滤；提供 `ListTransactionsAsync(long? containerId = null, int take = 100)` 返回 `InventoryTransactionView`。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run（`BypassSandbox: true`）:
 ```powershell
@@ -1804,7 +1804,7 @@ dotnet test tests/WcsDemo.Wms.Tests/WcsDemo.Wms.Tests.csproj --filter ItemLocati
 ```
 Expected: `ItemLocationInventoryServiceTests` 全部通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 git add src/WcsDemo.Wms tests/WcsDemo.Wms.Tests
@@ -1831,7 +1831,7 @@ git commit -m "feat: 实现物料、默认库位分配策略与库存查询服�
     - `Task TryTriggerRestoreAsync(TransferTask parentTask, CancellationToken ct = default)`
   - `WmsTaskCompletionCallback : ITaskCompletionCallback`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 创建 `tests/WcsDemo.Wms.Tests/RelocationAndCallbackTests.cs`，覆盖以下核心场景：
 1. **直达业务移库 + 完成回调**：
@@ -1846,7 +1846,7 @@ git commit -m "feat: 实现物料、默认库位分配策略与库存查询服�
 3. **恢复不可达 / 原库位不可用时**：父任务保持 `Completed`，写入 `TaskEvent(Fault)` 与 `OperationLog`，或恢复任务被标记 `Failed("RESTORE_BLOCKED")`，不回滚已完成的父任务与已完成的清障移库。
 4. **清障任务失败回调**：`OnTaskFailedAsync(clearanceTaskId, "DEVICE_FAULT")` 将对应清障 `MoveOrder` 标记 `Failed`，写 `TaskEvent(Fault)` 与 `OperationLog`，不回滚其他已完成的清障。
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run:
 ```powershell
@@ -1854,7 +1854,7 @@ dotnet test tests/WcsDemo.Wms.Tests/WcsDemo.Wms.Tests.csproj --filter Relocation
 ```
 Expected: 编译失败，缺少 `RelocationService` 与 `WmsTaskCompletionCallback`。
 
-- [ ] **Step 3: 实现 `RelocationService` 与 `WmsTaskCompletionCallback`**
+- [x] **Step 3: 实现 `RelocationService` 与 `WmsTaskCompletionCallback`**
 
 关键实现细节（全部写入计划代码块）：
 1. 编号生成工具方法（如 `OrderNoGenerator.Next(string prefix)`）：使用 `$"{prefix}-{DateTime.UtcNow:yyyyMMddHHmmssfff}-{Guid.NewGuid().ToString("N")[..4].ToUpperInvariant()}"`（长度 ≤ 27，严格满足 `varchar(32)` 限制）。
@@ -1892,7 +1892,7 @@ Expected: 编译失败，缺少 `RelocationService` 与 `WmsTaskCompletionCallba
      - 若为 `Move` / `Clearance` / `Restore`，将对应 `MoveOrder.Fail()`。
      - 不回滚任何已完成的清障移库，保留现场（对齐 Spec 7.3）。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run（`BypassSandbox: true`）:
 ```powershell
@@ -1900,7 +1900,7 @@ dotnet test tests/WcsDemo.Wms.Tests/WcsDemo.Wms.Tests.csproj --filter Relocation
 ```
 Expected: `RelocationAndCallbackTests` 全部通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 git add src/WcsDemo.Wms tests/WcsDemo.Wms.Tests
@@ -1925,7 +1925,7 @@ git commit -m "feat: 实现移库、清障编排、LIFO 恢复与任务完成回
   - `IOutboundService`: `CreateAsync`、`AllocateAsync`、`StartPickingAsync`、`CancelAsync`、`GetByNoAsync`、`ListAsync`
   - `WmsServiceCollectionExtensions.AddWcsWms(this IServiceCollection services)`（注册全部 WMS 服务、策略与 `ITaskCompletionCallback`）
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 创建 `tests/WcsDemo.Wms.Tests/InboundOutboundServiceTests.cs`：
 
@@ -2056,7 +2056,7 @@ public class InboundOutboundServiceTests
 }
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run:
 ```powershell
@@ -2064,7 +2064,7 @@ dotnet test tests/WcsDemo.Wms.Tests/WcsDemo.Wms.Tests.csproj --filter InboundOut
 ```
 Expected: 编译失败，缺少 `InboundService`、`OutboundService`、`WmsServiceCollectionExtensions`。
 
-- [ ] **Step 3: 实现 `InboundService`、`OutboundService` 与 `WmsServiceCollectionExtensions`**
+- [x] **Step 3: 实现 `InboundService`、`OutboundService` 与 `WmsServiceCollectionExtensions`**
 
 1. 创建 `src/WcsDemo.Wms/Services/InboundService.cs`：
 - `CreateAsync(string? orderNo, IReadOnlyList<OrderLineInput> lines, string? operatorName, CancellationToken ct)`：校验 `lines.Count > 0`，逐行校验 `Item` 存在、生成默认单号 `IN-...`（若指定则校验唯一不重复）、`AddLine`、记 `OperationLog`、保存。
@@ -2118,7 +2118,7 @@ public static class WmsServiceCollectionExtensions
 }
 ```
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run（`BypassSandbox: true`）:
 ```powershell
@@ -2126,7 +2126,7 @@ dotnet test tests/WcsDemo.Wms.Tests/WcsDemo.Wms.Tests.csproj
 ```
 Expected: `WcsDemo.Wms.Tests` 全部测试通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 git add src/WcsDemo.Wms tests/WcsDemo.Wms.Tests
@@ -2170,7 +2170,7 @@ git commit -m "feat: 实现入库/出库业务服务与 WMS 模块依赖注入�
   - `GET /api/v1/roles`（`AdminOnly`）、`GET /api/v1/operation-logs`（`ViewerOrAbove`）
   - `/health`（健康检查，匿名可访问）
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 1. 修改 `tests/WcsDemoWebApi.Tests/WcsDemoWebApi.Tests.csproj`，加入：
 ```xml
@@ -2192,7 +2192,7 @@ git commit -m "feat: 实现入库/出库业务服务与 WMS 模块依赖注入�
 - `Viewer` 用户访问 `/api/v1/users` 返回 403 Forbidden；匿名访问 `/api/v1/auth/me` 返回 401 Unauthorized；匿名访问 `/health` 返回 200。
 - `Admin` 创建 `Operator` 用户、修改角色、查询操作日志正常。
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run:
 ```powershell
@@ -2200,7 +2200,7 @@ dotnet test tests/WcsDemoWebApi.Tests/WcsDemoWebApi.Tests.csproj --filter AuthAn
 ```
 Expected: 编译失败，`Program` 未声明为 public partial class，且缺少认证与响应基础设施。
 
-- [ ] **Step 3: 实现 WebApi 基础设施与认证/用户控制器**
+- [x] **Step 3: 实现 WebApi 基础设施与认证/用户控制器**
 
 1. 更新 `src/WcsDemoWebApi/WcsDemoWebApi.csproj`，引入：
 - `Microsoft.AspNetCore.Authentication.JwtBearer` `10.0.1`
@@ -2285,7 +2285,7 @@ public sealed class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logge
 - 启动时若配置 `Identity:SeedDefaultAdmin == true`（默认 true），执行 `await IdentitySeeder.SeedAsync(app.Services)`。
 - 文件末尾添加 `public partial class Program;` 供 `WebApplicationFactory<Program>` 使用。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run（`BypassSandbox: true`）:
 ```powershell
@@ -2293,7 +2293,7 @@ dotnet test tests/WcsDemoWebApi.Tests/WcsDemoWebApi.Tests.csproj --filter AuthAn
 ```
 Expected: `AuthAndUserTests` 全部通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 git add src/WcsDemoWebApi tests/WcsDemoWebApi.Tests
@@ -2324,7 +2324,7 @@ git commit -m "feat: 实现 WebApi 全局异常处理、Serilog、JWT 认证与�
   - `GET /api/v1/settings/simulation`（`ViewerOrAbove`）
   - `PUT /api/v1/settings/simulation`（`AdminOnly`）
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 创建 `tests/WcsDemoWebApi.Tests/LayoutsAndSettingsApiTests.cs`，覆盖：
 1. 权限矩阵：`Operator` 调用 `POST /api/v1/layouts/publish` 与 `PUT /api/v1/settings/simulation` 返回 403；`Admin` 返回 200。
@@ -2335,7 +2335,7 @@ git commit -m "feat: 实现 WebApi 全局异常处理、Serilog、JWT 认证与�
 3. 发布非法布局（如连通不对称）返回 400 ProblemDetails；存在库内容器时再次发布返回 409 ProblemDetails。
 4. `PUT /api/v1/settings/charging-policy` 更新 `TargetChargeLevel = 85` 后，`GET /api/v1/settings/simulation` 与 `GET /api/v1/layouts/simulator` 均同步返回 `85`。
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run:
 ```powershell
@@ -2343,7 +2343,7 @@ dotnet test tests/WcsDemoWebApi.Tests/WcsDemoWebApi.Tests.csproj --filter Layout
 ```
 Expected: 测试失败（404，尚无 `LayoutsController` 与 `SettingsController`）。
 
-- [ ] **Step 3: 实现 `LayoutsController` 与 `SettingsController`**
+- [x] **Step 3: 实现 `LayoutsController` 与 `SettingsController`**
 
 1. 创建 `src/WcsDemoWebApi/Controllers/LayoutsController.cs`：
 
@@ -2442,7 +2442,7 @@ public sealed class LayoutsController(
 - 提供 `UpdateChargingPolicyRequest`（`LowBatteryThreshold`, `CriticalBatteryThreshold`, `TargetChargeLevel`, `AllowChargeDuringTask`, `ChargeTaskPriority`）与 `UpdateSimulationSettingRequest`（对应 `SimulationSetting` 全部 13 个参数）。
 - 所有修改接口标注 `[Authorize(Policy = AuthPolicies.AdminOnly)]`，读取接口标注 `[Authorize(Policy = AuthPolicies.ViewerOrAbove)]`，传入 `User.Identity?.Name` 用于操作审计。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run（`BypassSandbox: true`）:
 ```powershell
@@ -2450,7 +2450,7 @@ dotnet test tests/WcsDemoWebApi.Tests/WcsDemoWebApi.Tests.csproj --filter Layout
 ```
 Expected: `LayoutsAndSettingsApiTests` 全部通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 git add src/WcsDemoWebApi tests/WcsDemoWebApi.Tests
@@ -2482,7 +2482,7 @@ git commit -m "feat: 实现布局发布回滚与仿真充电策略 API 控制器
   - `/api/v1/move-orders`（`GET`, `POST`, `GET /{orderNo}`）
   - `/api/v1/tasks`（`GET`, `GET /{taskNo}`, `GET /{id}/steps`, `GET /{id}/events`）
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 创建 `tests/WcsDemoWebApi.Tests/WmsWorkflowApiTests.cs`，走真实 HTTP 端到端链路验证：
 1. `Admin` 发布布局 → 创建 `Operator` 与 `Viewer` 账号并登录。
@@ -2492,7 +2492,7 @@ git commit -m "feat: 实现布局发布回滚与仿真充电策略 API 控制器
 5. `Operator` 创建出库单 → 分配 → 开始拣货 → 模拟任务完成回调 → 查询 `/api/v1/outbound-orders/{orderNo}` 状态 `Completed`、库位变 `Free`。
 6. 在库位被占用时禁用库位返回 400 ProblemDetails；查询不存在订单号返回 404 ProblemDetails。
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run:
 ```powershell
@@ -2500,7 +2500,7 @@ dotnet test tests/WcsDemoWebApi.Tests/WcsDemoWebApi.Tests.csproj --filter WmsWor
 ```
 Expected: 测试失败（404，尚未创建业务控制器）。
 
-- [ ] **Step 3: 实现 7 个 WMS 与任务只读控制器**
+- [x] **Step 3: 实现 7 个 WMS 与任务只读控制器**
 
 逐一创建控制器文件，统一约定：
 - 查询接口使用 `[Authorize(Policy = AuthPolicies.ViewerOrAbove)]`；写操作（创建/编辑/启停/收货/分配/拣货/移库/取消）使用 `[Authorize(Policy = AuthPolicies.OperatorOrAbove)]`。
@@ -2511,7 +2511,7 @@ Expected: 测试失败（404，尚未创建业务控制器）。
   - `GET /api/v1/tasks/{id:long}/steps`（校验任务存在后查 `ITaskStepRepository.ListByTaskAsync`）
   - `GET /api/v1/tasks/{id:long}/events`（校验任务存在后查 `ITaskEventRepository.ListByTaskAsync`）
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run（`BypassSandbox: true`）:
 ```powershell
@@ -2519,7 +2519,7 @@ dotnet test tests/WcsDemoWebApi.Tests/WcsDemoWebApi.Tests.csproj
 ```
 Expected: `WcsDemoWebApi.Tests` 全部测试通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 git add src/WcsDemoWebApi tests/WcsDemoWebApi.Tests
@@ -2554,7 +2554,7 @@ git commit -m "feat: 实现 WMS 业务与 WCS 任务只读 REST API 控制器"
     - `TryReloadLayoutAsync` 捕获 `HttpRequestException` / `TaskCanceledException` 保留当前布局并打警告；
     - 布局版本号或 `SimulationParameters` 变化均触发热重载（不仅比较 `_layoutVersion`，还比较 `_currentLayout.Simulation != layout.Simulation`）。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 创建 `tests/WcsDemo.DeviceSimulator.Tests/ApiLayoutSourceTests.cs`：
 
@@ -2654,7 +2654,7 @@ public class ApiLayoutSourceTests
 }
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 Run:
 ```powershell
@@ -2662,7 +2662,7 @@ dotnet test tests/WcsDemo.DeviceSimulator.Tests/WcsDemo.DeviceSimulator.Tests.cs
 ```
 Expected: 编译失败，缺少 `ApiLayoutSource`。
 
-- [ ] **Step 3: 实现校验下沉、`ApiLayoutSource` 与热重载增强**
+- [x] **Step 3: 实现校验下沉、`ApiLayoutSource` 与热重载增强**
 
 1. 修改 `src/WcsDemo.DeviceSimulator/Layout/DeviceSpec.cs`：
 
@@ -2735,7 +2735,7 @@ public sealed class ApiLayoutSource(
 - 启动加载逻辑：若 `_layoutSource.LoadAsync` 返回 `null` 或抛出 `HttpRequestException`（如 API 尚未启动或仓库尚未发布首个布局），每 `LayoutPollIntervalSeconds` 重试等待直至拿到有效布局；`File` 模式仍保留清晰日志提示。
 - `TryReloadLayoutAsync` 捕获 `HttpRequestException` / `TaskCanceledException`（`!stoppingToken.IsCancellationRequested`）；且判断变化条件改为 `layout.Version != _layoutVersion || _currentLayout?.Simulation != layout.Simulation`，确保后台仅修改仿真/充电参数时也能自动热重载（或要求 `SettingsService` 也可同时刷新，这里模拟器双重保险：即使版本号未递增，参数变更同样触发热重载）。
 
-- [ ] **Step 4: 运行测试确认通过**
+- [x] **Step 4: 运行测试确认通过**
 
 Run（`BypassSandbox: true`）:
 ```powershell
@@ -2743,7 +2743,7 @@ dotnet test tests/WcsDemo.DeviceSimulator.Tests/WcsDemo.DeviceSimulator.Tests.cs
 ```
 Expected: `DeviceSimulator.Tests` 全部测试通过。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```powershell
 git add src/WcsDemo.DeviceSimulator tests/WcsDemo.DeviceSimulator.Tests
