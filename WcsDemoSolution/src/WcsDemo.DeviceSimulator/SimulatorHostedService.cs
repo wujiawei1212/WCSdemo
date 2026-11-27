@@ -44,8 +44,7 @@ public sealed class SimulatorHostedService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var layout = await _layoutSource.LoadAsync(stoppingToken)
-            ?? throw new InvalidOperationException($"未找到布局文件：{_options.Layout.FilePath}");
+        var layout = await WaitForInitialLayoutAsync(stoppingToken);
 
         ApplyLayout(layout);
         await _server.StartAsync(_registry.Ports.ToList());
@@ -81,6 +80,44 @@ public sealed class SimulatorHostedService : BackgroundService
                 sincePoll = TimeSpan.Zero;
                 await TryReloadLayoutAsync(stoppingToken);
             }
+        }
+    }
+
+    private bool IsApiLayoutSource() =>
+        string.Equals(_options.Layout.Type, "Api", StringComparison.OrdinalIgnoreCase);
+
+    private async Task<SimulatorLayout> WaitForInitialLayoutAsync(CancellationToken stoppingToken)
+    {
+        if (!IsApiLayoutSource())
+        {
+            return await _layoutSource.LoadAsync(stoppingToken)
+                ?? throw new InvalidOperationException($"未找到布局文件：{_options.Layout.FilePath}");
+        }
+
+        var retryDelay = TimeSpan.FromSeconds(Math.Max(1, _options.LayoutPollIntervalSeconds));
+        while (true)
+        {
+            stoppingToken.ThrowIfCancellationRequested();
+            try
+            {
+                var layout = await _layoutSource.LoadAsync(stoppingToken);
+                if (layout is not null)
+                    return layout;
+
+                _logger.LogInformation(
+                    "WebApi 尚未发布布局，{DelaySeconds} 秒后重试拉取 ({EndpointUrl})",
+                    retryDelay.TotalSeconds, _options.Layout.EndpointUrl);
+            }
+            catch (Exception ex) when (ex is HttpRequestException
+                || (ex is TaskCanceledException && !stoppingToken.IsCancellationRequested))
+            {
+                _logger.LogWarning(
+                    ex,
+                    "连接 WebApi 获取初始布局失败，{DelaySeconds} 秒后重试 ({EndpointUrl})",
+                    retryDelay.TotalSeconds, _options.Layout.EndpointUrl);
+            }
+
+            await Task.Delay(retryDelay, stoppingToken);
         }
     }
 
@@ -122,13 +159,19 @@ public sealed class SimulatorHostedService : BackgroundService
         {
             layout = await _layoutSource.LoadAsync(cancellationToken);
         }
-        catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException)
+        catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException or HttpRequestException
+            || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
             _logger.LogWarning(ex, "读取布局失败，保留当前布局");
             return;
         }
 
-        if (layout is null || layout.Version == _layoutVersion)
+        if (layout is null)
+            return;
+
+        var versionChanged = layout.Version != _layoutVersion;
+        var simulationChanged = !SimulationEquals(_currentLayout?.Simulation, layout.Simulation);
+        if (!versionChanged && !simulationChanged)
             return;
 
         if (_registry.All.Any(d => d.IsBusy))
@@ -179,10 +222,41 @@ public sealed class SimulatorHostedService : BackgroundService
 
     private void ApplyLayout(SimulatorLayout layout)
     {
-        _faultInjector.Update(layout.Simulation.FaultInjection);
-        _registry.Replace(DeviceFactory.Create(layout, _faultInjector));
-        _layoutVersion = layout.Version;
-        _currentLayout = layout;
+        var normalized = LayoutValidator.NormalizeAndValidate(layout);
+        _faultInjector.Update(normalized.Simulation.FaultInjection);
+        _registry.Replace(DeviceFactory.Create(normalized, _faultInjector));
+        _layoutVersion = normalized.Version;
+        _currentLayout = normalized;
         _currentPorts = _registry.Ports.OrderBy(p => p).ToArray();
+    }
+
+    internal static bool SimulationEquals(SimulationParameters? a, SimulationParameters? b)
+    {
+        if (ReferenceEquals(a, b))
+            return true;
+        if (a is null || b is null)
+            return false;
+
+        return a.TravelSecondsPerCell == b.TravelSecondsPerCell
+            && a.ForkSecondsPerOperation == b.ForkSecondsPerOperation
+            && a.ConveyorSecondsPerSegment == b.ConveyorSecondsPerSegment
+            && a.LiftSecondsPerLayer == b.LiftSecondsPerLayer
+            && a.BatteryDrainPerCell == b.BatteryDrainPerCell
+            && a.ForkBatteryDrain == b.ForkBatteryDrain
+            && a.ChargeRatePerSecond == b.ChargeRatePerSecond
+            && a.TargetChargeLevel == b.TargetChargeLevel
+            && a.StatusReportIntervalSeconds == b.StatusReportIntervalSeconds
+            && FaultInjectionEquals(a.FaultInjection, b.FaultInjection);
+    }
+
+    private static bool FaultInjectionEquals(FaultInjectionOptions? a, FaultInjectionOptions? b)
+    {
+        if (ReferenceEquals(a, b))
+            return true;
+        if (a is null || b is null)
+            return false;
+
+        return a.RandomFailureRate == b.RandomFailureRate
+            && a.FailOnTaskNumber == b.FailOnTaskNumber;
     }
 }

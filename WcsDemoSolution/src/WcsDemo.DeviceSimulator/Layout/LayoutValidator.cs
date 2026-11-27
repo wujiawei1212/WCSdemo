@@ -2,9 +2,28 @@ using WcsDemo.Contracts.Devices;
 
 namespace WcsDemo.DeviceSimulator.Layout;
 
-/// <summary>布局结构校验。</summary>
+/// <summary>布局结构校验与默认值归一化。</summary>
 public static class LayoutValidator
 {
+    /// <summary>归一化空集合与默认仿真参数，执行布局校验并构建运行时网格图。</summary>
+    public static SimulatorLayout NormalizeAndValidate(SimulatorLayout layout)
+    {
+        ArgumentNullException.ThrowIfNull(layout);
+
+        var simulation = layout.Simulation ?? new SimulationParameters();
+        if (simulation.FaultInjection is null)
+            simulation = simulation with { FaultInjection = new FaultInjectionOptions() };
+
+        var normalized = layout with
+        {
+            ChargingStations = layout.ChargingStations ?? Array.Empty<ChargingStationSpec>(),
+            Simulation = simulation,
+        };
+
+        var gridMap = Validate(normalized);
+        return normalized with { GridMap = gridMap };
+    }
+
     public static GridMap Validate(SimulatorLayout layout)
     {
         if (layout.Version <= 0)

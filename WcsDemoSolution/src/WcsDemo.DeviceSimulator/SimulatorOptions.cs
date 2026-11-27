@@ -23,9 +23,15 @@ public sealed class SimulatorOptions
 /// <summary>布局来源配置。</summary>
 public sealed class LayoutSourceOptions
 {
-    /// <summary>来源类型，当前仅支持 File。</summary>
+    /// <summary>来源类型，支持 File 或 Api。</summary>
     public string Type { get; set; } = "File";
 
     /// <summary>布局 JSON 文件路径（相对路径以内容根为基准；dotnet run 时为项目目录）。</summary>
     public string FilePath { get; set; } = "layout.json";
+
+    /// <summary>WebApi 模拟器布局接口地址（Type 为 Api 时使用）。</summary>
+    public string EndpointUrl { get; set; } = "http://localhost:5000/api/v1/layouts/simulator";
+
+    /// <summary>访问 WebApi 模拟器接口的密钥（对应 X-Simulator-Key 请求头，可空）。</summary>
+    public string? ApiKey { get; set; }
 }

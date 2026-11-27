@@ -10,11 +10,12 @@ public static class DeviceFactory
         SimulatorLayout layout,
         FaultInjector faultInjector)
     {
-        var parameters = layout.Simulation ?? new SimulationParameters();
-        var grid = layout.GridMap ?? GridMapBuilder.Build(layout);
+        var normalized = LayoutValidator.NormalizeAndValidate(layout);
+        var parameters = normalized.Simulation;
+        var grid = normalized.GridMap!;
         var world = new SimulationWorld(grid);
         var bindings = new Dictionary<string, DeviceBinding>(StringComparer.Ordinal);
-        foreach (var spec in layout.Devices)
+        foreach (var spec in normalized.Devices)
         {
             ISimulatedDevice device = spec.DeviceType switch
             {

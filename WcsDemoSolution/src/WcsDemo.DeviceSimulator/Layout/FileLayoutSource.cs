@@ -15,20 +15,6 @@ public sealed class FileLayoutSource(string filePath) : ILayoutSource
         if (layout is null)
             throw new InvalidDataException("布局文件内容为空");
 
-        layout = layout with
-        {
-            ChargingStations = layout.ChargingStations ?? Array.Empty<ChargingStationSpec>(),
-            Simulation = layout.Simulation ?? new SimulationParameters(),
-        };
-        if (layout.Simulation.FaultInjection is null)
-        {
-            layout = layout with
-            {
-                Simulation = layout.Simulation with { FaultInjection = new FaultInjectionOptions() },
-            };
-        }
-
-        var gridMap = LayoutValidator.Validate(layout);
-        return layout with { GridMap = gridMap };
+        return LayoutValidator.NormalizeAndValidate(layout);
     }
 }
