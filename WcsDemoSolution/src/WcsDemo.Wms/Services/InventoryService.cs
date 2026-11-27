@@ -124,8 +124,8 @@ public sealed class InventoryService(
         int take = 100,
         CancellationToken ct = default)
     {
-        if (take <= 0)
-            throw new DomainException("查询条数必须大于 0");
+        if (take is <= 0 or > 500)
+            throw new DomainException("单次查询条数必须在 1–500 之间");
 
         var txList = containerId.HasValue
             ? (await transactions.ListByContainerAsync(containerId.Value, ct)).Take(take).ToList()

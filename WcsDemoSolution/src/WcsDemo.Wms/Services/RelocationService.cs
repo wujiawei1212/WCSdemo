@@ -69,56 +69,62 @@ public sealed class RelocationService(
         string? operatorName,
         CancellationToken ct = default)
     {
-        var container = await containers.GetByIdAsync(containerId, ct)
-            ?? throw new KeyNotFoundException($"容器 {containerId} 不存在");
-
-        if (container.Status != ContainerStatus.InStock || !container.LocationId.HasValue)
-            throw new DomainException($"容器 {container.Barcode} 当前状态 {container.Status} 不在库，无法发起移库");
-
-        var sourceLoc = await locations.GetByIdAsync(container.LocationId.Value, ct)
-            ?? throw new KeyNotFoundException($"源库位 {container.LocationId.Value} 不存在");
-        var targetLoc = await locations.GetByIdAsync(targetLocationId, ct)
-            ?? throw new KeyNotFoundException($"目标库位 {targetLocationId} 不存在");
-
-        if (sourceLoc.Status != LocationStatus.Occupied)
-            throw new DomainException($"源库位 {sourceLoc.Code} 当前状态 {sourceLoc.Status} 不能发起移库");
-        if (targetLoc.Status != LocationStatus.Free)
-            throw new DomainException($"目标库位 {targetLoc.Code} 当前状态 {targetLoc.Status} 不可用");
-
-        // 先进行可达性与清障规划，不可达时直接抛异常且不修改任何实体状态
-        var plan = await reachability.PlanForMoveAsync(sourceLoc, targetLoc, ct);
-
-        sourceLoc.Reserve();
-        targetLoc.Lock();
-
-        var moveOrder = new MoveOrder(OrderNoGenerator.Next("MOV"));
-        moveOrder.AddLine(container.Id, sourceLoc.Id, targetLoc.Id);
-        moveOrder.Start();
-        await moveOrders.AddAsync(moveOrder, ct);
-
-        var parentTask = new TransferTask(
-            OrderNoGenerator.Next("TSK"),
-            TransferTaskType.Move,
-            DefaultMovePriority,
-            sourceLoc.Code,
-            targetLoc.Code,
-            moveOrder.OrderNo);
-        await tasks.AddAsync(parentTask, ct);
-
-        await operationLogs.AddAsync(
-            new OperationLog("MoveOrder", $"创建并启动移库单 {moveOrder.OrderNo}：{sourceLoc.Code} → {targetLoc.Code}", operatorName),
-            ct);
-
-        // 先保存主任务以获得自增 Id，供清障子任务与事件关联
-        await unitOfWork.SaveChangesAsync(ct);
-
-        if (plan.ClearanceSteps.Count > 0)
+        MoveOrder? createdOrder = null;
+        await unitOfWork.ExecuteInTransactionAsync(async innerCt =>
         {
-            await ScheduleClearanceAsync(parentTask, plan.ClearanceSteps, operatorName, ct);
-            await unitOfWork.SaveChangesAsync(ct);
-        }
+            var container = await containers.GetByIdAsync(containerId, innerCt)
+                ?? throw new KeyNotFoundException($"容器 {containerId} 不存在");
 
-        return moveOrder;
+            if (container.Status != ContainerStatus.InStock || !container.LocationId.HasValue)
+                throw new DomainException($"容器 {container.Barcode} 当前状态 {container.Status} 不在库，无法发起移库");
+
+            var sourceLoc = await locations.GetByIdAsync(container.LocationId.Value, innerCt)
+                ?? throw new KeyNotFoundException($"源库位 {container.LocationId.Value} 不存在");
+            var targetLoc = await locations.GetByIdAsync(targetLocationId, innerCt)
+                ?? throw new KeyNotFoundException($"目标库位 {targetLocationId} 不存在");
+
+            if (sourceLoc.Status != LocationStatus.Occupied)
+                throw new DomainException($"源库位 {sourceLoc.Code} 当前状态 {sourceLoc.Status} 不能发起移库");
+            if (targetLoc.Status != LocationStatus.Free)
+                throw new DomainException($"目标库位 {targetLoc.Code} 当前状态 {targetLoc.Status} 不可用");
+
+            // 先进行可达性与清障规划，不可达时直接抛异常且不修改任何实体状态
+            var plan = await reachability.PlanForMoveAsync(sourceLoc, targetLoc, innerCt);
+
+            sourceLoc.Reserve();
+            targetLoc.Lock();
+
+            var moveOrder = new MoveOrder(OrderNoGenerator.Next("MOV"));
+            moveOrder.AddLine(container.Id, sourceLoc.Id, targetLoc.Id);
+            moveOrder.Start();
+            await moveOrders.AddAsync(moveOrder, innerCt);
+
+            var parentTask = new TransferTask(
+                OrderNoGenerator.Next("TSK"),
+                TransferTaskType.Move,
+                DefaultMovePriority,
+                sourceLoc.Code,
+                targetLoc.Code,
+                moveOrder.OrderNo);
+            await tasks.AddAsync(parentTask, innerCt);
+
+            await operationLogs.AddAsync(
+                new OperationLog("MoveOrder", $"创建并启动移库单 {moveOrder.OrderNo}：{sourceLoc.Code} → {targetLoc.Code}", operatorName),
+                innerCt);
+
+            // 先保存主任务以获得自增 Id，供清障子任务与事件关联
+            await unitOfWork.SaveChangesAsync(innerCt);
+
+            if (plan.ClearanceSteps.Count > 0)
+            {
+                await ScheduleClearanceAsync(parentTask, plan.ClearanceSteps, operatorName, innerCt);
+                await unitOfWork.SaveChangesAsync(innerCt);
+            }
+
+            createdOrder = moveOrder;
+        }, ct);
+
+        return createdOrder!;
     }
 
     public Task<MoveOrder?> GetByNoAsync(string orderNo, CancellationToken ct = default) =>
@@ -182,13 +188,16 @@ public sealed class RelocationService(
     {
         ArgumentNullException.ThrowIfNull(parentTask);
 
-        // LIFO：后暂存到缓冲位的容器 Id 更大，优先恢复原位
-        var stagedContainers = (await containers.ListStagedByParentTaskAsync(parentTask.Id, ct))
-            .OrderByDescending(c => c.Id)
-            .ToList();
-
-        if (stagedContainers.Count == 0)
+        var stagedList = await containers.ListStagedByParentTaskAsync(parentTask.Id, ct);
+        if (stagedList.Count == 0)
             return;
+
+        // 真实 LIFO：按已完成清障任务的完成时间降序（同时间按 Task.Id 降序）排序，无清障记录时回退至 Container.Id 降序
+        var lifoRanks = await BuildClearanceLifoRanksAsync(parentTask.Id, ct);
+        var stagedContainers = stagedList
+            .OrderBy(c => lifoRanks.TryGetValue(c.Id, out var rank) ? rank : int.MaxValue)
+            .ThenByDescending(c => c.Id)
+            .ToList();
 
         var buffersById = await LoadCurrentBuffersByIdAsync(ct);
         var vacatingContainerIds = new HashSet<long>();
@@ -268,6 +277,35 @@ public sealed class RelocationService(
                 new TaskEvent(parentTask.Id, TaskEventType.Restore, $"生成恢复任务 {restoreTask.TaskNo}：{buffer.Code} → {origLoc.Code}"),
                 ct);
         }
+    }
+
+    private async Task<Dictionary<long, int>> BuildClearanceLifoRanksAsync(long parentTaskId, CancellationToken ct)
+    {
+        var childTasks = await tasks.ListChildrenAsync(parentTaskId, ct);
+        var completedClearances = childTasks
+            .Where(t => t.Type == TransferTaskType.Clearance
+                && t.Status == TransferTaskStatus.Completed
+                && !string.IsNullOrWhiteSpace(t.OrderNo))
+            .OrderByDescending(t => t.FinishedAt ?? t.CreatedAt)
+            .ThenByDescending(t => t.Id)
+            .ToList();
+
+        var ranks = new Dictionary<long, int>(completedClearances.Count);
+        var nextRank = 0;
+        foreach (var ctask in completedClearances)
+        {
+            var moveOrder = await moveOrders.GetByNoAsync(ctask.OrderNo!, ct);
+            if (moveOrder is null)
+                continue;
+
+            foreach (var line in moveOrder.Lines)
+            {
+                if (ranks.TryAdd(line.ContainerId, nextRank))
+                    nextRank++;
+            }
+        }
+
+        return ranks;
     }
 
     private async Task<Dictionary<long, BufferPosition>> LoadCurrentBuffersByIdAsync(CancellationToken ct)

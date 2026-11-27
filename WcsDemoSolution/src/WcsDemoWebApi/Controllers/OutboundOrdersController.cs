@@ -58,6 +58,8 @@ public sealed class OutboundOrdersController(IOutboundService outboundService) :
     {
         if (request.Lines is null || request.Lines.Count == 0)
             throw new DomainException("出库单明细不能为空");
+        if (request.Lines.Any(l => l is null))
+            throw new DomainException("单据明细包含空条目");
 
         var lines = request.Lines.Select(l => new OrderLineInput(l.ItemId, l.Quantity)).ToArray();
         var created = await outboundService.CreateAsync(

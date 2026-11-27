@@ -102,7 +102,7 @@ public static class WmsLayoutValidator
                 throw new DomainException($"网格坐标重复：L{cell.Layer}-R{cell.Row}-C{cell.Column}");
         }
 
-        var expectedCount = draft.Rows * draft.Columns * draft.Layers;
+        var expectedCount = (long)draft.Rows * draft.Columns * draft.Layers;
         if (cellMap.Count != expectedCount)
             throw new DomainException($"网格数量必须完整覆盖仓库全部单元格（期望 {expectedCount}，实际 {cellMap.Count}）");
 

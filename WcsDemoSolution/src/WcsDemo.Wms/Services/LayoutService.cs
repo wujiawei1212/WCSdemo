@@ -96,68 +96,72 @@ public sealed class LayoutService(
         var validated = WmsLayoutValidator.Validate(draft);
         var normalized = validated.NormalizedDraft;
 
-        var warehouse = await layouts.GetDefaultWarehouseAsync(ct);
-        if (warehouse is null)
+        PublishedLayoutView? result = null;
+        await unitOfWork.ExecuteInTransactionAsync(async innerCt =>
         {
-            warehouse = new Warehouse(normalized.WarehouseName, normalized.Rows, normalized.Columns, normalized.Layers);
-            await layouts.AddWarehouseAsync(warehouse, ct);
-            await unitOfWork.SaveChangesAsync(ct);
-        }
-        else
-        {
+            var warehouse = await layouts.GetDefaultWarehouseAsync(innerCt);
+            if (warehouse is null)
+            {
+                warehouse = new Warehouse(normalized.WarehouseName, normalized.Rows, normalized.Columns, normalized.Layers);
+                await layouts.AddWarehouseAsync(warehouse, innerCt);
+                await unitOfWork.SaveChangesAsync(innerCt);
+            }
+
+            var latest = await layouts.GetLatestVersionAsync(warehouse.Id, innerCt);
+            var nextVersionNumber = (latest?.VersionNumber ?? 0) + 1;
+            var snapshotJson = JsonSerializer.Serialize(normalized, SnapshotJsonOptions);
+            var version = new LayoutVersion(warehouse.Id, nextVersionNumber, snapshotJson);
+            await layouts.AddVersionAsync(version, innerCt);
+            await unitOfWork.SaveChangesAsync(innerCt);
+
+            var gridCells = validated.Cells
+                .Select(c => new GridCell(version.Id, c.Layer, c.Row, c.Column, c.Kind, c.Connectivity))
+                .ToList();
+            var devices = validated.Devices
+                .Select(d => new DeviceInstance(
+                    version.Id, d.DeviceId, d.Kind, d.Port, d.Row, d.Column, d.Layer, d.InitialBattery))
+                .ToList();
+            var stations = validated.ChargingStations
+                .Select(s => new ChargingStation(version.Id, s.Code, s.Layer, s.Row, s.Column))
+                .ToList();
+            var buffers = validated.Buffers
+                .Select(b => new BufferPosition(version.Id, b.Code, b.Layer, b.Row, b.Column, b.Capacity))
+                .ToList();
+
+            await layouts.AddGridCellsAsync(gridCells, innerCt);
+            await layouts.AddDeviceInstancesAsync(devices, innerCt);
+            await layouts.AddChargingStationsAsync(stations, innerCt);
+            if (buffers.Count > 0)
+                await layouts.AddBufferPositionsAsync(buffers, innerCt);
+
+            var locationCount = await RebuildLocationsAsync(gridCells, innerCt);
+            // 在 RebuildLocationsAsync 的 RemoveAllAsync + SaveChangesAsync 之后再更新 Warehouse，避免提前篡改仓库维度与版本号
             warehouse.UpdateDimensions(normalized.WarehouseName, normalized.Rows, normalized.Columns, normalized.Layers);
-        }
+            warehouse.SetCurrentVersion(version.VersionNumber);
 
-        var latest = await layouts.GetLatestVersionAsync(warehouse.Id, ct);
-        var nextVersionNumber = (latest?.VersionNumber ?? 0) + 1;
-        var snapshotJson = JsonSerializer.Serialize(normalized, SnapshotJsonOptions);
-        var version = new LayoutVersion(warehouse.Id, nextVersionNumber, snapshotJson);
-        await layouts.AddVersionAsync(version, ct);
-        await unitOfWork.SaveChangesAsync(ct);
+            await operationLogs.AddAsync(
+                new OperationLog(
+                    "Layout",
+                    $"发布仓库布局版本 v{version.VersionNumber}（{warehouse.Rows}×{warehouse.Columns}×{warehouse.Layers}，库位 {locationCount} 个）",
+                    operatorName),
+                innerCt);
+            await unitOfWork.SaveChangesAsync(innerCt);
 
-        var gridCells = validated.Cells
-            .Select(c => new GridCell(version.Id, c.Layer, c.Row, c.Column, c.Kind, c.Connectivity))
-            .ToList();
-        var devices = validated.Devices
-            .Select(d => new DeviceInstance(
-                version.Id, d.DeviceId, d.Kind, d.Port, d.Row, d.Column, d.Layer, d.InitialBattery))
-            .ToList();
-        var stations = validated.ChargingStations
-            .Select(s => new ChargingStation(version.Id, s.Code, s.Layer, s.Row, s.Column))
-            .ToList();
-        var buffers = validated.Buffers
-            .Select(b => new BufferPosition(version.Id, b.Code, b.Layer, b.Row, b.Column, b.Capacity))
-            .ToList();
+            result = new PublishedLayoutView(
+                warehouse.Id,
+                warehouse.Name,
+                warehouse.Rows,
+                warehouse.Columns,
+                warehouse.Layers,
+                version.VersionNumber,
+                version.PublishedAt,
+                validated.Cells,
+                validated.Devices,
+                validated.ChargingStations,
+                validated.Buffers);
+        }, ct);
 
-        await layouts.AddGridCellsAsync(gridCells, ct);
-        await layouts.AddDeviceInstancesAsync(devices, ct);
-        await layouts.AddChargingStationsAsync(stations, ct);
-        if (buffers.Count > 0)
-            await layouts.AddBufferPositionsAsync(buffers, ct);
-
-        var locationCount = await RebuildLocationsAsync(gridCells, ct);
-        warehouse.SetCurrentVersion(version.VersionNumber);
-
-        await operationLogs.AddAsync(
-            new OperationLog(
-                "Layout",
-                $"发布仓库布局版本 v{version.VersionNumber}（{warehouse.Rows}×{warehouse.Columns}×{warehouse.Layers}，库位 {locationCount} 个）",
-                operatorName),
-            ct);
-        await unitOfWork.SaveChangesAsync(ct);
-
-        return new PublishedLayoutView(
-            warehouse.Id,
-            warehouse.Name,
-            warehouse.Rows,
-            warehouse.Columns,
-            warehouse.Layers,
-            version.VersionNumber,
-            version.PublishedAt,
-            validated.Cells,
-            validated.Devices,
-            validated.ChargingStations,
-            validated.Buffers);
+        return result!;
     }
 
     public async Task<PublishedLayoutView> RollbackAsync(
@@ -167,32 +171,39 @@ public sealed class LayoutService(
     {
         await EnsureWarehouseIdleAsync("回滚布局", ct);
 
-        var warehouse = await layouts.GetDefaultWarehouseAsync(ct);
-        var version = warehouse is null
-            ? null
-            : await layouts.GetVersionAsync(warehouse.Id, versionNumber, ct);
-        if (warehouse is null || version is null)
-            throw new KeyNotFoundException($"布局版本 v{versionNumber} 不存在");
+        PublishedLayoutView? result = null;
+        await unitOfWork.ExecuteInTransactionAsync(async innerCt =>
+        {
+            var warehouse = await layouts.GetDefaultWarehouseAsync(innerCt);
+            var version = warehouse is null
+                ? null
+                : await layouts.GetVersionAsync(warehouse.Id, versionNumber, innerCt);
+            if (warehouse is null || version is null)
+                throw new KeyNotFoundException($"布局版本 v{versionNumber} 不存在");
 
-        var gridCells = await layouts.ListGridCellsAsync(version.Id, ct);
-        var devices = await layouts.ListDeviceInstancesAsync(version.Id, ct);
-        var stations = await layouts.ListChargingStationsAsync(version.Id, ct);
-        var buffers = await layouts.ListBufferPositionsAsync(version.Id, ct);
+            var gridCells = await layouts.ListGridCellsAsync(version.Id, innerCt);
+            var devices = await layouts.ListDeviceInstancesAsync(version.Id, innerCt);
+            var stations = await layouts.ListChargingStationsAsync(version.Id, innerCt);
+            var buffers = await layouts.ListBufferPositionsAsync(version.Id, innerCt);
 
-        var (rows, columns, layers) = ResolveDimensions(warehouse, gridCells);
-        warehouse.UpdateDimensions(warehouse.Name, rows, columns, layers);
-        warehouse.SetCurrentVersion(version.VersionNumber);
+            var locationCount = await RebuildLocationsAsync(gridCells, innerCt);
+            var (rows, columns, layers) = ResolveDimensions(warehouse, gridCells);
+            // 在 RebuildLocationsAsync 之后再更新 Warehouse 维度与当前版本号
+            warehouse.UpdateDimensions(warehouse.Name, rows, columns, layers);
+            warehouse.SetCurrentVersion(version.VersionNumber);
 
-        var locationCount = await RebuildLocationsAsync(gridCells, ct);
-        await operationLogs.AddAsync(
-            new OperationLog(
-                "Layout",
-                $"回滚仓库布局至版本 v{version.VersionNumber}（{rows}×{columns}×{layers}，库位 {locationCount} 个）",
-                operatorName),
-            ct);
-        await unitOfWork.SaveChangesAsync(ct);
+            await operationLogs.AddAsync(
+                new OperationLog(
+                    "Layout",
+                    $"回滚仓库布局至版本 v{version.VersionNumber}（{rows}×{columns}×{layers}，库位 {locationCount} 个）",
+                    operatorName),
+                innerCt);
+            await unitOfWork.SaveChangesAsync(innerCt);
 
-        return BuildPublishedView(warehouse, version, gridCells, devices, stations, buffers);
+            result = BuildPublishedView(warehouse, version, gridCells, devices, stations, buffers);
+        }, ct);
+
+        return result!;
     }
 
     public async Task<SimulatorLayoutExportDto?> ExportForSimulatorAsync(CancellationToken ct = default)

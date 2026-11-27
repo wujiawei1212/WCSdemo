@@ -30,35 +30,38 @@ public sealed class WmsTaskCompletionCallback(
         if (task.Type is TransferTaskType.Charge or TransferTaskType.LeaveCharger)
             return;
 
-        EnsureTaskCompleted(task);
-
-        switch (task.Type)
+        await unitOfWork.ExecuteInTransactionAsync(async innerCt =>
         {
-            case TransferTaskType.Inbound:
-                await HandleInboundCompletedAsync(task, cancellationToken);
-                await relocation.TryTriggerRestoreAsync(task, cancellationToken);
-                break;
+            EnsureTaskCompleted(task);
 
-            case TransferTaskType.Outbound:
-                await HandleOutboundCompletedAsync(task, cancellationToken);
-                await relocation.TryTriggerRestoreAsync(task, cancellationToken);
-                break;
+            switch (task.Type)
+            {
+                case TransferTaskType.Inbound:
+                    await HandleInboundCompletedAsync(task, innerCt);
+                    await relocation.TryTriggerRestoreAsync(task, innerCt);
+                    break;
 
-            case TransferTaskType.Move:
-                await HandleMoveCompletedAsync(task, cancellationToken);
-                await relocation.TryTriggerRestoreAsync(task, cancellationToken);
-                break;
+                case TransferTaskType.Outbound:
+                    await HandleOutboundCompletedAsync(task, innerCt);
+                    await relocation.TryTriggerRestoreAsync(task, innerCt);
+                    break;
 
-            case TransferTaskType.Clearance:
-                await HandleClearanceCompletedAsync(task, cancellationToken);
-                break;
+                case TransferTaskType.Move:
+                    await HandleMoveCompletedAsync(task, innerCt);
+                    await relocation.TryTriggerRestoreAsync(task, innerCt);
+                    break;
 
-            case TransferTaskType.Restore:
-                await HandleRestoreCompletedAsync(task, cancellationToken);
-                break;
-        }
+                case TransferTaskType.Clearance:
+                    await HandleClearanceCompletedAsync(task, innerCt);
+                    break;
 
-        await unitOfWork.SaveChangesAsync(cancellationToken);
+                case TransferTaskType.Restore:
+                    await HandleRestoreCompletedAsync(task, innerCt);
+                    break;
+            }
+
+            await unitOfWork.SaveChangesAsync(innerCt);
+        }, cancellationToken);
     }
 
     public async Task OnTaskFailedAsync(
@@ -136,42 +139,39 @@ public sealed class WmsTaskCompletionCallback(
         if (targetLoc.Status != LocationStatus.Locked)
             throw new DomainException($"入库目标库位 {targetLoc.Code} 当前状态 {targetLoc.Status} 不是已锁定状态");
 
-        targetLoc.Occupy();
-
-        var barcode = $"PAL-{order.OrderNo}-{targetLoc.Code}";
-        if (await containers.GetByBarcodeAsync(barcode, ct) is not null)
-            barcode = $"{barcode}-{Guid.NewGuid().ToString("N")[..4].ToUpperInvariant()}";
-
-        var container = new Container(barcode, line.ItemId, line.Quantity, targetLoc.Id);
-        await containers.AddAsync(container, ct);
-        await unitOfWork.SaveChangesAsync(ct);
-
-        await transactions.AddAsync(
-            new InventoryTransaction(
-                InventoryTransactionType.Inbound,
-                line.ItemId,
-                line.Quantity,
-                container.Id,
-                fromLocationId: null,
-                toLocationId: targetLoc.Id,
-                orderNo: order.OrderNo),
-            ct);
-
-        var targetLocationIds = order.Lines
-            .Where(l => l.TargetLocationId.HasValue)
-            .Select(l => l.TargetLocationId!.Value)
-            .Distinct()
-            .ToList();
-
-        if (order.Lines.All(l => l.TargetLocationId.HasValue) && targetLocationIds.Count > 0)
+        await unitOfWork.ExecuteInTransactionAsync(async innerCt =>
         {
-            var orderLocations = await locations.ListByIdsAsync(targetLocationIds, ct);
-            if (orderLocations.Count == targetLocationIds.Count
-                && orderLocations.All(loc => loc.Status == LocationStatus.Occupied))
+            targetLoc.Occupy();
+
+            var barcode = $"PAL-{order.OrderNo}-{targetLoc.Code}";
+            if (await containers.GetByBarcodeAsync(barcode, innerCt) is not null)
+                barcode = $"{barcode}-{Guid.NewGuid().ToString("N")[..4].ToUpperInvariant()}";
+
+            var container = new Container(barcode, line.ItemId, line.Quantity, targetLoc.Id);
+            await containers.AddAsync(container, innerCt);
+            await unitOfWork.SaveChangesAsync(innerCt);
+
+            await transactions.AddAsync(
+                new InventoryTransaction(
+                    InventoryTransactionType.Inbound,
+                    line.ItemId,
+                    line.Quantity,
+                    container.Id,
+                    fromLocationId: null,
+                    toLocationId: targetLoc.Id,
+                    orderNo: order.OrderNo),
+                innerCt);
+
+            // 以全部入库任务是否已完成作为整单完成依据，避免前置明细容器提前出库释放库位导致订单长期滞留 Receiving
+            var orderTasks = await tasks.ListByOrderNoAsync(order.OrderNo, innerCt);
+            var inboundTasks = orderTasks.Where(t => t.Type == TransferTaskType.Inbound).ToList();
+            if (order.Lines.All(l => l.TargetLocationId.HasValue)
+                && inboundTasks.Count > 0
+                && inboundTasks.All(t => t.Id == task.Id || t.Status == TransferTaskStatus.Completed))
             {
                 order.Complete();
             }
-        }
+        }, ct);
     }
 
     private async Task HandleOutboundCompletedAsync(TransferTask task, CancellationToken ct)
@@ -295,8 +295,12 @@ public sealed class WmsTaskCompletionCallback(
             && clearanceChildren.All(c => c.Id == task.Id || c.Status == TransferTaskStatus.Completed))
         {
             var parentTask = await tasks.GetByIdAsync(parentTaskId, ct);
-            if (parentTask is not null && parentTask.WaitingForClearance)
+            if (parentTask is not null
+                && parentTask.WaitingForClearance
+                && parentTask.Status == TransferTaskStatus.Queued)
+            {
                 parentTask.ClearanceFinished();
+            }
         }
     }
 

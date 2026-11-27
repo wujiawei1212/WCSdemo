@@ -67,4 +67,21 @@ public sealed class WcsDbContext(DbContextOptions<WcsDbContext> options)
 
     Task<int> IUnitOfWork.SaveChangesAsync(CancellationToken cancellationToken) =>
         base.SaveChangesAsync(cancellationToken);
+
+    async Task IUnitOfWork.ExecuteInTransactionAsync(
+        Func<CancellationToken, Task> action,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+
+        if (!Database.IsRelational() || Database.CurrentTransaction is not null)
+        {
+            await action(cancellationToken);
+            return;
+        }
+
+        await using var transaction = await Database.BeginTransactionAsync(cancellationToken);
+        await action(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
 }

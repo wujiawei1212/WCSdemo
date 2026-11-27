@@ -505,5 +505,136 @@ public sealed class RelocationAndCallbackTests
         Assert.Empty(await ctx.MoveOrders.ListAllAsync());
         Assert.Empty(await ctx.Tasks.ListAllAsync());
     }
+
+    [Fact]
+    public async Task TryTriggerRestore_RestoresInTrueLifoOrder_EvenWhenDeeperContainerHasLowerId()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        var versionId = await ctx.SeedBlindAlleyLayoutAsync(bufferCapacity: 1, buffersPerLayer: 2);
+        var loc21 = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+        var loc22 = (await ctx.Locations.GetByCodeAsync("R2-C02-L01"))!;
+        var loc23 = (await ctx.Locations.GetByCodeAsync("R2-C03-L01"))!;
+        var loc24 = (await ctx.Locations.GetByCodeAsync("R2-C04-L01"))!;
+
+        // 故意先入库深位容器 cDeep（R2-C02-L01），再入库前位阻挡容器 cFront（R2-C01-L01），确保 cDeep.Id < cFront.Id
+        var (item, cDeep) = await SeedOccupiedAsync(ctx, loc22, "CTN-DEEP");
+        var (_, cFront) = await SeedOccupiedAsync(ctx, loc21, "CTN-FRONT", item);
+        var (_, cTarget) = await SeedOccupiedAsync(ctx, loc23, "CTN-TARGET", item);
+        Assert.True(cDeep.Id < cFront.Id);
+
+        var buffers = await ctx.Layouts.ListBufferPositionsAsync(versionId);
+        var buf14 = buffers.Single(b => b.Column == 4);
+        var buf12 = buffers.Single(b => b.Column == 2);
+        var (_, relocation, callback) = CreateServices(ctx);
+
+        await relocation.CreateAndStartAsync(cTarget.Id, loc24.Id, "operator-lifo");
+        var parentTask = (await ctx.Tasks.ListAllAsync()).Single(t => t.Type == TransferTaskType.Move);
+        var clearanceTasks = (await ctx.Tasks.ListChildrenAsync(parentTask.Id))
+            .Where(t => t.Type == TransferTaskType.Clearance)
+            .OrderBy(t => t.Id)
+            .ToList();
+        Assert.Equal(2, clearanceTasks.Count);
+
+        // 先清障 cFront（R2-C01-L01 -> buf14），后清障 cDeep（R2-C02-L01 -> buf12）
+        await callback.OnTaskCompletedAsync(clearanceTasks[0].Id);
+        await Task.Delay(20);
+        await callback.OnTaskCompletedAsync(clearanceTasks[1].Id);
+
+        // 完成主移库任务触发 LIFO 恢复：应先恢复 cDeep（R2-C02-L01），再恢复 cFront（R2-C01-L01）
+        await callback.OnTaskCompletedAsync(parentTask.Id);
+
+        var restoreTasks = (await ctx.Tasks.ListChildrenAsync(parentTask.Id))
+            .Where(t => t.Type == TransferTaskType.Restore)
+            .OrderBy(t => t.Id)
+            .ToList();
+        Assert.Equal(2, restoreTasks.Count);
+        Assert.All(restoreTasks, rt => Assert.Equal(TransferTaskStatus.Queued, rt.Status));
+        Assert.Equal(buf12.Code, restoreTasks[0].SourceCode);
+        Assert.Equal(loc22.Code, restoreTasks[0].TargetCode);
+        Assert.Equal(buf14.Code, restoreTasks[1].SourceCode);
+        Assert.Equal(loc21.Code, restoreTasks[1].TargetCode);
+
+        await callback.OnTaskCompletedAsync(restoreTasks[0].Id);
+        await callback.OnTaskCompletedAsync(restoreTasks[1].Id);
+
+        Assert.Equal(ContainerStatus.InStock, cDeep.Status);
+        Assert.Equal(loc22.Id, cDeep.LocationId);
+        Assert.Equal(ContainerStatus.InStock, cFront.Status);
+        Assert.Equal(loc21.Id, cFront.LocationId);
+    }
+
+    [Fact]
+    public async Task OnTaskCompletedAsync_ClearanceAfterParentFailed_PersistsStagingWithoutThrowing()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await ctx.SeedBlindAlleyLayoutAsync(bufferCapacity: 1, buffersPerLayer: 1);
+        var loc21 = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+        var loc22 = (await ctx.Locations.GetByCodeAsync("R2-C02-L01"))!;
+        var loc23 = (await ctx.Locations.GetByCodeAsync("R2-C03-L01"))!;
+        var (item, c21) = await SeedOccupiedAsync(ctx, loc21, "CTN-21");
+        var (_, c22) = await SeedOccupiedAsync(ctx, loc22, "CTN-22", item);
+        var (_, relocation, callback) = CreateServices(ctx);
+
+        await relocation.CreateAndStartAsync(c22.Id, loc23.Id, "operator-f");
+        var parentTask = (await ctx.Tasks.ListAllAsync()).Single(t => t.Type == TransferTaskType.Move);
+        var clearanceTask = Assert.Single(await ctx.Tasks.ListChildrenAsync(parentTask.Id));
+
+        // 清障在途期间父任务先失败
+        await callback.OnTaskFailedAsync(parentTask.Id, "PARENT_ABORTED");
+        Assert.Equal(TransferTaskStatus.Failed, parentTask.Status);
+
+        // 在途清障任务随后完成回调：不得因父任务已 Failed 而抛 DomainException
+        await callback.OnTaskCompletedAsync(clearanceTask.Id);
+
+        Assert.Equal(TransferTaskStatus.Completed, clearanceTask.Status);
+        Assert.Equal(TransferTaskStatus.Failed, parentTask.Status);
+        Assert.Equal(ContainerStatus.Staged, c21.Status);
+        Assert.Equal(LocationStatus.Free, loc21.Status);
+        Assert.Contains(
+            await ctx.Transactions.ListByContainerAsync(c21.Id),
+            t => t.Type == InventoryTransactionType.Clearance);
+    }
+
+    [Fact]
+    public async Task OnTaskCompletedAsync_MultiLineInbound_CompletesOrderEvenIfFirstLineLocationAlreadyReleased()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await ctx.SeedBlindAlleyLayoutAsync();
+        var loc21 = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+        var loc22 = (await ctx.Locations.GetByCodeAsync("R2-C02-L01"))!;
+        var item = new Item("SKU-REL", "部分出库后再入库完成测试物料");
+        await ctx.Items.AddAsync(item);
+        await ctx.Db.SaveChangesAsync();
+
+        var (_, _, callback) = CreateServices(ctx);
+
+        var inOrder = new InboundOrder("IN-PARTIAL-PICK-01");
+        var line1 = inOrder.AddLine(item.Id, 10);
+        var line2 = inOrder.AddLine(item.Id, 10);
+        line1.AssignTarget(loc21.Id);
+        line2.AssignTarget(loc22.Id);
+        loc21.Lock();
+        loc22.Lock();
+        inOrder.StartReceiving();
+        await ctx.InboundOrders.AddAsync(inOrder);
+
+        var inTask1 = new TransferTask("TSK-IN-P1", TransferTaskType.Inbound, 50, "CONVEYOR-01", loc21.Code, inOrder.OrderNo);
+        var inTask2 = new TransferTask("TSK-IN-P2", TransferTaskType.Inbound, 50, "CONVEYOR-01", loc22.Code, inOrder.OrderNo);
+        await ctx.Tasks.AddAsync(inTask1);
+        await ctx.Tasks.AddAsync(inTask2);
+        await ctx.Db.SaveChangesAsync();
+
+        await callback.OnTaskCompletedAsync(inTask1.Id);
+        Assert.Equal(InboundOrderStatus.Receiving, inOrder.Status);
+
+        // 模拟第 1 行容器在第 2 行入库完成前已被拣选出库导致 loc21 重新变为 Free
+        var c1 = (await ctx.Containers.GetByLocationAsync(loc21.Id))!;
+        c1.Ship();
+        loc21.Release();
+        await ctx.Db.SaveChangesAsync();
+
+        await callback.OnTaskCompletedAsync(inTask2.Id);
+        Assert.Equal(InboundOrderStatus.Completed, inOrder.Status);
+    }
 }
 

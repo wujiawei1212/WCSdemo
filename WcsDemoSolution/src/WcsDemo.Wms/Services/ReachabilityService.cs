@@ -124,6 +124,8 @@ public sealed class ReachabilityService(
                 steps);
 
             state.BlockedLocationIds.Add(target.Id);
+            if (target.Status == LocationStatus.Free)
+                state.ExtraBlockedLocationIds.Add(target.Id);
             results.Add(new ReachabilityPlanResult(steps.Count == 0, steps));
         }
 
@@ -264,6 +266,10 @@ public sealed class ReachabilityService(
             .Select(l => l.Id)
             .ToHashSet();
 
+        var extraBlockedSet = extraBlockedLocationIds is not null
+            ? new HashSet<long>(extraBlockedLocationIds)
+            : [];
+
         if (extraBlockedLocationIds is not null)
         {
             foreach (var extraId in extraBlockedLocationIds)
@@ -297,6 +303,7 @@ public sealed class ReachabilityService(
             locationById,
             inStockContainerByLocationId,
             blockedLocationIds,
+            extraBlockedSet,
             bufferOccupancy,
             blockedBufferIds,
             buffersById,
@@ -442,6 +449,9 @@ public sealed class ReachabilityService(
         if (blockerLoc.Status == LocationStatus.Reserved)
             throw new DomainException($"阻挡库位 {blockerLoc.Code} 当前处于预留态，无法自动清障");
 
+        if (state.ExtraBlockedLocationIds.Contains(blockerLocId))
+            throw new DomainException($"库位 {blockerLoc.Code} 已被同批次前置明细占用，无法穿过该库位到达目标库位");
+
         if (!state.InStockContainerByLocationId.TryGetValue(blockerLocId, out var container))
             throw new DomainException($"阻挡库位 {blockerLoc.Code} 未找到在库容器，无法自动清障");
 
@@ -496,6 +506,7 @@ public sealed class ReachabilityService(
         Dictionary<long, Location> LocationById,
         Dictionary<long, Container> InStockContainerByLocationId,
         HashSet<long> BlockedLocationIds,
+        HashSet<long> ExtraBlockedLocationIds,
         Dictionary<long, int> BufferOccupancy,
         HashSet<long> BlockedBufferIds,
         Dictionary<long, BufferPosition> BuffersById,

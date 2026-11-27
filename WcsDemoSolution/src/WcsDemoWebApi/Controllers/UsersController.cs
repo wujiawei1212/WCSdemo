@@ -74,6 +74,12 @@ public sealed class UsersController(
 
         var roles = ValidateRoles(request.Roles);
         var userName = request.UserName.Trim();
+        if (userName.Length > 64)
+            throw new DomainException("用户名长度不能超过 64");
+
+        var displayName = request.DisplayName.Trim();
+        if (displayName.Length > 64)
+            throw new DomainException("显示名长度不能超过 64");
 
         if (await userManager.FindByNameAsync(userName) is not null)
             throw new InvalidOperationException($"用户名 {userName} 已存在");
@@ -81,7 +87,7 @@ public sealed class UsersController(
         var user = new ApplicationUser
         {
             UserName = userName,
-            DisplayName = request.DisplayName.Trim(),
+            DisplayName = displayName,
             Email = string.IsNullOrWhiteSpace(request.Email) ? $"{userName}@wcsdemo.local" : request.Email.Trim(),
             EmailConfirmed = true,
             IsActive = true,
@@ -113,11 +119,15 @@ public sealed class UsersController(
         if (string.IsNullOrWhiteSpace(request.DisplayName))
             throw new DomainException("显示名不能为空");
 
+        var displayName = request.DisplayName.Trim();
+        if (displayName.Length > 64)
+            throw new DomainException("显示名长度不能超过 64");
+
         var currentUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (user.Id == currentUserId && !request.IsActive)
             throw new DomainException("不能停用当前登录账号");
 
-        user.DisplayName = request.DisplayName.Trim();
+        user.DisplayName = displayName;
         user.IsActive = request.IsActive;
 
         EnsureIdentitySucceeded(await userManager.UpdateAsync(user));
@@ -144,6 +154,10 @@ public sealed class UsersController(
             ?? throw new KeyNotFoundException($"用户 {id} 不存在");
 
         var targetRoles = ValidateRoles(request.Roles);
+        var currentUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (user.Id == currentUserId && !targetRoles.Contains(AppRoles.Admin, StringComparer.Ordinal))
+            throw new DomainException("不能移除当前登录管理员自身的 Admin 角色");
+
         var currentRoles = (await userManager.GetRolesAsync(user)).ToArray();
 
         var toRemove = currentRoles.Except(targetRoles, StringComparer.Ordinal).ToArray();

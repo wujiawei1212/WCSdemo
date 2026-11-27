@@ -317,5 +317,6 @@ public class ItemLocationInventoryServiceTests
 
         await Assert.ThrowsAsync<DomainException>(() => service.ListTransactionsAsync(take: 0));
         await Assert.ThrowsAsync<DomainException>(() => service.ListTransactionsAsync(take: -1));
+        await Assert.ThrowsAsync<DomainException>(() => service.ListTransactionsAsync(take: 501));
     }
 }

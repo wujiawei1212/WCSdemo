@@ -378,6 +378,8 @@ public sealed class InboundOutboundServiceTests
 
         await Assert.ThrowsAsync<DomainException>(() => inbound.CreateAsync(null, [], "admin"));
         await Assert.ThrowsAsync<DomainException>(() => outbound.CreateAsync(null, [], "admin"));
+        await Assert.ThrowsAsync<DomainException>(() => inbound.CreateAsync(null, [null!], "admin"));
+        await Assert.ThrowsAsync<DomainException>(() => outbound.CreateAsync(null, [null!], "admin"));
         await Assert.ThrowsAsync<KeyNotFoundException>(() => inbound.CreateAsync(null, [new OrderLineInput(9999, 1)], "admin"));
         await Assert.ThrowsAsync<KeyNotFoundException>(() => outbound.CreateAsync(null, [new OrderLineInput(9999, 1)], "admin"));
 
@@ -642,5 +644,28 @@ public sealed class InboundOutboundServiceTests
         await ctx.ChargingPolicies.AddAsync(new ChargingPolicy());
         await ctx.SimulationSettings.AddAsync(new SimulationSetting());
         await ctx.Db.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task Inbound_ReceiveAsync_MultiLineOnBlindAlley_ThrowsClearBatchConflictMessage()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await ctx.SeedBlindAlleyLayoutAsync();
+        var item = new Item("SKU-BLIND-MULTI", "盲巷多行入库物料");
+        await ctx.Items.AddAsync(item);
+        await ctx.Db.SaveChangesAsync();
+
+        var (inbound, _, _) = BuildServices(ctx);
+        var order = await inbound.CreateAsync(
+            null,
+            [new OrderLineInput(item.Id, 5), new OrderLineInput(item.Id, 8)],
+            "admin");
+
+        var ex = await Assert.ThrowsAsync<DomainException>(() => inbound.ReceiveAsync(order.OrderNo, "admin"));
+        Assert.Contains("已被同批次前置明细占用", ex.Message);
+        Assert.DoesNotContain("未找到在库容器", ex.Message);
+        Assert.Equal(InboundOrderStatus.Created, (await inbound.GetByNoAsync(order.OrderNo))!.Status);
+        Assert.All(await ctx.Locations.ListAllAsync(), l => Assert.Equal(LocationStatus.Free, l.Status));
+        Assert.Empty(await ctx.Tasks.ListAllAsync());
     }
 }

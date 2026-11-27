@@ -404,6 +404,41 @@ public sealed class WmsWorkflowApiTests
         var invalidTakeResp = await viewerClient.GetAsync("/api/v1/tasks?take=0");
         Assert.Equal(HttpStatusCode.BadRequest, invalidTakeResp.StatusCode);
         Assert.Equal(400, (await invalidTakeResp.Content.ReadFromJsonAsync<ProblemDetails>(WcsWebApiFactory.JsonOptions))?.Status);
+
+        var overTakeTasksResp = await viewerClient.GetAsync("/api/v1/tasks?take=501");
+        Assert.Equal(HttpStatusCode.BadRequest, overTakeTasksResp.StatusCode);
+        Assert.Equal(400, (await overTakeTasksResp.Content.ReadFromJsonAsync<ProblemDetails>(WcsWebApiFactory.JsonOptions))?.Status);
+
+        var overTakeTxResp = await viewerClient.GetAsync("/api/v1/inventory/transactions?take=501");
+        Assert.Equal(HttpStatusCode.BadRequest, overTakeTxResp.StatusCode);
+        Assert.Equal(400, (await overTakeTxResp.Content.ReadFromJsonAsync<ProblemDetails>(WcsWebApiFactory.JsonOptions))?.Status);
+    }
+
+    [Fact]
+    public async Task CreateOrders_WithNullLineElement_Return400ProblemDetails()
+    {
+        using var factory = new WcsWebApiFactory();
+        var opUser = $"op_null_{Guid.NewGuid():N}"[..14];
+        await factory.SeedUserAsync(opUser, "Oper@123", AppRoles.Operator);
+        using var operatorClient = await factory.CreateAuthenticatedClientAsync(opUser, "Oper@123");
+
+        using var inboundContent = new StringContent(
+            """{"lines":[null]}""",
+            System.Text.Encoding.UTF8,
+            "application/json");
+        var inboundResp = await operatorClient.PostAsync("/api/v1/inbound-orders", inboundContent);
+        Assert.Equal(HttpStatusCode.BadRequest, inboundResp.StatusCode);
+        var inboundProblem = await inboundResp.Content.ReadFromJsonAsync<ProblemDetails>(WcsWebApiFactory.JsonOptions);
+        Assert.Equal(400, inboundProblem?.Status);
+
+        using var outboundContent = new StringContent(
+            """{"lines":[null]}""",
+            System.Text.Encoding.UTF8,
+            "application/json");
+        var outboundResp = await operatorClient.PostAsync("/api/v1/outbound-orders", outboundContent);
+        Assert.Equal(HttpStatusCode.BadRequest, outboundResp.StatusCode);
+        var outboundProblem = await outboundResp.Content.ReadFromJsonAsync<ProblemDetails>(WcsWebApiFactory.JsonOptions);
+        Assert.Equal(400, outboundProblem?.Status);
     }
 
     [Fact]

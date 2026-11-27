@@ -281,4 +281,83 @@ public class AuthAndUserTests : IClassFixture<WcsWebApiFactory>
         Assert.Equal(HttpStatusCode.Forbidden, (await opClient.GetAsync("/api/v1/users")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await opClient.GetAsync("/api/v1/operation-logs?take=10")).StatusCode);
     }
+
+    [Fact]
+    public async Task DeactivatedUser_ExistingJwtImmediatelyReturns401()
+    {
+        using var adminClient = await _factory.CreateAuthenticatedClientAsync("admin", "Admin@123");
+
+        var opName = $"op_deact_{Guid.NewGuid():N}"[..16];
+        var createResp = await adminClient.PostAsJsonAsync(
+            "/api/v1/users",
+            new
+            {
+                userName = opName,
+                password = "OpUser@123",
+                displayName = "待停用操作员",
+                roles = new[] { AppRoles.Operator },
+            });
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var created = (await createResp.Content.ReadFromJsonAsync<ApiEnvelope<UserSummaryPayload>>(
+            WcsWebApiFactory.JsonOptions))!.Data!;
+
+        using var opClient = await _factory.CreateAuthenticatedClientAsync(opName, "OpUser@123");
+        Assert.Equal(HttpStatusCode.OK, (await opClient.GetAsync("/api/v1/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await opClient.GetAsync("/api/v1/items")).StatusCode);
+
+        // 管理员停用该用户
+        var deactivateResp = await adminClient.PutAsJsonAsync(
+            $"/api/v1/users/{created.Id}",
+            new { displayName = created.DisplayName, isActive = false });
+        Assert.Equal(HttpStatusCode.OK, deactivateResp.StatusCode);
+
+        // 已签发的 JWT 应立即在 OnTokenValidated 被拒绝并返回 401 Unauthorized
+        Assert.Equal(HttpStatusCode.Unauthorized, (await opClient.GetAsync("/api/v1/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await opClient.GetAsync("/api/v1/items")).StatusCode);
+    }
+
+    [Fact]
+    public async Task UsersManagement_AdminCannotRemoveOwnAdminRole_AndLengthValidationReturns400()
+    {
+        using var adminClient = await _factory.CreateAuthenticatedClientAsync("admin", "Admin@123");
+
+        var meEnvelope = await (await adminClient.GetAsync("/api/v1/auth/me"))
+            .Content.ReadFromJsonAsync<ApiEnvelope<CurrentUserPayload>>(WcsWebApiFactory.JsonOptions);
+        var adminId = meEnvelope!.Data!.Id;
+
+        // 管理员不能移除自身的 Admin 角色
+        var removeSelfAdminResp = await adminClient.PutAsJsonAsync(
+            $"/api/v1/users/{adminId}/roles",
+            new { roles = new[] { AppRoles.Operator } });
+        Assert.Equal(HttpStatusCode.BadRequest, removeSelfAdminResp.StatusCode);
+
+        // 用户名或显示名超过 64 字符 -> 400 BadRequest
+        var tooLong65 = new string('a', 65);
+        var longUserNameResp = await adminClient.PostAsJsonAsync(
+            "/api/v1/users",
+            new
+            {
+                userName = tooLong65,
+                password = "User@123",
+                displayName = "正常显示名",
+                roles = new[] { AppRoles.Viewer },
+            });
+        Assert.Equal(HttpStatusCode.BadRequest, longUserNameResp.StatusCode);
+
+        var longDisplayResp = await adminClient.PostAsJsonAsync(
+            "/api/v1/users",
+            new
+            {
+                userName = $"valid_{Guid.NewGuid():N}"[..16],
+                password = "User@123",
+                displayName = tooLong65,
+                roles = new[] { AppRoles.Viewer },
+            });
+        Assert.Equal(HttpStatusCode.BadRequest, longDisplayResp.StatusCode);
+
+        var updateLongDisplayResp = await adminClient.PutAsJsonAsync(
+            $"/api/v1/users/{adminId}",
+            new { displayName = tooLong65, isActive = true });
+        Assert.Equal(HttpStatusCode.BadRequest, updateLongDisplayResp.StatusCode);
+    }
 }

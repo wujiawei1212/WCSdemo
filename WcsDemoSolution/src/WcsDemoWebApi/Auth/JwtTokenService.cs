@@ -13,8 +13,6 @@ public sealed record JwtTokenResult(string Token, DateTime ExpiresAt);
 /// <summary>JWT 令牌签发服务。</summary>
 public sealed class JwtTokenService(IOptions<JwtOptions> optionsAccessor)
 {
-    private readonly JwtSecurityTokenHandler _tokenHandler = new();
-
     public JwtTokenResult GenerateToken(ApplicationUser user, IEnumerable<string> roles)
     {
         ArgumentNullException.ThrowIfNull(user);
@@ -50,6 +48,7 @@ public sealed class JwtTokenService(IOptions<JwtOptions> optionsAccessor)
             expires: expiresAt,
             signingCredentials: credentials);
 
-        return new JwtTokenResult(_tokenHandler.WriteToken(token), expiresAt);
+        var tokenHandler = new JwtSecurityTokenHandler();
+        return new JwtTokenResult(tokenHandler.WriteToken(token), expiresAt);
     }
 }

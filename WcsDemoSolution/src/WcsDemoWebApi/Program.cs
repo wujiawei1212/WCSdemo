@@ -87,6 +87,25 @@ builder.Services
             ClockSkew = TimeSpan.Zero,
             RoleClaimType = ClaimTypes.Role,
         };
+
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var userId = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier)
+                    ?? context.Principal?.FindFirstValue("sub");
+                if (string.IsNullOrWhiteSpace(userId))
+                {
+                    context.Fail("令牌缺少用户标识");
+                    return;
+                }
+
+                var userManager = context.HttpContext.RequestServices.GetRequiredService<UserManager<ApplicationUser>>();
+                var user = await userManager.FindByIdAsync(userId);
+                if (user is null || !user.IsActive)
+                    context.Fail("账号不存在或已停用");
+            },
+        };
     });
 
 builder.Services.AddAuthorization(AuthPolicies.Configure);

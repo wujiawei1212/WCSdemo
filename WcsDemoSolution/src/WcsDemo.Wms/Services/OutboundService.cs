@@ -63,6 +63,8 @@ public sealed class OutboundService(
         ArgumentNullException.ThrowIfNull(lines);
         if (lines.Count == 0)
             throw new DomainException("出库单明细不能为空");
+        if (lines.Any(l => l is null))
+            throw new DomainException("单据明细包含空条目");
 
         var resolvedOrderNo = string.IsNullOrWhiteSpace(orderNo)
             ? OrderNoGenerator.Next("OUT")
@@ -167,58 +169,64 @@ public sealed class OutboundService(
         if (string.IsNullOrWhiteSpace(orderNo))
             throw new DomainException("出库单号不能为空");
 
-        var order = await outboundOrders.GetByNoAsync(orderNo.Trim(), ct)
-            ?? throw new KeyNotFoundException($"出库单 {orderNo} 不存在");
-
-        if (order.Status != OutboundOrderStatus.Allocated)
-            throw new DomainException($"出库单 {order.OrderNo} 当前状态 {order.Status} 不能开始拣货");
-
-        // 预先对全部明细批量规划可达性与清障（共享缓冲位占用状态），任一明细受阻时不修改单据状态
-        var sourceLocations = new List<Location>(order.Lines.Count);
-        foreach (var line in order.Lines)
+        OutboundOrder? resultOrder = null;
+        await unitOfWork.ExecuteInTransactionAsync(async innerCt =>
         {
-            if (!line.SourceLocationId.HasValue)
-                throw new DomainException($"出库单 {order.OrderNo} 存在未分配源库位的明细");
+            var order = await outboundOrders.GetByNoAsync(orderNo.Trim(), innerCt)
+                ?? throw new KeyNotFoundException($"出库单 {orderNo} 不存在");
 
-            var sourceLoc = await locations.GetByIdAsync(line.SourceLocationId.Value, ct)
-                ?? throw new KeyNotFoundException($"出库源库位 {line.SourceLocationId.Value} 不存在");
+            if (order.Status != OutboundOrderStatus.Allocated)
+                throw new DomainException($"出库单 {order.OrderNo} 当前状态 {order.Status} 不能开始拣货");
 
-            sourceLocations.Add(sourceLoc);
-        }
+            // 预先对全部明细批量规划可达性与清障（共享缓冲位占用状态），任一明细受阻时不修改单据状态
+            var sourceLocations = new List<Location>(order.Lines.Count);
+            foreach (var line in order.Lines)
+            {
+                if (!line.SourceLocationId.HasValue)
+                    throw new DomainException($"出库单 {order.OrderNo} 存在未分配源库位的明细");
 
-        var plans = await reachability.PlanBatchForInboundOrOutboundAsync(sourceLocations, null, ct);
+                var sourceLoc = await locations.GetByIdAsync(line.SourceLocationId.Value, innerCt)
+                    ?? throw new KeyNotFoundException($"出库源库位 {line.SourceLocationId.Value} 不存在");
 
-        var conveyorCode = await OrderServiceHelper.ResolveConveyorCodeAsync(layouts, ct);
+                sourceLocations.Add(sourceLoc);
+            }
 
-        order.StartPicking();
+            var plans = await reachability.PlanBatchForInboundOrOutboundAsync(sourceLocations, null, innerCt);
 
-        var tasksWithClearance = new List<(TransferTask Task, IReadOnlyList<ClearanceStepPlan> Steps)>();
-        for (var i = 0; i < sourceLocations.Count; i++)
-        {
-            var sourceLoc = sourceLocations[i];
-            var plan = plans[i];
+            var conveyorCode = await OrderServiceHelper.ResolveConveyorCodeAsync(layouts, innerCt);
 
-            var task = new TransferTask(
-                OrderNoGenerator.Next("TSK"),
-                TransferTaskType.Outbound,
-                DefaultOutboundPriority,
-                sourceLoc.Code,
-                conveyorCode,
-                order.OrderNo);
+            order.StartPicking();
 
-            await tasks.AddAsync(task, ct);
-            if (plan.ClearanceSteps.Count > 0)
-                tasksWithClearance.Add((task, plan.ClearanceSteps));
-        }
+            var tasksWithClearance = new List<(TransferTask Task, IReadOnlyList<ClearanceStepPlan> Steps)>();
+            for (var i = 0; i < sourceLocations.Count; i++)
+            {
+                var sourceLoc = sourceLocations[i];
+                var plan = plans[i];
 
-        await operationLogs.AddAsync(
-            new OperationLog("OutboundOrder", $"出库单 {order.OrderNo} 开始拣货，生成 {sourceLocations.Count} 个出库任务", operatorName),
-            ct);
+                var task = new TransferTask(
+                    OrderNoGenerator.Next("TSK"),
+                    TransferTaskType.Outbound,
+                    DefaultOutboundPriority,
+                    sourceLoc.Code,
+                    conveyorCode,
+                    order.OrderNo);
 
-        await unitOfWork.SaveChangesAsync(ct);
+                await tasks.AddAsync(task, innerCt);
+                if (plan.ClearanceSteps.Count > 0)
+                    tasksWithClearance.Add((task, plan.ClearanceSteps));
+            }
 
-        await OrderServiceHelper.ScheduleClearancesAsync(relocation, unitOfWork, tasksWithClearance, operatorName, ct);
-        return order;
+            await operationLogs.AddAsync(
+                new OperationLog("OutboundOrder", $"出库单 {order.OrderNo} 开始拣货，生成 {sourceLocations.Count} 个出库任务", operatorName),
+                innerCt);
+
+            await unitOfWork.SaveChangesAsync(innerCt);
+
+            await OrderServiceHelper.ScheduleClearancesAsync(relocation, unitOfWork, tasksWithClearance, operatorName, innerCt);
+            resultOrder = order;
+        }, ct);
+
+        return resultOrder!;
     }
 
     public async Task<OutboundOrder> CancelAsync(

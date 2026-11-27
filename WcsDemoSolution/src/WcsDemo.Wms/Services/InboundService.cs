@@ -115,6 +115,8 @@ public sealed class InboundService(
         ArgumentNullException.ThrowIfNull(lines);
         if (lines.Count == 0)
             throw new DomainException("入库单明细不能为空");
+        if (lines.Any(l => l is null))
+            throw new DomainException("单据明细包含空条目");
 
         var resolvedOrderNo = string.IsNullOrWhiteSpace(orderNo)
             ? OrderNoGenerator.Next("IN")
@@ -148,65 +150,71 @@ public sealed class InboundService(
         if (string.IsNullOrWhiteSpace(orderNo))
             throw new DomainException("入库单号不能为空");
 
-        var order = await inboundOrders.GetByNoAsync(orderNo.Trim(), ct)
-            ?? throw new KeyNotFoundException($"入库单 {orderNo} 不存在");
-
-        if (order.Status != InboundOrderStatus.Created)
-            throw new DomainException($"入库单 {order.OrderNo} 当前状态 {order.Status} 不能开始收货");
-        if (order.Lines.Count == 0)
-            throw new DomainException($"入库单 {order.OrderNo} 没有明细，不能开始收货");
-
-        // 先对全部明细完成互异库位分配，再批量预规划可达性与清障（共享缓冲位占用状态），避免部分成功后留下脏锁定状态
-        var chosenLocationIds = new HashSet<long>();
-        var lineAllocations = new List<(InboundOrderLine Line, Location TargetLocation)>(order.Lines.Count);
-
-        foreach (var line in order.Lines)
+        InboundOrder? resultOrder = null;
+        await unitOfWork.ExecuteInTransactionAsync(async innerCt =>
         {
-            var targetLoc = await locationService.AllocateForInboundAsync(line.ItemId, chosenLocationIds, ct)
-                ?? throw new DomainException($"入库单 {order.OrderNo} 可用空闲库位不足");
+            var order = await inboundOrders.GetByNoAsync(orderNo.Trim(), innerCt)
+                ?? throw new KeyNotFoundException($"入库单 {orderNo} 不存在");
 
-            chosenLocationIds.Add(targetLoc.Id);
-            lineAllocations.Add((line, targetLoc));
-        }
+            if (order.Status != InboundOrderStatus.Created)
+                throw new DomainException($"入库单 {order.OrderNo} 当前状态 {order.Status} 不能开始收货");
+            if (order.Lines.Count == 0)
+                throw new DomainException($"入库单 {order.OrderNo} 没有明细，不能开始收货");
 
-        var targetLocations = lineAllocations.Select(x => x.TargetLocation).ToList();
-        var plans = await reachability.PlanBatchForInboundOrOutboundAsync(targetLocations, chosenLocationIds, ct);
+            // 先对全部明细完成互异库位分配，再批量预规划可达性与清障（共享缓冲位占用状态），避免部分成功后留下脏锁定状态
+            var chosenLocationIds = new HashSet<long>();
+            var lineAllocations = new List<(InboundOrderLine Line, Location TargetLocation)>(order.Lines.Count);
 
-        var conveyorCode = await OrderServiceHelper.ResolveConveyorCodeAsync(layouts, ct);
+            foreach (var line in order.Lines)
+            {
+                var targetLoc = await locationService.AllocateForInboundAsync(line.ItemId, chosenLocationIds, innerCt)
+                    ?? throw new DomainException($"入库单 {order.OrderNo} 可用空闲库位不足");
 
-        order.StartReceiving();
+                chosenLocationIds.Add(targetLoc.Id);
+                lineAllocations.Add((line, targetLoc));
+            }
 
-        var tasksWithClearance = new List<(TransferTask Task, IReadOnlyList<ClearanceStepPlan> Steps)>();
-        for (var i = 0; i < lineAllocations.Count; i++)
-        {
-            var (line, targetLoc) = lineAllocations[i];
-            var plan = plans[i];
+            var targetLocations = lineAllocations.Select(x => x.TargetLocation).ToList();
+            var plans = await reachability.PlanBatchForInboundOrOutboundAsync(targetLocations, chosenLocationIds, innerCt);
 
-            targetLoc.Lock();
-            line.AssignTarget(targetLoc.Id);
+            var conveyorCode = await OrderServiceHelper.ResolveConveyorCodeAsync(layouts, innerCt);
 
-            var task = new TransferTask(
-                OrderNoGenerator.Next("TSK"),
-                TransferTaskType.Inbound,
-                DefaultInboundPriority,
-                conveyorCode,
-                targetLoc.Code,
-                order.OrderNo);
+            order.StartReceiving();
 
-            await tasks.AddAsync(task, ct);
-            if (plan.ClearanceSteps.Count > 0)
-                tasksWithClearance.Add((task, plan.ClearanceSteps));
-        }
+            var tasksWithClearance = new List<(TransferTask Task, IReadOnlyList<ClearanceStepPlan> Steps)>();
+            for (var i = 0; i < lineAllocations.Count; i++)
+            {
+                var (line, targetLoc) = lineAllocations[i];
+                var plan = plans[i];
 
-        await operationLogs.AddAsync(
-            new OperationLog("InboundOrder", $"开始收货入库单 {order.OrderNo}，生成 {lineAllocations.Count} 个入库任务", operatorName),
-            ct);
+                targetLoc.Lock();
+                line.AssignTarget(targetLoc.Id);
 
-        // 先保存主任务以获取自增 Id，再关联清障子任务
-        await unitOfWork.SaveChangesAsync(ct);
+                var task = new TransferTask(
+                    OrderNoGenerator.Next("TSK"),
+                    TransferTaskType.Inbound,
+                    DefaultInboundPriority,
+                    conveyorCode,
+                    targetLoc.Code,
+                    order.OrderNo);
 
-        await OrderServiceHelper.ScheduleClearancesAsync(relocation, unitOfWork, tasksWithClearance, operatorName, ct);
-        return order;
+                await tasks.AddAsync(task, innerCt);
+                if (plan.ClearanceSteps.Count > 0)
+                    tasksWithClearance.Add((task, plan.ClearanceSteps));
+            }
+
+            await operationLogs.AddAsync(
+                new OperationLog("InboundOrder", $"开始收货入库单 {order.OrderNo}，生成 {lineAllocations.Count} 个入库任务", operatorName),
+                innerCt);
+
+            // 先保存主任务以获取自增 Id，再关联清障子任务
+            await unitOfWork.SaveChangesAsync(innerCt);
+
+            await OrderServiceHelper.ScheduleClearancesAsync(relocation, unitOfWork, tasksWithClearance, operatorName, innerCt);
+            resultOrder = order;
+        }, ct);
+
+        return resultOrder!;
     }
 
     public async Task<InboundOrder> CancelAsync(

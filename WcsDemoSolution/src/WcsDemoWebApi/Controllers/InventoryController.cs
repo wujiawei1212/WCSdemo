@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using WcsDemo.Domain.Common;
 using WcsDemo.Domain.Wms;
 using WcsDemo.Wms.Services;
 using WcsDemoWebApi.Auth;
@@ -43,6 +44,9 @@ public sealed class InventoryController(IInventoryService inventoryService) : Co
         [FromQuery] int take = 100,
         CancellationToken cancellationToken = default)
     {
+        if (take is <= 0 or > 500)
+            throw new DomainException("单次查询条数必须在 1–500 之间");
+
         var transactions = await inventoryService.ListTransactionsAsync(containerId, take, cancellationToken);
         return Ok(ApiResponse<IReadOnlyList<InventoryTransactionView>>.Ok(transactions));
     }

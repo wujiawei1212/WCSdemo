@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -59,7 +61,7 @@ public sealed class LayoutsController(
         return Ok(ApiResponse<PublishedLayoutView>.Ok(published, "布局发布成功"));
     }
 
-    /// <summary>回滚至指定历史布局版本并生成新版本号（仅管理员）。</summary>
+    /// <summary>回滚至指定历史布局版本并设为当前生效版本（仅管理员）。</summary>
     [HttpPost("rollback/{version:int}")]
     [Authorize(Policy = AuthPolicies.AdminOnly)]
     public async Task<ActionResult<ApiResponse<PublishedLayoutView>>> Rollback(
@@ -81,7 +83,7 @@ public sealed class LayoutsController(
         if (!string.IsNullOrWhiteSpace(expectedKey))
         {
             if (!Request.Headers.TryGetValue("X-Simulator-Key", out var provided)
-                || !string.Equals(provided.ToString(), expectedKey, StringComparison.Ordinal))
+                || !FixedTimeEquals(provided.ToString(), expectedKey))
             {
                 throw new UnauthorizedAccessException("模拟器访问密钥无效或缺失");
             }
@@ -90,5 +92,12 @@ public sealed class LayoutsController(
         var export = await layoutService.ExportForSimulatorAsync(cancellationToken)
             ?? throw new KeyNotFoundException("仓库尚未发布有效布局");
         return Ok(export);
+    }
+
+    private static bool FixedTimeEquals(string actual, string expected)
+    {
+        var actualHash = SHA256.HashData(Encoding.UTF8.GetBytes(actual));
+        var expectedHash = SHA256.HashData(Encoding.UTF8.GetBytes(expected));
+        return CryptographicOperations.FixedTimeEquals(actualHash, expectedHash);
     }
 }
