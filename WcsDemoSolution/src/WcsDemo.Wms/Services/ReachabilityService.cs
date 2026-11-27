@@ -41,6 +41,13 @@ public interface IReachabilityService
         Location originalLocation,
         IReadOnlySet<long>? extraBlockedLocationIds = null,
         CancellationToken ct = default);
+
+    Task<bool> CanRestoreFromBufferAsync(
+        long bufferPositionId,
+        Location originalLocation,
+        IReadOnlySet<long>? extraBlockedLocationIds,
+        IReadOnlySet<long>? vacatingContainerIds,
+        CancellationToken ct = default);
 }
 
 public sealed class ReachabilityService(
@@ -161,15 +168,28 @@ public sealed class ReachabilityService(
         return new ReachabilityPlanResult(steps.Count == 0, steps);
     }
 
-    public async Task<bool> CanRestoreFromBufferAsync(
+    public Task<bool> CanRestoreFromBufferAsync(
         long bufferPositionId,
         Location originalLocation,
         IReadOnlySet<long>? extraBlockedLocationIds = null,
+        CancellationToken ct = default) =>
+        CanRestoreFromBufferAsync(
+            bufferPositionId,
+            originalLocation,
+            extraBlockedLocationIds,
+            vacatingContainerIds: null,
+            ct);
+
+    public async Task<bool> CanRestoreFromBufferAsync(
+        long bufferPositionId,
+        Location originalLocation,
+        IReadOnlySet<long>? extraBlockedLocationIds,
+        IReadOnlySet<long>? vacatingContainerIds,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(originalLocation);
 
-        var state = await LoadPlanningStateAsync(extraBlockedLocationIds, ct);
+        var state = await LoadPlanningStateAsync(extraBlockedLocationIds, ct, vacatingContainerIds);
         if (!state.BuffersById.TryGetValue(bufferPositionId, out var buffer))
             return false;
 
@@ -191,7 +211,8 @@ public sealed class ReachabilityService(
 
     private async Task<PlanningState> LoadPlanningStateAsync(
         IReadOnlySet<long>? extraBlockedLocationIds,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlySet<long>? vacatingContainerIds = null)
     {
         var warehouse = await layouts.GetDefaultWarehouseAsync(ct);
         var version = warehouse is null ? null : await layouts.GetCurrentVersionAsync(warehouse.Id, ct);
@@ -224,6 +245,7 @@ public sealed class ReachabilityService(
         foreach (var container in allContainers)
         {
             if (container.Status == ContainerStatus.Staged
+                && (vacatingContainerIds is null || !vacatingContainerIds.Contains(container.Id))
                 && container.StagingBufferId.HasValue
                 && bufferOccupancy.TryGetValue(container.StagingBufferId.Value, out var count))
             {
