@@ -1,0 +1,244 @@
+using WcsDemo.Domain.Layout;
+using WcsDemo.Domain.Wms;
+
+namespace WcsDemo.Wms.Grid;
+
+/// <summary>统一库位编码定义。</summary>
+public static class LocationCode
+{
+    public static string Format(int row, int column, int layer) =>
+        $"R{row}-C{column:D2}-L{layer:D2}";
+}
+
+/// <summary>三维网格坐标（层、排、列）。</summary>
+public readonly record struct GridCoord(int Layer, int Row, int Column);
+
+/// <summary>WMS 侧内存网格拓扑：用于可达性校验与 0-1 BFS 清障规划。</summary>
+public sealed class WmsGridGraph
+{
+    private readonly Dictionary<GridCoord, GridCell> _cells;
+    private readonly Dictionary<GridCoord, long> _locationIdByCoord;
+    private readonly Dictionary<GridCoord, long> _bufferIdByCoord;
+    private readonly Dictionary<int, List<GridCoord>> _hoistAccessByLayer;
+
+    private WmsGridGraph(
+        int rows,
+        int columns,
+        int layers,
+        Dictionary<GridCoord, GridCell> cells,
+        Dictionary<GridCoord, long> locationIdByCoord,
+        Dictionary<GridCoord, long> bufferIdByCoord,
+        Dictionary<int, List<GridCoord>> hoistAccessByLayer)
+    {
+        Rows = rows;
+        Columns = columns;
+        Layers = layers;
+        _cells = cells;
+        _locationIdByCoord = locationIdByCoord;
+        _bufferIdByCoord = bufferIdByCoord;
+        _hoistAccessByLayer = hoistAccessByLayer;
+    }
+
+    public int Rows { get; }
+
+    public int Columns { get; }
+
+    public int Layers { get; }
+
+    /// <summary>从仓库、网格单元、库位与缓冲位集合构建内存拓扑图。</summary>
+    public static WmsGridGraph Build(
+        Warehouse warehouse,
+        IEnumerable<GridCell> cells,
+        IEnumerable<Location> locations,
+        IEnumerable<BufferPosition> buffers)
+    {
+        ArgumentNullException.ThrowIfNull(warehouse);
+        ArgumentNullException.ThrowIfNull(cells);
+        ArgumentNullException.ThrowIfNull(locations);
+        ArgumentNullException.ThrowIfNull(buffers);
+
+        var cellMap = cells.ToDictionary(c => new GridCoord(c.Layer, c.Row, c.Column));
+        var locMap = locations.ToDictionary(l => new GridCoord(l.Layer, l.Row, l.Column), l => l.Id);
+        var bufMap = buffers.ToDictionary(b => new GridCoord(b.Layer, b.Row, b.Column), b => b.Id);
+        var hoistMap = cellMap.Values
+            .Where(c => c.Kind == GridCellKind.HoistAccess)
+            .GroupBy(c => c.Layer)
+            .ToDictionary(
+                g => g.Key,
+                g => g.Select(c => new GridCoord(c.Layer, c.Row, c.Column)).ToList());
+
+        return new WmsGridGraph(
+            warehouse.Rows,
+            warehouse.Columns,
+            warehouse.Layers,
+            cellMap,
+            locMap,
+            bufMap,
+            hoistMap);
+    }
+
+    public IReadOnlyList<GridCoord> GetHoistAccessCoords(int layer) =>
+        _hoistAccessByLayer.TryGetValue(layer, out var list) ? list : [];
+
+    public bool TryGetLocationId(GridCoord coord, out long locationId) =>
+        _locationIdByCoord.TryGetValue(coord, out locationId);
+
+    public bool TryGetBufferId(GridCoord coord, out long bufferId) =>
+        _bufferIdByCoord.TryGetValue(coord, out bufferId);
+
+    public IEnumerable<GridCoord> GetNeighbors(GridCoord coord)
+    {
+        if (!_cells.TryGetValue(coord, out var cell))
+            yield break;
+
+        if (cell.Connectivity.HasFlag(GridDirection.North))
+        {
+            var n = coord with { Row = coord.Row - 1 };
+            if (_cells.ContainsKey(n)) yield return n;
+        }
+        if (cell.Connectivity.HasFlag(GridDirection.East))
+        {
+            var n = coord with { Column = coord.Column + 1 };
+            if (_cells.ContainsKey(n)) yield return n;
+        }
+        if (cell.Connectivity.HasFlag(GridDirection.South))
+        {
+            var n = coord with { Row = coord.Row + 1 };
+            if (_cells.ContainsKey(n)) yield return n;
+        }
+        if (cell.Connectivity.HasFlag(GridDirection.West))
+        {
+            var n = coord with { Column = coord.Column - 1 };
+            if (_cells.ContainsKey(n)) yield return n;
+        }
+    }
+
+    /// <summary>空车视角（不避让有货库位）BFS 寻路，用于布局可达校验与清障车前往阻挡格校验。</summary>
+    public bool CanEmptyShuttleReach(IReadOnlyList<GridCoord> starts, GridCoord target)
+    {
+        if (starts.Count == 0 || !_cells.ContainsKey(target))
+            return false;
+
+        var visited = new HashSet<GridCoord>();
+        var queue = new Queue<GridCoord>();
+        foreach (var start in starts)
+        {
+            if (!_cells.ContainsKey(start))
+                continue;
+            if (start == target)
+                return true;
+            if (visited.Add(start))
+                queue.Enqueue(start);
+        }
+
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            foreach (var next in GetNeighbors(current))
+            {
+                if (next == target)
+                    return true;
+                if (visited.Add(next))
+                    queue.Enqueue(next);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 0-1 BFS：计算载货穿梭车从 <paramref name="starts"/> 到 <paramref name="target"/>
+    /// 最少需要清除的阻挡库位（按从起点到终点顺序返回 LocationId）。
+    /// 起点与终点自身不计为阻挡；有货缓冲位作为中间格时不可穿越；返回 null 表示拓扑不可达。
+    /// </summary>
+    public IReadOnlyList<long>? FindMinBlockerChain(
+        IReadOnlyList<GridCoord> starts,
+        GridCoord target,
+        IReadOnlySet<long> blockedLocationIds,
+        IReadOnlySet<long> blockedBufferIds)
+    {
+        if (starts.Count == 0 || !_cells.ContainsKey(target))
+            return null;
+
+        var dist = new Dictionary<GridCoord, int>();
+        var parent = new Dictionary<GridCoord, GridCoord>();
+        var deque = new LinkedList<GridCoord>();
+
+        foreach (var start in starts)
+        {
+            if (!_cells.ContainsKey(start) || dist.ContainsKey(start))
+                continue;
+            if (start != target && blockedBufferIds.Contains(GetBufferOrZero(start)))
+                continue;
+
+            dist[start] = 0;
+            deque.AddFirst(start);
+        }
+
+        while (deque.Count > 0)
+        {
+            var current = deque.First!.Value;
+            deque.RemoveFirst();
+            var currentDist = dist[current];
+
+            if (current == target)
+                return ReconstructBlockers(target, parent, blockedLocationIds);
+
+            foreach (var next in GetNeighbors(current))
+            {
+                if (next != target && blockedBufferIds.Contains(GetBufferOrZero(next)))
+                    continue;
+
+                var stepCost = next != target && IsBlockedLocation(next, blockedLocationIds) ? 1 : 0;
+                var candidate = currentDist + stepCost;
+                if (dist.TryGetValue(next, out var prevDist) && prevDist <= candidate)
+                    continue;
+
+                dist[next] = candidate;
+                parent[next] = current;
+                if (stepCost == 0)
+                    deque.AddFirst(next);
+                else
+                    deque.AddLast(next);
+            }
+        }
+
+        return null;
+    }
+
+    private long GetBufferOrZero(GridCoord coord) =>
+        _bufferIdByCoord.TryGetValue(coord, out var id) ? id : 0;
+
+    private bool IsBlockedLocation(GridCoord coord, IReadOnlySet<long> blockedLocationIds) =>
+        _locationIdByCoord.TryGetValue(coord, out var locId) && blockedLocationIds.Contains(locId);
+
+    private IReadOnlyList<long> ReconstructBlockers(
+        GridCoord target,
+        IReadOnlyDictionary<GridCoord, GridCoord> parent,
+        IReadOnlySet<long> blockedLocationIds)
+    {
+        var path = new List<GridCoord>();
+        var cursor = target;
+        path.Add(cursor);
+        while (parent.TryGetValue(cursor, out var prev))
+        {
+            cursor = prev;
+            path.Add(cursor);
+        }
+
+        path.Reverse();
+
+        var blockers = new List<long>();
+        // 跳过起点 (i == 0) 与终点 (coord == target)，仅统计中间经过的阻挡库位
+        for (var i = 1; i < path.Count; i++)
+        {
+            var coord = path[i];
+            if (coord == target)
+                continue;
+            if (_locationIdByCoord.TryGetValue(coord, out var locId) && blockedLocationIds.Contains(locId))
+                blockers.Add(locId);
+        }
+
+        return blockers;
+    }
+}
