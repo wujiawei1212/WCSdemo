@@ -1,0 +1,477 @@
+using System.Net;
+using System.Net.Http.Json;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using WcsDemo.Domain.Layout;
+using WcsDemo.Domain.Wcs;
+using WcsDemo.Domain.Wms;
+using WcsDemo.Infrastructure.Identity;
+using WcsDemo.Wms.Services;
+
+namespace WcsDemoWebApi.Tests;
+
+/// <summary>WMS 业务与 WCS 任务只读控制器端到端工作流集成测试。</summary>
+public sealed class WmsWorkflowApiTests
+{
+    private sealed record ApiEnvelope<T>(bool Success, T? Data, string? Message);
+
+    private sealed record ItemPayload(long Id, string Sku, string Name, string? Specification);
+
+    private sealed record LocationPayload(long Id, string Code, int Row, int Column, int Layer, LocationStatus Status);
+
+    private sealed record InboundOrderLinePayload(long Id, long ItemId, int Quantity, long? TargetLocationId);
+
+    private sealed record InboundOrderPayload(
+        long Id,
+        string OrderNo,
+        InboundOrderStatus Status,
+        DateTime CreatedAt,
+        IReadOnlyList<InboundOrderLinePayload> Lines);
+
+    private sealed record OutboundOrderLinePayload(
+        long Id,
+        long ItemId,
+        int Quantity,
+        long? ContainerId,
+        long? SourceLocationId);
+
+    private sealed record OutboundOrderPayload(
+        long Id,
+        string OrderNo,
+        OutboundOrderStatus Status,
+        DateTime CreatedAt,
+        IReadOnlyList<OutboundOrderLinePayload> Lines);
+
+    private sealed record MoveOrderLinePayload(
+        long Id,
+        long ContainerId,
+        long? SourceLocationId,
+        long? SourceBufferId,
+        long? TargetLocationId,
+        long? TargetBufferId);
+
+    private sealed record MoveOrderPayload(
+        long Id,
+        string OrderNo,
+        MoveOrderStatus Status,
+        long? ParentTaskId,
+        DateTime CreatedAt,
+        IReadOnlyList<MoveOrderLinePayload> Lines);
+
+    private sealed record TransferTaskPayload(
+        long Id,
+        string TaskNo,
+        TransferTaskType Type,
+        int Priority,
+        TransferTaskStatus Status,
+        string SourceCode,
+        string TargetCode,
+        string? OrderNo,
+        long? ParentTaskId,
+        int RerouteCount,
+        bool WaitingForClearance,
+        string? ErrorCode,
+        DateTime CreatedAt,
+        DateTime? StartedAt,
+        DateTime? FinishedAt);
+
+    private sealed record TaskStepPayload(
+        long Id,
+        long TransferTaskId,
+        string DeviceId,
+        string Command,
+        string ArgsJson,
+        int SegmentIndex,
+        string? ResourceKey,
+        int? FromRow,
+        int? FromColumn,
+        int? FromLayer,
+        int? ToRow,
+        int? ToColumn,
+        int? ToLayer,
+        TaskStepStatus Status,
+        string? ErrorCode,
+        DateTime CreatedAt,
+        DateTime? StartedAt,
+        DateTime? FinishedAt);
+
+    private sealed record TaskEventPayload(
+        long Id,
+        long TransferTaskId,
+        TaskEventType Type,
+        string Detail,
+        DateTime OccurredAt);
+
+    private static LayoutDraft CreateValidDraft()
+    {
+        var cells = new List<LayoutCellDraft>();
+        for (var layer = 1; layer <= 2; layer++)
+        {
+            cells.Add(new LayoutCellDraft(layer, 1, 1, GridCellKind.HoistAccess, GridDirection.East | GridDirection.South));
+            cells.Add(new LayoutCellDraft(layer, 1, 2, GridCellKind.Aisle, GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new LayoutCellDraft(layer, 1, 3, GridCellKind.ChargingStation, GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new LayoutCellDraft(layer, 1, 4, GridCellKind.HoistAccess, GridDirection.South | GridDirection.West));
+
+            cells.Add(new LayoutCellDraft(layer, 2, 1, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South));
+            cells.Add(new LayoutCellDraft(layer, 2, 2, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new LayoutCellDraft(layer, 2, 3, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new LayoutCellDraft(layer, 2, 4, GridCellKind.Location, GridDirection.North | GridDirection.South | GridDirection.West));
+
+            cells.Add(new LayoutCellDraft(layer, 3, 1, GridCellKind.Aisle, GridDirection.North | GridDirection.East));
+            cells.Add(new LayoutCellDraft(layer, 3, 2, GridCellKind.Aisle, GridDirection.North | GridDirection.East | GridDirection.West));
+            cells.Add(new LayoutCellDraft(layer, 3, 3, GridCellKind.Buffer, GridDirection.North | GridDirection.East | GridDirection.West));
+            cells.Add(new LayoutCellDraft(layer, 3, 4, GridCellKind.Buffer, GridDirection.North | GridDirection.West));
+        }
+
+        var devices = new List<LayoutDeviceDraft>
+        {
+            new("SHUTTLE-01", DeviceKind.Shuttle, 5101, 1, 2, 1, 85),
+            new("CONVEYOR-01", DeviceKind.Conveyor, 5201, 1, 1, 1, null),
+            new("LIFT-01", DeviceKind.Lift, 5301, 1, 1, 1, null),
+            new("LIFT-02", DeviceKind.Lift, 5302, 1, 4, 1, null),
+        };
+
+        return new LayoutDraft("主仓库", 3, 4, 2, cells, devices);
+    }
+
+    private static async Task<T> ReadDataAsync<T>(HttpResponseMessage response)
+    {
+        var envelope = await response.Content.ReadFromJsonAsync<ApiEnvelope<T>>(WcsWebApiFactory.JsonOptions);
+        Assert.NotNull(envelope);
+        Assert.True(envelope!.Success);
+        Assert.NotNull(envelope.Data);
+        return envelope.Data!;
+    }
+
+    [Fact]
+    public async Task FullWmsWorkflow_InboundMoveOutbound_AndErrorHandling_Succeeds()
+    {
+        using var factory = new WcsWebApiFactory();
+        using var adminClient = await factory.CreateAuthenticatedClientAsync("admin", "Admin@123");
+
+        // 1. Admin 发布布局，创建 Operator 与 Viewer 账号并登录
+        var publishResp = await adminClient.PostAsJsonAsync(
+            "/api/v1/layouts/publish",
+            CreateValidDraft(),
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, publishResp.StatusCode);
+
+        var opUser = $"op_{Guid.NewGuid():N}"[..14];
+        var viewerUser = $"vw_{Guid.NewGuid():N}"[..14];
+
+        var createOpResp = await adminClient.PostAsJsonAsync(
+            "/api/v1/users",
+            new
+            {
+                userName = opUser,
+                password = "Oper@123",
+                displayName = "测试操作员",
+                roles = new[] { AppRoles.Operator },
+            },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, createOpResp.StatusCode);
+
+        var createViewerResp = await adminClient.PostAsJsonAsync(
+            "/api/v1/users",
+            new
+            {
+                userName = viewerUser,
+                password = "View@123",
+                displayName = "测试观察员",
+                roles = new[] { AppRoles.Viewer },
+            },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, createViewerResp.StatusCode);
+
+        using var anonClient = factory.CreateClient();
+        using var viewerClient = await factory.CreateAuthenticatedClientAsync(viewerUser, "View@123");
+        using var operatorClient = await factory.CreateAuthenticatedClientAsync(opUser, "Oper@123");
+
+        // 匿名访问受保护 WMS/Task 接口返回 401
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonClient.GetAsync("/api/v1/items")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonClient.GetAsync("/api/v1/tasks")).StatusCode);
+
+        // 2. Viewer 尝试创建物料返回 403；Operator 创建与更新物料成功
+        var viewerCreateItemResp = await viewerClient.PostAsJsonAsync(
+            "/api/v1/items",
+            new { sku = "SKU-DENIED", name = "无权创建", specification = "1kg" },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.Forbidden, viewerCreateItemResp.StatusCode);
+
+        var createItemResp = await operatorClient.PostAsJsonAsync(
+            "/api/v1/items",
+            new { sku = "SKU-HTTP-01", name = "控制器测试物料", specification = "500ml*12" },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, createItemResp.StatusCode);
+        var createdItem = await ReadDataAsync<ItemPayload>(createItemResp);
+        Assert.Equal("SKU-HTTP-01", createdItem.Sku);
+
+        var updateItemResp = await operatorClient.PutAsJsonAsync(
+            $"/api/v1/items/{createdItem.Id}",
+            new { name = "控制器测试物料-已更新", specification = "500ml*24" },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, updateItemResp.StatusCode);
+        var updatedItem = await ReadDataAsync<ItemPayload>(updateItemResp);
+        Assert.Equal("控制器测试物料-已更新", updatedItem.Name);
+
+        var itemsListResp = await viewerClient.GetAsync("/api/v1/items");
+        Assert.Equal(HttpStatusCode.OK, itemsListResp.StatusCode);
+        var itemsList = await ReadDataAsync<List<ItemPayload>>(itemsListResp);
+        Assert.Contains(itemsList, x => x.Id == createdItem.Id && x.Sku == "SKU-HTTP-01");
+
+        // Operator 创建并收货入库单
+        var createInboundResp = await operatorClient.PostAsJsonAsync(
+            "/api/v1/inbound-orders",
+            new
+            {
+                orderNo = (string?)null,
+                lines = new[] { new { itemId = createdItem.Id, quantity = 10 } },
+            },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, createInboundResp.StatusCode);
+        var inboundOrder = await ReadDataAsync<InboundOrderPayload>(createInboundResp);
+        Assert.Equal(InboundOrderStatus.Created, inboundOrder.Status);
+
+        var receiveResp = await operatorClient.PostAsync(
+            $"/api/v1/inbound-orders/{inboundOrder.OrderNo}/receive",
+            content: null);
+        Assert.Equal(HttpStatusCode.OK, receiveResp.StatusCode);
+        var receivingOrder = await ReadDataAsync<InboundOrderPayload>(receiveResp);
+        Assert.Equal(InboundOrderStatus.Receiving, receivingOrder.Status);
+        var allocatedLocId = Assert.Single(receivingOrder.Lines).TargetLocationId;
+        Assert.NotNull(allocatedLocId);
+
+        // 查询 /api/v1/tasks 见到 Inbound Queued 任务，库位状态为 Locked
+        var inboundTasksResp = await viewerClient.GetAsync("/api/v1/tasks?status=Queued&type=Inbound");
+        Assert.Equal(HttpStatusCode.OK, inboundTasksResp.StatusCode);
+        var inboundTasks = await ReadDataAsync<List<TransferTaskPayload>>(inboundTasksResp);
+        var inboundTask = Assert.Single(inboundTasks, t => t.OrderNo == inboundOrder.OrderNo);
+        Assert.Equal(TransferTaskType.Inbound, inboundTask.Type);
+        Assert.Equal(TransferTaskStatus.Queued, inboundTask.Status);
+
+        var taskDetailResp = await viewerClient.GetAsync($"/api/v1/tasks/{inboundTask.TaskNo}");
+        Assert.Equal(HttpStatusCode.OK, taskDetailResp.StatusCode);
+        Assert.Equal(inboundTask.Id, (await ReadDataAsync<TransferTaskPayload>(taskDetailResp)).Id);
+
+        var stepsResp = await viewerClient.GetAsync($"/api/v1/tasks/{inboundTask.Id}/steps");
+        Assert.Equal(HttpStatusCode.OK, stepsResp.StatusCode);
+        _ = await ReadDataAsync<List<TaskStepPayload>>(stepsResp);
+
+        var eventsResp = await viewerClient.GetAsync($"/api/v1/tasks/{inboundTask.Id}/events");
+        Assert.Equal(HttpStatusCode.OK, eventsResp.StatusCode);
+        _ = await ReadDataAsync<List<TaskEventPayload>>(eventsResp);
+
+        var locAfterReceiveResp = await viewerClient.GetAsync($"/api/v1/locations/{allocatedLocId!.Value}");
+        Assert.Equal(HttpStatusCode.OK, locAfterReceiveResp.StatusCode);
+        var locAfterReceive = await ReadDataAsync<LocationPayload>(locAfterReceiveResp);
+        Assert.Equal(LocationStatus.Locked, locAfterReceive.Status);
+
+        // 3. 获取 scoped ITaskCompletionCallback 回调完成入库任务
+        using (var scope = factory.Services.CreateScope())
+        {
+            var callback = scope.ServiceProvider.GetRequiredService<ITaskCompletionCallback>();
+            await callback.OnTaskCompletedAsync(inboundTask.Id);
+        }
+
+        var containersResp = await viewerClient.GetAsync($"/api/v1/inventory/containers?sku={createdItem.Sku}");
+        Assert.Equal(HttpStatusCode.OK, containersResp.StatusCode);
+        var containers = await ReadDataAsync<List<ContainerView>>(containersResp);
+        var container = Assert.Single(containers);
+        Assert.Equal(ContainerStatus.InStock, container.Status);
+        Assert.Equal(allocatedLocId.Value, container.LocationId);
+        Assert.Equal(10, container.Quantity);
+
+        var inboundAfterComplete = await ReadDataAsync<InboundOrderPayload>(
+            await viewerClient.GetAsync($"/api/v1/inbound-orders/{inboundOrder.OrderNo}"));
+        Assert.Equal(InboundOrderStatus.Completed, inboundAfterComplete.Status);
+
+        var txAfterInbound = await ReadDataAsync<List<InventoryTransactionView>>(
+            await viewerClient.GetAsync($"/api/v1/inventory/transactions?containerId={container.Id}&take=50"));
+        Assert.Contains(txAfterInbound, tx => tx.Type == InventoryTransactionType.Inbound && tx.OrderNo == inboundOrder.OrderNo);
+
+        // 6a. 在库位被占用时禁用库位返回 400 ProblemDetails
+        var disableOccupiedResp = await operatorClient.PostAsync(
+            $"/api/v1/locations/{allocatedLocId.Value}/disable",
+            content: null);
+        Assert.Equal(HttpStatusCode.BadRequest, disableOccupiedResp.StatusCode);
+        var disableProblem = await disableOccupiedResp.Content.ReadFromJsonAsync<ProblemDetails>(WcsWebApiFactory.JsonOptions);
+        Assert.Equal(400, disableProblem?.Status);
+
+        // 4. Operator 发起移库单 POST /api/v1/move-orders → 完成后容器移至新库位
+        var freeLocations = await ReadDataAsync<List<LocationPayload>>(
+            await viewerClient.GetAsync("/api/v1/locations?status=Free"));
+        var moveTargetLoc = freeLocations.First(l => l.Id != allocatedLocId.Value);
+
+        var createMoveResp = await operatorClient.PostAsJsonAsync(
+            "/api/v1/move-orders",
+            new { containerId = container.Id, targetLocationId = moveTargetLoc.Id },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, createMoveResp.StatusCode);
+        var moveOrder = await ReadDataAsync<MoveOrderPayload>(createMoveResp);
+        Assert.Equal(MoveOrderStatus.Executing, moveOrder.Status);
+        Assert.Null(moveOrder.ParentTaskId);
+        Assert.Single(moveOrder.Lines);
+
+        var moveTasks = await ReadDataAsync<List<TransferTaskPayload>>(
+            await viewerClient.GetAsync("/api/v1/tasks?status=Queued&type=Move"));
+        var moveTask = Assert.Single(moveTasks, t => t.OrderNo == moveOrder.OrderNo);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var callback = scope.ServiceProvider.GetRequiredService<ITaskCompletionCallback>();
+            await callback.OnTaskCompletedAsync(moveTask.Id);
+        }
+
+        var moveAfterComplete = await ReadDataAsync<MoveOrderPayload>(
+            await viewerClient.GetAsync($"/api/v1/move-orders/{moveOrder.OrderNo}"));
+        Assert.Equal(MoveOrderStatus.Completed, moveAfterComplete.Status);
+
+        var containerAfterMove = await ReadDataAsync<ContainerView>(
+            await viewerClient.GetAsync($"/api/v1/inventory/containers/{container.Id}"));
+        Assert.Equal(moveTargetLoc.Id, containerAfterMove.LocationId);
+
+        var oldLocAfterMove = await ReadDataAsync<LocationPayload>(
+            await viewerClient.GetAsync($"/api/v1/locations/{allocatedLocId.Value}"));
+        Assert.Equal(LocationStatus.Free, oldLocAfterMove.Status);
+
+        // 5. Operator 创建出库单 → 分配 → 开始拣货 → 回调完成 → 验证 Completed & 库位 Free
+        var createOutboundResp = await operatorClient.PostAsJsonAsync(
+            "/api/v1/outbound-orders",
+            new
+            {
+                orderNo = (string?)null,
+                lines = new[] { new { itemId = createdItem.Id, quantity = 10 } },
+            },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, createOutboundResp.StatusCode);
+        var outboundOrder = await ReadDataAsync<OutboundOrderPayload>(createOutboundResp);
+        Assert.Equal(OutboundOrderStatus.Created, outboundOrder.Status);
+
+        var allocateResp = await operatorClient.PostAsync(
+            $"/api/v1/outbound-orders/{outboundOrder.OrderNo}/allocate",
+            content: null);
+        Assert.Equal(HttpStatusCode.OK, allocateResp.StatusCode);
+        var allocatedOutbound = await ReadDataAsync<OutboundOrderPayload>(allocateResp);
+        Assert.Equal(OutboundOrderStatus.Allocated, allocatedOutbound.Status);
+        Assert.Equal(moveTargetLoc.Id, Assert.Single(allocatedOutbound.Lines).SourceLocationId);
+
+        var pickResp = await operatorClient.PostAsync(
+            $"/api/v1/outbound-orders/{outboundOrder.OrderNo}/pick",
+            content: null);
+        Assert.Equal(HttpStatusCode.OK, pickResp.StatusCode);
+        var pickingOutbound = await ReadDataAsync<OutboundOrderPayload>(pickResp);
+        Assert.Equal(OutboundOrderStatus.Picking, pickingOutbound.Status);
+
+        var outboundTasks = await ReadDataAsync<List<TransferTaskPayload>>(
+            await viewerClient.GetAsync("/api/v1/tasks?status=Queued&type=Outbound"));
+        var outboundTask = Assert.Single(outboundTasks, t => t.OrderNo == outboundOrder.OrderNo);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var callback = scope.ServiceProvider.GetRequiredService<ITaskCompletionCallback>();
+            await callback.OnTaskCompletedAsync(outboundTask.Id);
+        }
+
+        var outboundAfterComplete = await ReadDataAsync<OutboundOrderPayload>(
+            await viewerClient.GetAsync($"/api/v1/outbound-orders/{outboundOrder.OrderNo}"));
+        Assert.Equal(OutboundOrderStatus.Completed, outboundAfterComplete.Status);
+
+        var locAfterOutbound = await ReadDataAsync<LocationPayload>(
+            await viewerClient.GetAsync($"/api/v1/locations/{moveTargetLoc.Id}"));
+        Assert.Equal(LocationStatus.Free, locAfterOutbound.Status);
+
+        var allTx = await ReadDataAsync<List<InventoryTransactionView>>(
+            await viewerClient.GetAsync("/api/v1/inventory/transactions?take=50"));
+        Assert.Contains(allTx, tx => tx.Type == InventoryTransactionType.Outbound && tx.OrderNo == outboundOrder.OrderNo);
+
+        // 6b. 查询不存在订单号与任务返回 404 ProblemDetails，非法 take 返回 400 ProblemDetails
+        var missingInboundResp = await viewerClient.GetAsync("/api/v1/inbound-orders/IN-NOT-EXISTS");
+        Assert.Equal(HttpStatusCode.NotFound, missingInboundResp.StatusCode);
+        Assert.Equal(404, (await missingInboundResp.Content.ReadFromJsonAsync<ProblemDetails>(WcsWebApiFactory.JsonOptions))?.Status);
+
+        var missingOutboundResp = await viewerClient.GetAsync("/api/v1/outbound-orders/OUT-NOT-EXISTS");
+        Assert.Equal(HttpStatusCode.NotFound, missingOutboundResp.StatusCode);
+
+        var missingMoveResp = await viewerClient.GetAsync("/api/v1/move-orders/MOV-NOT-EXISTS");
+        Assert.Equal(HttpStatusCode.NotFound, missingMoveResp.StatusCode);
+
+        var missingTaskResp = await viewerClient.GetAsync("/api/v1/tasks/TSK-NOT-EXISTS");
+        Assert.Equal(HttpStatusCode.NotFound, missingTaskResp.StatusCode);
+
+        var missingStepsResp = await viewerClient.GetAsync("/api/v1/tasks/999999/steps");
+        Assert.Equal(HttpStatusCode.NotFound, missingStepsResp.StatusCode);
+
+        var invalidTakeResp = await viewerClient.GetAsync("/api/v1/tasks?take=0");
+        Assert.Equal(HttpStatusCode.BadRequest, invalidTakeResp.StatusCode);
+        Assert.Equal(400, (await invalidTakeResp.Content.ReadFromJsonAsync<ProblemDetails>(WcsWebApiFactory.JsonOptions))?.Status);
+    }
+
+    [Fact]
+    public async Task LocationToggle_AndOrderCancel_WorkThroughHttpEndpoints()
+    {
+        using var factory = new WcsWebApiFactory();
+        using var adminClient = await factory.CreateAuthenticatedClientAsync("admin", "Admin@123");
+
+        var publishResp = await adminClient.PostAsJsonAsync(
+            "/api/v1/layouts/publish",
+            CreateValidDraft(),
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, publishResp.StatusCode);
+
+        var opUser = $"op_{Guid.NewGuid():N}"[..14];
+        await factory.SeedUserAsync(opUser, "Oper@123", AppRoles.Operator);
+        using var operatorClient = await factory.CreateAuthenticatedClientAsync(opUser, "Oper@123");
+
+        // 启禁用空闲库位
+        var locations = await ReadDataAsync<List<LocationPayload>>(
+            await operatorClient.GetAsync("/api/v1/locations?layer=1"));
+        var targetLoc = locations.First();
+
+        var disabledLoc = await ReadDataAsync<LocationPayload>(
+            await operatorClient.PostAsync($"/api/v1/locations/{targetLoc.Id}/disable", content: null));
+        Assert.Equal(LocationStatus.Disabled, disabledLoc.Status);
+
+        var enabledLoc = await ReadDataAsync<LocationPayload>(
+            await operatorClient.PostAsync($"/api/v1/locations/{targetLoc.Id}/enable", content: null));
+        Assert.Equal(LocationStatus.Free, enabledLoc.Status);
+
+        // 创建物料并测试入库单/出库单取消与列表查询
+        var item = await ReadDataAsync<ItemPayload>(
+            await operatorClient.PostAsJsonAsync(
+                "/api/v1/items",
+                new { sku = "SKU-CANCEL-01", name = "取消测试物料" },
+                WcsWebApiFactory.JsonOptions));
+
+        var inbound = await ReadDataAsync<InboundOrderPayload>(
+            await operatorClient.PostAsJsonAsync(
+                "/api/v1/inbound-orders",
+                new { orderNo = (string?)null, lines = new[] { new { itemId = item.Id, quantity = 5 } } },
+                WcsWebApiFactory.JsonOptions));
+
+        var cancelledInbound = await ReadDataAsync<InboundOrderPayload>(
+            await operatorClient.PostAsync($"/api/v1/inbound-orders/{inbound.OrderNo}/cancel", content: null));
+        Assert.Equal(InboundOrderStatus.Cancelled, cancelledInbound.Status);
+
+        var inboundList = await ReadDataAsync<List<InboundOrderPayload>>(
+            await operatorClient.GetAsync("/api/v1/inbound-orders?status=Cancelled"));
+        Assert.Contains(inboundList, o => o.OrderNo == inbound.OrderNo);
+
+        var outbound = await ReadDataAsync<OutboundOrderPayload>(
+            await operatorClient.PostAsJsonAsync(
+                "/api/v1/outbound-orders",
+                new { orderNo = (string?)null, lines = new[] { new { itemId = item.Id, quantity = 5 } } },
+                WcsWebApiFactory.JsonOptions));
+
+        var cancelledOutbound = await ReadDataAsync<OutboundOrderPayload>(
+            await operatorClient.PostAsync($"/api/v1/outbound-orders/{outbound.OrderNo}/cancel", content: null));
+        Assert.Equal(OutboundOrderStatus.Cancelled, cancelledOutbound.Status);
+
+        var outboundList = await ReadDataAsync<List<OutboundOrderPayload>>(
+            await operatorClient.GetAsync("/api/v1/outbound-orders?status=Cancelled"));
+        Assert.Contains(outboundList, o => o.OrderNo == outbound.OrderNo);
+
+        var moveOrdersList = await ReadDataAsync<List<MoveOrderPayload>>(
+            await operatorClient.GetAsync("/api/v1/move-orders"));
+        Assert.Empty(moveOrdersList);
+    }
+}

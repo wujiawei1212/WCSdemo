@@ -1,0 +1,168 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using WcsDemo.Domain.Common;
+using WcsDemo.Domain.Wcs;
+using WcsDemo.Domain.Wcs.Repositories;
+using WcsDemoWebApi.Auth;
+using WcsDemoWebApi.Common;
+
+namespace WcsDemoWebApi.Controllers;
+
+/// <summary>WCS 搬运任务、步骤与事件只读查询接口。</summary>
+[ApiController]
+[Route("api/v1/tasks")]
+[Authorize(Policy = AuthPolicies.ViewerOrAbove)]
+public sealed class TasksController(
+    ITransferTaskRepository transferTasks,
+    ITaskStepRepository taskSteps,
+    ITaskEventRepository taskEvents) : ControllerBase
+{
+    /// <summary>搬运任务响应视图。</summary>
+    public sealed record TransferTaskResponse(
+        long Id,
+        string TaskNo,
+        TransferTaskType Type,
+        int Priority,
+        TransferTaskStatus Status,
+        string SourceCode,
+        string TargetCode,
+        string? OrderNo,
+        long? ParentTaskId,
+        int RerouteCount,
+        bool WaitingForClearance,
+        string? ErrorCode,
+        DateTime CreatedAt,
+        DateTime? StartedAt,
+        DateTime? FinishedAt);
+
+    /// <summary>任务步骤响应视图。</summary>
+    public sealed record TaskStepResponse(
+        long Id,
+        long TransferTaskId,
+        string DeviceId,
+        string Command,
+        string ArgsJson,
+        int SegmentIndex,
+        string? ResourceKey,
+        int? FromRow,
+        int? FromColumn,
+        int? FromLayer,
+        int? ToRow,
+        int? ToColumn,
+        int? ToLayer,
+        TaskStepStatus Status,
+        string? ErrorCode,
+        DateTime CreatedAt,
+        DateTime? StartedAt,
+        DateTime? FinishedAt);
+
+    /// <summary>任务事件响应视图。</summary>
+    public sealed record TaskEventResponse(
+        long Id,
+        long TransferTaskId,
+        TaskEventType Type,
+        string Detail,
+        DateTime OccurredAt);
+
+    /// <summary>按状态与任务类型查询搬运任务列表。</summary>
+    [HttpGet]
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<TransferTaskResponse>>>> List(
+        [FromQuery] TransferTaskStatus? status = null,
+        [FromQuery] TransferTaskType? type = null,
+        [FromQuery] int take = 200,
+        CancellationToken cancellationToken = default)
+    {
+        if (take <= 0)
+            throw new DomainException("查询条数必须大于 0");
+
+        var tasks = await transferTasks.ListAllAsync(status, type, take, cancellationToken);
+        var result = tasks.Select(ToTaskResponse).ToArray();
+        return Ok(ApiResponse<IReadOnlyList<TransferTaskResponse>>.Ok(result));
+    }
+
+    /// <summary>按任务号查询搬运任务详情。</summary>
+    [HttpGet("{taskNo}")]
+    public async Task<ActionResult<ApiResponse<TransferTaskResponse>>> GetByNo(
+        string taskNo,
+        CancellationToken cancellationToken)
+    {
+        var task = await transferTasks.GetByNoAsync(taskNo, cancellationToken)
+            ?? throw new KeyNotFoundException($"搬运任务 {taskNo} 不存在");
+        return Ok(ApiResponse<TransferTaskResponse>.Ok(ToTaskResponse(task)));
+    }
+
+    /// <summary>按任务主键查询任务步骤列表。</summary>
+    [HttpGet("{id:long}/steps")]
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<TaskStepResponse>>>> ListSteps(
+        long id,
+        CancellationToken cancellationToken)
+    {
+        _ = await transferTasks.GetByIdAsync(id, cancellationToken)
+            ?? throw new KeyNotFoundException($"搬运任务 {id} 不存在");
+
+        var steps = await taskSteps.ListByTaskAsync(id, cancellationToken);
+        var result = steps.Select(ToStepResponse).ToArray();
+        return Ok(ApiResponse<IReadOnlyList<TaskStepResponse>>.Ok(result));
+    }
+
+    /// <summary>按任务主键查询任务事件时间线。</summary>
+    [HttpGet("{id:long}/events")]
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<TaskEventResponse>>>> ListEvents(
+        long id,
+        CancellationToken cancellationToken)
+    {
+        _ = await transferTasks.GetByIdAsync(id, cancellationToken)
+            ?? throw new KeyNotFoundException($"搬运任务 {id} 不存在");
+
+        var events = await taskEvents.ListByTaskAsync(id, cancellationToken);
+        var result = events.Select(ToEventResponse).ToArray();
+        return Ok(ApiResponse<IReadOnlyList<TaskEventResponse>>.Ok(result));
+    }
+
+    private static TransferTaskResponse ToTaskResponse(TransferTask task) =>
+        new(
+            task.Id,
+            task.TaskNo,
+            task.Type,
+            task.Priority,
+            task.Status,
+            task.SourceCode,
+            task.TargetCode,
+            task.OrderNo,
+            task.ParentTaskId,
+            task.RerouteCount,
+            task.WaitingForClearance,
+            task.ErrorCode,
+            task.CreatedAt,
+            task.StartedAt,
+            task.FinishedAt);
+
+    private static TaskStepResponse ToStepResponse(TaskStep step) =>
+        new(
+            step.Id,
+            step.TransferTaskId,
+            step.DeviceId,
+            step.Command,
+            step.ArgsJson,
+            step.SegmentIndex,
+            step.ResourceKey,
+            step.FromRow,
+            step.FromColumn,
+            step.FromLayer,
+            step.ToRow,
+            step.ToColumn,
+            step.ToLayer,
+            step.Status,
+            step.ErrorCode,
+            step.CreatedAt,
+            step.StartedAt,
+            step.FinishedAt);
+
+    private static TaskEventResponse ToEventResponse(TaskEvent taskEvent) =>
+        new(
+            taskEvent.Id,
+            taskEvent.TransferTaskId,
+            taskEvent.Type,
+            taskEvent.Detail,
+            taskEvent.OccurredAt);
+}
