@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useLayoutStore } from '@/stores/layout'
-import type { GridCellKind } from '@/types/layout'
+import type { GridCellKind, LayoutDeviceModel } from '@/types/layout'
 import { DIRECTION_LIST, formatLocationCode } from '@/utils/connectivityCodec'
 
 defineProps<{
@@ -49,25 +49,37 @@ const warehouseNameDraft = ref('')
 const batteryDraft = ref(100)
 
 watch(
-  () => selectedStation.value?.code,
-  (val) => {
-    stationCodeDraft.value = val ?? ''
+  () =>
+    [
+      selectedStation.value
+        ? `${selectedStation.value.layer}:${selectedStation.value.row}:${selectedStation.value.column}`
+        : '',
+      selectedStation.value?.code ?? '',
+    ] as const,
+  ([, code]) => {
+    stationCodeDraft.value = code
   },
   { immediate: true },
 )
 
 watch(
-  () => selectedBuffer.value?.code,
-  (val) => {
-    bufferCodeDraft.value = val ?? ''
+  () =>
+    [
+      selectedBuffer.value
+        ? `${selectedBuffer.value.layer}:${selectedBuffer.value.row}:${selectedBuffer.value.column}`
+        : '',
+      selectedBuffer.value?.code ?? '',
+    ] as const,
+  ([, code]) => {
+    bufferCodeDraft.value = code
   },
   { immediate: true },
 )
 
 watch(
-  () => store.selectedDeviceModel?.deviceId,
-  (val) => {
-    deviceIdDraft.value = val ?? ''
+  () => [store.selectedDeviceId ?? '', store.selectedDeviceModel?.deviceId ?? ''] as const,
+  ([, deviceId]) => {
+    deviceIdDraft.value = deviceId
   },
   { immediate: true },
 )
@@ -81,12 +93,49 @@ watch(
 )
 
 watch(
-  () => store.selectedDeviceModel?.initialBattery,
-  (val) => {
-    batteryDraft.value = val ?? 100
+  () => [store.selectedDeviceId ?? '', store.selectedDeviceModel?.initialBattery ?? 100] as const,
+  ([, battery]) => {
+    batteryDraft.value = battery
   },
   { immediate: true },
 )
+
+function commitCellKind(val: GridCellKind): void {
+  const cell = store.selectedCellModel
+  if (!cell) return
+  store.paintCell(cell.layer, cell.row, cell.column, val)
+}
+
+function commitBufferCapacity(val: number | undefined): void {
+  const buf = selectedBuffer.value
+  if (!buf || typeof val !== 'number' || Number.isNaN(val) || val < 1) return
+  store.updateBufferMeta(buf.layer, buf.row, buf.column, { capacity: val })
+}
+
+function commitDevicePatch(
+  patchFor: (val: number) => Partial<Pick<LayoutDeviceModel, 'port' | 'row' | 'column' | 'layer'>>,
+  val: number | undefined,
+): void {
+  const dev = store.selectedDeviceModel
+  if (!dev || typeof val !== 'number' || Number.isNaN(val) || val < 1) return
+  store.updateDevice(dev.deviceId, patchFor(val))
+}
+
+function commitDevicePort(val: number | undefined): void {
+  commitDevicePatch((port) => ({ port }), val)
+}
+
+function commitDeviceRow(val: number | undefined): void {
+  commitDevicePatch((row) => ({ row }), val)
+}
+
+function commitDeviceColumn(val: number | undefined): void {
+  commitDevicePatch((column) => ({ column }), val)
+}
+
+function commitDeviceLayer(val: number | undefined): void {
+  commitDevicePatch((layer) => ({ layer }), val)
+}
 
 function commitStationCode(val: string | number): void {
   const station = selectedStation.value
@@ -178,15 +227,7 @@ function toggleDir(flag: number): void {
             :model-value="store.selectedCellModel.kind"
             :disabled="readOnly"
             style="width: 100%"
-            @update:model-value="
-              (val: GridCellKind) =>
-                store.paintCell(
-                  store.selectedCellModel!.layer,
-                  store.selectedCellModel!.row,
-                  store.selectedCellModel!.column,
-                  val,
-                )
-            "
+            @update:model-value="commitCellKind"
           >
             <el-option v-for="opt in cellKindOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
@@ -231,16 +272,7 @@ function toggleDir(flag: number): void {
               :min="1"
               :max="10"
               style="width: 100%"
-              @change="
-                (val: number | undefined) =>
-                  val &&
-                  store.updateBufferMeta(
-                    selectedBuffer!.layer,
-                    selectedBuffer!.row,
-                    selectedBuffer!.column,
-                    { capacity: val },
-                  )
-              "
+              @change="commitBufferCapacity"
             />
           </el-form-item>
         </template>
@@ -270,10 +302,7 @@ function toggleDir(flag: number): void {
             :min="1"
             :max="65535"
             style="width: 100%"
-            @change="
-              (val: number | undefined) =>
-                val && store.updateDevice(store.selectedDeviceModel!.deviceId, { port: val })
-            "
+            @change="commitDevicePort"
           />
         </el-form-item>
 
@@ -286,10 +315,7 @@ function toggleDir(flag: number): void {
               :max="store.draft.rows"
               controls-position="right"
               style="width: 100%"
-              @change="
-                (val: number | undefined) =>
-                  val && store.updateDevice(store.selectedDeviceModel!.deviceId, { row: val })
-              "
+              @change="commitDeviceRow"
             />
           </el-form-item>
           <el-form-item label="列 (Col)">
@@ -300,10 +326,7 @@ function toggleDir(flag: number): void {
               :max="store.draft.columns"
               controls-position="right"
               style="width: 100%"
-              @change="
-                (val: number | undefined) =>
-                  val && store.updateDevice(store.selectedDeviceModel!.deviceId, { column: val })
-              "
+              @change="commitDeviceColumn"
             />
           </el-form-item>
         </div>
@@ -315,10 +338,7 @@ function toggleDir(flag: number): void {
             :min="1"
             :max="store.draft.layers"
             style="width: 100%"
-            @change="
-              (val: number | undefined) =>
-                val && store.updateDevice(store.selectedDeviceModel!.deviceId, { layer: val })
-            "
+            @change="commitDeviceLayer"
           />
         </el-form-item>
 

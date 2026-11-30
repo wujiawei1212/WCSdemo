@@ -21,7 +21,7 @@ configureHttpAuth({
   getToken: () => authStore.token,
   onUnauthorized: () => {
     authStore.logout()
-    if (router.currentRoute.value.name !== 'Login') {
+    if (router.currentRoute.value.matched.length > 0 && router.currentRoute.value.name !== 'Login') {
       void router.push({
         name: 'Login',
         query: { redirect: router.currentRoute.value.fullPath },

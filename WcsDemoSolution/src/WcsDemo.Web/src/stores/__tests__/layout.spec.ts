@@ -108,4 +108,44 @@ describe('useLayoutStore 建模器状态与操作', () => {
     expect(store.currentPublishedVersion).toBe(4)
     expect(store.dirty).toBe(false)
   })
+
+  it('撤销缩减层数或移除设备时自动裁剪 activeLayer 并清理越界选中态，重做可恢复', () => {
+    const store = useLayoutStore()
+    store.initFromTemplate({ rows: 3, columns: 4, layers: 2 })
+
+    store.resizeWarehouse(3, 4, 3)
+    store.activeLayer = 3
+    store.selectCell({ layer: 3, row: 1, column: 1 })
+    expect(store.selectedCell).toEqual({ layer: 3, row: 1, column: 1 })
+
+    store.undo()
+    expect(store.draft.layers).toBe(2)
+    expect(store.activeLayer).toBe(2)
+    expect(store.activeLayerCells.length).toBeGreaterThan(0)
+    expect(store.selectedCell).toBeNull()
+
+    store.redo()
+    expect(store.draft.layers).toBe(3)
+    expect(store.activeLayer).toBe(2)
+    expect(store.activeLayerCells.length).toBeGreaterThan(0)
+
+    const added = store.addDevice('Shuttle', 3, 2, 2)
+    expect(store.selectedDeviceId).toBe(added.deviceId)
+    store.undo()
+    expect(store.selectedDeviceId).toBeNull()
+  })
+
+  it('loadCurrentLayout 命中 404 回退模板时同步清空已有选中态', async () => {
+    vi.mocked(layoutsApi.getCurrentLayoutApi).mockRejectedValue(new ApiError(404, '仓库尚未发布有效布局'))
+
+    const store = useLayoutStore()
+    store.initFromTemplate({ rows: 3, columns: 4, layers: 2 })
+    store.selectCell({ layer: 2, row: 1, column: 1 })
+    expect(store.selectedCell).not.toBeNull()
+
+    await store.loadCurrentLayout()
+    expect(store.selectedCell).toBeNull()
+    expect(store.selectedDeviceId).toBeNull()
+    expect(store.activeLayer).toBe(1)
+  })
 })

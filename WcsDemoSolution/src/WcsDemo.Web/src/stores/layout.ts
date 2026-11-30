@@ -196,12 +196,7 @@ export const useLayoutStore = defineStore('layout', () => {
   function syncNeighborsForCell(cell: LayoutCellModel): void {
     if (!autoSyncSymmetry.value) return
     for (const dir of DIRECTION_LIST) {
-      const neighbor = draft.value.cells.find(
-        (c) =>
-          c.layer === cell.layer &&
-          c.row === cell.row + dir.dRow &&
-          c.column === cell.column + dir.dCol,
-      )
+      const neighbor = getCell(cell.layer, cell.row + dir.dRow, cell.column + dir.dCol)
       if (!neighbor) continue
       const enabled = (cell.connectivity & dir.flag) !== 0
       if (enabled) {
@@ -292,7 +287,7 @@ export const useLayoutStore = defineStore('layout', () => {
     pushHistory()
     for (let r = minR; r <= maxR; r++) {
       for (let c = minC; c <= maxC; c++) {
-        const cell = draft.value.cells.find((x) => x.layer === layer && x.row === r && x.column === c)
+        const cell = getCell(layer, r, c)
         if (cell) {
           applyCellKindInternal(cell, kind, true)
         }
@@ -534,9 +529,7 @@ export const useLayoutStore = defineStore('layout', () => {
     for (let layer = 1; layer <= draft.value.layers; layer++) {
       if (layer === sourceLayer) continue
       for (const src of sourceCells) {
-        const target = draft.value.cells.find(
-          (c) => c.layer === layer && c.row === src.row && c.column === src.column,
-        )
+        const target = getCell(layer, src.row, src.column)
         if (target) {
           target.kind = src.kind
           target.connectivity = src.connectivity
@@ -546,11 +539,35 @@ export const useLayoutStore = defineStore('layout', () => {
     syncSpecialMetadata()
   }
 
+  function sanitizeViewStateAfterRestore(): void {
+    activeLayer.value = Math.max(1, Math.min(activeLayer.value, draft.value.layers))
+    if (selectedCell.value) {
+      const { layer, row, column } = selectedCell.value
+      if (
+        layer < 1 ||
+        layer > draft.value.layers ||
+        row < 1 ||
+        row > draft.value.rows ||
+        column < 1 ||
+        column > draft.value.columns
+      ) {
+        selectedCell.value = null
+      }
+    }
+    if (
+      selectedDeviceId.value &&
+      !draft.value.devices.some((d) => d.deviceId === selectedDeviceId.value)
+    ) {
+      selectedDeviceId.value = null
+    }
+  }
+
   function undo(): void {
     const prev = undoStack.value.pop()
     if (!prev) return
     redoStack.value.push(cloneDraft(draft.value))
     draft.value = prev
+    sanitizeViewStateAfterRestore()
     dirty.value = true
   }
 
@@ -559,6 +576,7 @@ export const useLayoutStore = defineStore('layout', () => {
     if (!next) return
     undoStack.value.push(cloneDraft(draft.value))
     draft.value = next
+    sanitizeViewStateAfterRestore()
     dirty.value = true
   }
 
@@ -587,6 +605,8 @@ export const useLayoutStore = defineStore('layout', () => {
         publishedAt.value = null
         isEmptyServerLayout.value = true
         activeLayer.value = 1
+        selectedCell.value = null
+        selectedDeviceId.value = null
         dirty.value = false
         resetHistory()
         versions.value = []

@@ -128,4 +128,42 @@ describe('RBAC 路由守卫', () => {
     expect(router.currentRoute.value.name).toBe('Login')
     expect(router.currentRoute.value.query.redirect).toBe('/system/users')
   })
+
+  it('冷刷新访问 /system/users 触发 401 且 onUnauthorized 仅在已匹配路由时跳转，不覆盖深链 redirect', async () => {
+    localStorage.setItem(
+      AUTH_STORAGE_KEY,
+      JSON.stringify({
+        token: 'revoked-jwt',
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        user: { id: '1', userName: 'admin', displayName: '管理员', isActive: true, roles: ['Admin'] },
+      }),
+    )
+
+    const store = useAuthStore()
+    const router = makeRouter()
+    const pushSpy = vi.spyOn(router, 'push')
+
+    const onUnauthorized = () => {
+      store.logout()
+      if (router.currentRoute.value.matched.length > 0 && router.currentRoute.value.name !== 'Login') {
+        void router.push({
+          name: 'Login',
+          query: { redirect: router.currentRoute.value.fullPath },
+        })
+      }
+    }
+
+    vi.mocked(authApi.getCurrentUserApi).mockImplementation(async () => {
+      onUnauthorized()
+      throw new Error('401')
+    })
+
+    await router.push('/system/users')
+
+    expect(pushSpy).toHaveBeenCalledTimes(1)
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.name).toBe('Login')
+    expect(router.currentRoute.value.query.redirect).toBe('/system/users')
+    expect(router.currentRoute.value.query.redirect).not.toBe('/')
+  })
 })

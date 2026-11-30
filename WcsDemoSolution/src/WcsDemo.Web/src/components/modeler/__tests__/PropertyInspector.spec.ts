@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import ElementPlus, { ElSlider } from 'element-plus'
+import ElementPlus, { ElInputNumber, ElSelect, ElSlider } from 'element-plus'
 import PropertyInspector from '@/components/modeler/PropertyInspector.vue'
 import { useLayoutStore } from '@/stores/layout'
 
@@ -98,5 +98,95 @@ describe('PropertyInspector 属性面板', () => {
 
     expect(slider.props('modelValue')).toBe(45)
     expect(store.selectedDeviceModel?.initialBattery).toBe(45)
+  })
+
+  it('通过 ElInputNumber 修改设备端口与缓冲位容量时更新 store', async () => {
+    const store = useLayoutStore()
+    store.initFromTemplate()
+    store.selectDevice('SHUTTLE-01')
+
+    const devWrapper = mount(PropertyInspector, {
+      props: { readOnly: false },
+      global: { plugins: [ElementPlus] },
+    })
+
+    const devNumbers = devWrapper.findAllComponents(ElInputNumber)
+    expect(devNumbers.length).toBeGreaterThanOrEqual(4)
+    devNumbers[0].vm.$emit('change', 5400, 5301)
+    await nextTick()
+    expect(store.selectedDeviceModel?.port).toBe(5400)
+
+    store.paintCell(1, 2, 2, 'Buffer')
+    store.selectCell({ layer: 1, row: 2, column: 2 })
+    const bufWrapper = mount(PropertyInspector, {
+      props: { readOnly: false },
+      global: { plugins: [ElementPlus] },
+    })
+
+    const bufNumber = bufWrapper.getComponent(ElInputNumber)
+    bufNumber.vm.$emit('change', 4, 1)
+    await nextTick()
+    const buf = store.draft.buffers.find((b) => b.layer === 1 && b.row === 2 && b.column === 2)
+    expect(buf?.capacity).toBe(4)
+  })
+
+  it('在 change / update:modelValue 触发前清空选中项不会抛出 TypeError', () => {
+    const store = useLayoutStore()
+    store.initFromTemplate()
+    store.selectDevice('SHUTTLE-01')
+
+    const devWrapper = mount(PropertyInspector, {
+      props: { readOnly: false },
+      global: { plugins: [ElementPlus] },
+    })
+    const devNumbers = devWrapper.findAllComponents(ElInputNumber)
+
+    store.selectDevice(null)
+    expect(() => {
+      devNumbers[0].vm.$emit('change', 5401, 5301)
+      devNumbers[1].vm.$emit('change', 2, 1)
+      devNumbers[2].vm.$emit('change', 2, 1)
+      devNumbers[3].vm.$emit('change', 2, 1)
+    }).not.toThrow()
+
+    store.paintCell(1, 2, 2, 'Buffer')
+    store.selectCell({ layer: 1, row: 2, column: 2 })
+
+    const cellWrapper = mount(PropertyInspector, {
+      props: { readOnly: false },
+      global: { plugins: [ElementPlus] },
+    })
+    const kindSelect = cellWrapper.getComponent(ElSelect)
+    const bufCapacityInput = cellWrapper.getComponent(ElInputNumber)
+
+    store.selectCell(null)
+    expect(() => {
+      kindSelect.vm.$emit('update:modelValue', 'Aisle')
+      bufCapacityInput.vm.$emit('change', 3, 1)
+    }).not.toThrow()
+  })
+
+  it('切换至相同初始电量的另一台穿梭车时重置未提交的电量草稿', async () => {
+    const store = useLayoutStore()
+    store.initFromTemplate({ rows: 3, columns: 4, layers: 2 })
+    const shuttle2 = store.addDevice('Shuttle', 1, 2, 2)
+    const s1 = store.draft.devices.find((d) => d.deviceId === 'SHUTTLE-01')!
+    store.updateDevice(s1.deviceId, { initialBattery: 85 })
+    store.updateDevice(shuttle2.deviceId, { initialBattery: 85 })
+    store.selectDevice(s1.deviceId)
+
+    const wrapper = mount(PropertyInspector, {
+      props: { readOnly: false },
+      global: { plugins: [ElementPlus] },
+    })
+
+    const slider = wrapper.getComponent(ElSlider)
+    slider.vm.$emit('update:modelValue', 20)
+    await nextTick()
+    expect(slider.props('modelValue')).toBe(20)
+
+    store.selectDevice(shuttle2.deviceId)
+    await nextTick()
+    expect(slider.props('modelValue')).toBe(85)
   })
 })
