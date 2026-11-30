@@ -40,12 +40,14 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
     private readonly Dictionary<long, TaskExecutionContext> _activeTasks = new();
     private readonly HashSet<string> _notifiedLowBatteryTasks = new(StringComparer.Ordinal);
     private readonly HashSet<string> _notifiedStandbyUnavailable = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _snapshotFlushGate = new(1, 1);
 
     private volatile WcsGridTopology? _topology;
     private bool _initialized;
     private int _activeTaskCount;
     private bool _recoveryPending;
     private bool _reloadRequested;
+    private bool _finalFlushDone;
     private DateTimeOffset _lastLayoutCheckAt;
     private DateTimeOffset _topologyLoadedAt;
     private DateTimeOffset _lastSnapshotFlushAt;
@@ -163,7 +165,20 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         await base.StopAsync(cancellationToken);
-        await FlushDirtySnapshotsAsync(forceAll: true, cancellationToken);
+
+        await _snapshotFlushGate.WaitAsync(cancellationToken);
+        try
+        {
+            if (_finalFlushDone)
+                return;
+
+            await FlushDirtySnapshotsCoreAsync(forceAll: true, cancellationToken);
+            _finalFlushDone = true;
+        }
+        finally
+        {
+            _snapshotFlushGate.Release();
+        }
     }
 
     private async Task DrainEventsAsync(CancellationToken ct)
@@ -1519,6 +1534,26 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
     }
 
     private async Task FlushDirtySnapshotsAsync(bool forceAll, CancellationToken ct)
+    {
+        var now = _timeProvider.GetUtcNow();
+        if (!forceAll && now - _lastSnapshotFlushAt < TimeSpan.FromSeconds(Math.Max(1, _options.SnapshotFlushIntervalSeconds)))
+            return;
+
+        await _snapshotFlushGate.WaitAsync(ct);
+        try
+        {
+            if (_finalFlushDone)
+                return;
+
+            await FlushDirtySnapshotsCoreAsync(forceAll, ct);
+        }
+        finally
+        {
+            _snapshotFlushGate.Release();
+        }
+    }
+
+    private async Task FlushDirtySnapshotsCoreAsync(bool forceAll, CancellationToken ct)
     {
         var now = _timeProvider.GetUtcNow();
         if (!forceAll && now - _lastSnapshotFlushAt < TimeSpan.FromSeconds(Math.Max(1, _options.SnapshotFlushIntervalSeconds)))
