@@ -9,6 +9,7 @@ import router from './router'
 import { configureHttpAuth } from './api/http'
 import { disconnectRealtime } from './composables/useRealtime'
 import { useAuthStore } from './stores/auth'
+import { useDeviceStore } from './stores/devices'
 
 const app = createApp(App)
 const pinia = createPinia()
@@ -22,6 +23,7 @@ configureHttpAuth({
   getToken: () => authStore.token,
   onUnauthorized: () => {
     authStore.logout()
+    useDeviceStore(pinia).reset()
     void disconnectRealtime()
     if (router.currentRoute.value.matched.length > 0 && router.currentRoute.value.name !== 'Login') {
       void router.push({

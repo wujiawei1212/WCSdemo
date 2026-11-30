@@ -1,12 +1,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { ref } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import ElementPlus from 'element-plus'
 import LiveMonitorView from '@/views/LiveMonitorView.vue'
+import WarehouseCanvas from '@/components/warehouse-canvas/WarehouseCanvas.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useDeviceStore } from '@/stores/devices'
 import { createStarterLayout } from '@/utils/layoutTemplates'
 import { ApiError } from '@/types/api'
+import type { RealtimeStatus } from '@/composables/useRealtime'
 import * as layoutsApi from '@/api/layouts'
 import * as locationsApi from '@/api/locations'
 import * as inventoryApi from '@/api/inventory'
@@ -15,7 +19,10 @@ import * as settingsApi from '@/api/settings'
 
 const realtimeHandlers = new Map<string, Set<(payload: unknown) => void>>()
 const unsubscribeSpy = vi.fn()
-const connectMock = vi.fn().mockResolvedValue(undefined)
+const realtimeStatusRef = ref<RealtimeStatus>('disconnected')
+const connectMock = vi.fn(async () => {
+  realtimeStatusRef.value = 'connected'
+})
 const onMock = vi.fn((event: string, handler: (payload: unknown) => void) => {
   if (!realtimeHandlers.has(event)) {
     realtimeHandlers.set(event, new Set())
@@ -39,7 +46,7 @@ vi.mock('@/api/devices', () => ({
 vi.mock('@/api/settings', () => ({ listChargingPoliciesApi: vi.fn() }))
 vi.mock('@/composables/useRealtime', () => ({
   useRealtime: () => ({
-    status: { value: 'connected' },
+    status: realtimeStatusRef,
     connect: connectMock,
     disconnect: vi.fn().mockResolvedValue(undefined),
     on: onMock,
@@ -57,16 +64,30 @@ function createTestRouter() {
   })
 }
 
+function setAuthenticatedSession(role: 'Viewer' | 'Operator' | 'Admin' = 'Viewer') {
+  const auth = useAuthStore()
+  auth.setSession({
+    token: `jwt-${role.toLowerCase()}`,
+    expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    user: { id: '1', userName: role.toLowerCase(), displayName: role, isActive: true, roles: [role] },
+  })
+}
+
 describe('LiveMonitorView 实时监控大屏', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     localStorage.clear()
     vi.clearAllMocks()
     realtimeHandlers.clear()
-    connectMock.mockResolvedValue(undefined)
+    realtimeStatusRef.value = 'disconnected'
+    connectMock.mockImplementation(async () => {
+      realtimeStatusRef.value = 'connected'
+    })
+    setAuthenticatedSession('Viewer')
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
@@ -314,5 +335,201 @@ describe('LiveMonitorView 实时监控大屏', () => {
     // 不应再注册 TaskProgress/TaskCompleted/LayoutPublished 或启动 setInterval
     expect(onMock).toHaveBeenCalledTimes(storeListenerCount)
     expect(setIntervalSpy).not.toHaveBeenCalled()
+  })
+
+  it('未登录或 refreshSnapshot 期间 401 登出时不启动实时连接与定时器', async () => {
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
+    let resolveLayout!: (value: Awaited<ReturnType<typeof layoutsApi.getCurrentLayoutApi>>) => void
+    vi.mocked(layoutsApi.getCurrentLayoutApi).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLayout = resolve
+        }),
+    )
+    vi.mocked(locationsApi.listLocationsApi).mockResolvedValue([])
+    vi.mocked(inventoryApi.listContainersApi).mockResolvedValue([])
+    vi.mocked(devicesApi.listDevicesApi).mockResolvedValue([])
+    vi.mocked(devicesApi.listReservationsApi).mockResolvedValue([])
+    vi.mocked(settingsApi.listChargingPoliciesApi).mockResolvedValue([])
+
+    const router = createTestRouter()
+    await router.push('/warehouse/monitor')
+    await router.isReady()
+
+    const wrapper = mount(LiveMonitorView, {
+      global: { plugins: [ElementPlus, router] },
+    })
+
+    useAuthStore().logout()
+    const starter = createStarterLayout()
+    resolveLayout({
+      ...starter,
+      warehouseId: 1,
+      currentVersionNumber: 1,
+      publishedAt: '2026-11-30T10:00:00Z',
+    })
+    await flushPromises()
+
+    expect(connectMock).not.toHaveBeenCalled()
+    expect(onMock).not.toHaveBeenCalled()
+    expect(setIntervalSpy).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('TaskProgress 与 5 秒预约轮询失败时静默捕获异常，且连接状态徽标随 deviceStore.realtimeStatus 同步', async () => {
+    vi.useFakeTimers()
+    const starter = createStarterLayout()
+    vi.mocked(layoutsApi.getCurrentLayoutApi).mockResolvedValue({
+      ...starter,
+      warehouseId: 1,
+      currentVersionNumber: 1,
+      publishedAt: '2026-11-30T10:00:00Z',
+    })
+    vi.mocked(locationsApi.listLocationsApi).mockResolvedValue([])
+    vi.mocked(inventoryApi.listContainersApi).mockResolvedValue([])
+    vi.mocked(devicesApi.listDevicesApi).mockResolvedValue([])
+    vi.mocked(devicesApi.listReservationsApi).mockResolvedValue([])
+    vi.mocked(settingsApi.listChargingPoliciesApi).mockResolvedValue([])
+
+    const router = createTestRouter()
+    await router.push('/warehouse/monitor')
+    await router.isReady()
+
+    const wrapper = mount(LiveMonitorView, {
+      global: { plugins: [ElementPlus, router] },
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('实时推送已连接')
+
+    const deviceStore = useDeviceStore()
+    deviceStore.realtimeStatus = 'reconnecting'
+    await flushPromises()
+    expect(wrapper.text()).toContain('连接中...')
+
+    deviceStore.realtimeStatus = 'disconnected'
+    await flushPromises()
+    expect(wrapper.text()).toContain('实时未连接')
+
+    // 后续预约刷新抛错不应导致 unhandled rejection
+    vi.mocked(devicesApi.listReservationsApi).mockRejectedValue(new Error('500 transient'))
+
+    realtimeHandlers.get('TaskProgress')?.forEach((fn) => fn({ taskId: 1 }))
+    await flushPromises()
+
+    await vi.advanceTimersByTimeAsync(5000)
+    await flushPromises()
+
+    expect(devicesApi.listReservationsApi).toHaveBeenCalledTimes(3)
+    wrapper.unmount()
+  })
+
+  it('第 2 层暂存货物不会污染第 1 层缓冲位叠加层，切换到第 2 层后正确展示', async () => {
+    const starter = createStarterLayout()
+    // 在第 2 层额外增加一个缓冲位，验证多缓冲位确定性分发与计数累加
+    const layer2ExtraBuffer = {
+      code: 'BUF-L2-R3-C2',
+      layer: 2,
+      row: 3,
+      column: 2,
+      capacity: 1,
+    }
+    vi.mocked(layoutsApi.getCurrentLayoutApi).mockResolvedValue({
+      ...starter,
+      buffers: [...starter.buffers, layer2ExtraBuffer],
+      warehouseId: 1,
+      currentVersionNumber: 1,
+      publishedAt: '2026-11-30T10:00:00Z',
+    })
+    vi.mocked(locationsApi.listLocationsApi).mockResolvedValue([
+      { id: 101, code: 'R2-C01-L1', row: 2, column: 1, layer: 1, status: 'Free' },
+      { id: 201, code: 'R2-C01-L2', row: 2, column: 1, layer: 2, status: 'Free' },
+      { id: 202, code: 'R2-C02-L2', row: 2, column: 2, layer: 2, status: 'Free' },
+    ])
+    vi.mocked(inventoryApi.listContainersApi).mockResolvedValue([
+      {
+        id: 501,
+        barcode: 'CNT-L2-STAGED-A',
+        itemId: 1,
+        sku: 'SKU-A',
+        itemName: '物料A',
+        quantity: 1,
+        status: 'Staged',
+        locationId: null,
+        locationCode: null,
+        row: null,
+        column: null,
+        layer: null,
+        stagingBufferId: 12,
+        originalLocationId: 201,
+        stagedByTaskId: 88,
+      },
+      {
+        id: 502,
+        barcode: 'CNT-L2-STAGED-B',
+        itemId: 1,
+        sku: 'SKU-A',
+        itemName: '物料A',
+        quantity: 1,
+        status: 'Staged',
+        locationId: null,
+        locationCode: null,
+        row: null,
+        column: null,
+        layer: null,
+        stagingBufferId: 11,
+        originalLocationId: 202,
+        stagedByTaskId: 89,
+      },
+      {
+        id: 503,
+        barcode: 'CNT-L2-STAGED-C',
+        itemId: 1,
+        sku: 'SKU-A',
+        itemName: '物料A',
+        quantity: 1,
+        status: 'Staged',
+        locationId: null,
+        locationCode: null,
+        row: null,
+        column: null,
+        layer: null,
+        stagingBufferId: 13,
+        originalLocationId: 202,
+        stagedByTaskId: 90,
+      },
+    ])
+    vi.mocked(devicesApi.listDevicesApi).mockResolvedValue([])
+    vi.mocked(devicesApi.listReservationsApi).mockResolvedValue([])
+    vi.mocked(settingsApi.listChargingPoliciesApi).mockResolvedValue([])
+
+    const router = createTestRouter()
+    await router.push('/warehouse/monitor')
+    await router.isReady()
+
+    const wrapper = mount(LiveMonitorView, {
+      global: { plugins: [ElementPlus, router] },
+    })
+    await flushPromises()
+
+    // 第 1 层不应出现任何 bufferOccupiedCount 叠加层
+    const layer1Overlays = wrapper.getComponent(WarehouseCanvas).props('locationOverlays') ?? []
+    expect(layer1Overlays.some((o) => (o.bufferOccupiedCount ?? 0) > 0)).toBe(false)
+
+    // 切换到第 2 层
+    const layer2Tab = wrapper.findAll('.layer-tab').find((b) => b.text().includes('第 2 层'))
+    expect(layer2Tab).toBeDefined()
+    await layer2Tab!.trigger('click')
+    await flushPromises()
+
+    const layer2Overlays = wrapper.getComponent(WarehouseCanvas).props('locationOverlays') ?? []
+    const bufferOverlays = layer2Overlays.filter((o) => (o.bufferOccupiedCount ?? 0) > 0)
+    // 第 2 层有 2 个缓冲位：(3,2) 与 (3,3)，3 个 bufferId (11,12,13) 索引 0,2 -> 第一个缓冲位(3,2)累计 2，索引 1 -> 第二个缓冲位(3,3)累计 1
+    expect(bufferOverlays).toEqual([
+      { row: 3, column: 2, status: 'Reserved', bufferOccupiedCount: 2 },
+      { row: 3, column: 3, status: 'Reserved', bufferOccupiedCount: 1 },
+    ])
+
+    wrapper.unmount()
   })
 })

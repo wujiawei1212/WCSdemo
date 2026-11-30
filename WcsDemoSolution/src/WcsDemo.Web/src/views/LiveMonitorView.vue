@@ -6,6 +6,7 @@ import { Refresh } from '@element-plus/icons-vue'
 import { getCurrentLayoutApi } from '@/api/layouts'
 import { listLocationsApi } from '@/api/locations'
 import { listContainersApi } from '@/api/inventory'
+import { useAuthStore } from '@/stores/auth'
 import { useDeviceStore } from '@/stores/devices'
 import { useRealtime } from '@/composables/useRealtime'
 import { useAuth } from '@/composables/useAuth'
@@ -29,8 +30,8 @@ import {
 } from '@/utils/formatters'
 
 const router = useRouter()
+const authStore = useAuthStore()
 const deviceStore = useDeviceStore()
-const realtime = useRealtime()
 const { isOperatorOrAbove } = useAuth()
 
 const layout = ref<PublishedLayoutModel | null>(null)
@@ -56,11 +57,17 @@ const currentLayerCells = computed(() => {
 const locationOverlays = computed<CanvasLocationOverlay[]>(() => {
   const overlays: CanvasLocationOverlay[] = []
   const containerByLocId = new Map<number, ContainerViewDto>()
+  const locationLayerById = new Map(locations.value.map((l) => [l.id, l.layer]))
   const stagedByBufferCount = new Map<number, number>()
 
   for (const c of containers.value) {
     if (c.locationId != null) containerByLocId.set(c.locationId, c)
-    if (c.status === 'Staged' && c.stagingBufferId != null) {
+    if (
+      c.status === 'Staged' &&
+      c.stagingBufferId != null &&
+      c.originalLocationId != null &&
+      locationLayerById.get(c.originalLocationId) === currentLayer.value
+    ) {
       stagedByBufferCount.set(c.stagingBufferId, (stagedByBufferCount.get(c.stagingBufferId) ?? 0) + 1)
     }
   }
@@ -75,17 +82,33 @@ const locationOverlays = computed<CanvasLocationOverlay[]>(() => {
     })
   }
 
-  // 缓冲位暂存计数提示（按本层缓冲位顺序映射提示）
+  // 缓冲位暂存计数提示（仅统计本层原库位暂存容器，按排序后缓冲位索引确定性分发与累加）
   if (layout.value && stagedByBufferCount.size > 0) {
-    const layerBuffers = layout.value.buffers.filter((b) => b.layer === currentLayer.value)
-    const totalStaged = Array.from(stagedByBufferCount.values()).reduce((sum, n) => sum + n, 0)
-    if (layerBuffers.length > 0 && totalStaged > 0) {
-      overlays.push({
-        row: layerBuffers[0].row,
-        column: layerBuffers[0].column,
-        status: 'Reserved',
-        bufferOccupiedCount: totalStaged,
+    const layerBuffers = layout.value.buffers
+      .filter((b) => b.layer === currentLayer.value)
+      .slice()
+      .sort((a, b) => a.row - b.row || a.column - b.column || a.code.localeCompare(b.code))
+
+    if (layerBuffers.length > 0) {
+      const countByTargetIndex = new Map<number, number>()
+      const sortedBufferIds = Array.from(stagedByBufferCount.keys()).sort((a, b) => a - b)
+
+      sortedBufferIds.forEach((bufferId, idx) => {
+        const targetIdx = idx % layerBuffers.length
+        const count = stagedByBufferCount.get(bufferId) ?? 0
+        countByTargetIndex.set(targetIdx, (countByTargetIndex.get(targetIdx) ?? 0) + count)
       })
+
+      for (const [targetIdx, occupiedCount] of countByTargetIndex.entries()) {
+        if (occupiedCount <= 0) continue
+        const targetBuf = layerBuffers[targetIdx]
+        overlays.push({
+          row: targetBuf.row,
+          column: targetBuf.column,
+          status: 'Reserved',
+          bufferOccupiedCount: occupiedCount,
+        })
+      }
     }
   }
 
@@ -183,7 +206,7 @@ const selectedContainer = computed(() => {
 })
 
 const realtimeTag = computed(() => {
-  const s = realtime.status.value
+  const s = deviceStore.realtimeStatus
   if (s === 'connected') return { label: '实时推送已连接', type: 'success' as const }
   if (s === 'reconnecting' || s === 'connecting') return { label: '连接中...', type: 'warning' as const }
   return { label: '实时未连接', type: 'info' as const }
@@ -258,17 +281,30 @@ function handleSelectDevice(deviceId: string | null): void {
   if (deviceId) selectedCell.value = null
 }
 
+function refreshReservationsSilently(): void {
+  if (isUnmounted || !authStore.isAuthenticated) return
+  void deviceStore.loadReservations().catch(() => {
+    // 预约轮询与进度推送允许静默失败，避免未捕获 Promise 拒绝
+  })
+}
+
 onMounted(async () => {
   await refreshSnapshot()
-  if (isUnmounted) return
+  if (isUnmounted || !authStore.isAuthenticated) return
 
   realtimeStarted = true
   await deviceStore.startRealtime()
   if (isUnmounted) return
+  if (!authStore.isAuthenticated) {
+    deviceStore.stopRealtime()
+    realtimeStarted = false
+    return
+  }
 
+  const realtime = useRealtime()
   extraUnsubs = [
     realtime.on('TaskProgress', () => {
-      void deviceStore.loadReservations()
+      refreshReservationsSilently()
     }),
     realtime.on('TaskCompleted', () => {
       void refreshSnapshot()
@@ -280,7 +316,7 @@ onMounted(async () => {
   ]
   refreshTimer = setInterval(() => {
     if (showReservations.value) {
-      void deviceStore.loadReservations()
+      refreshReservationsSilently()
     }
   }, 5000)
 })

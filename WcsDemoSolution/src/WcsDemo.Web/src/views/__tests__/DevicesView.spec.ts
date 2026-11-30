@@ -109,6 +109,13 @@ describe('DevicesView 设备管理页', () => {
   })
 
   it('在异步刷新完成前卸载不会泄漏实时订阅', async () => {
+    const auth = useAuthStore()
+    auth.setSession({
+      token: 'jwt-op',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      user: { id: '2', userName: 'op1', displayName: '操作员', isActive: true, roles: ['Operator'] },
+    })
+
     let resolveDevices!: (value: Awaited<ReturnType<typeof devicesApi.listDevicesApi>>) => void
     vi.mocked(devicesApi.listDevicesApi).mockReturnValue(
       new Promise((resolve) => {
@@ -131,6 +138,13 @@ describe('DevicesView 设备管理页', () => {
   })
 
   it('在 realtime.connect 挂起期间卸载会清理已注册的实时订阅', async () => {
+    const auth = useAuthStore()
+    auth.setSession({
+      token: 'jwt-op',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      user: { id: '2', userName: 'op1', displayName: '操作员', isActive: true, roles: ['Operator'] },
+    })
+
     let resolveConnect!: () => void
     connectMock.mockReturnValue(
       new Promise<void>((resolve) => {
@@ -153,5 +167,19 @@ describe('DevicesView 设备管理页', () => {
 
     resolveConnect()
     await flushPromises()
+  })
+
+  it('未登录或刷新期间 401 登出时不启动 startRealtime 与 SignalR 连接', async () => {
+    vi.mocked(devicesApi.listDevicesApi).mockResolvedValue([])
+    vi.mocked(settingsApi.listChargingPoliciesApi).mockResolvedValue([])
+
+    const wrapper = mount(DevicesView, {
+      global: { plugins: [ElementPlus] },
+    })
+    await flushPromises()
+
+    expect(onMock).not.toHaveBeenCalled()
+    expect(connectMock).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 })

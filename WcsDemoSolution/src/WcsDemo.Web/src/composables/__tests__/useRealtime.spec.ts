@@ -164,4 +164,23 @@ describe('useRealtime SignalR 封装', () => {
     onReconnectedCb?.('conn-reconnected')
     expect(client.status.value).toBe('connected')
   })
+
+  it('connectionFactory 同步抛错时将状态恢复为 disconnected 并允许后续重试连接', async () => {
+    const fake = createFakeConnection()
+    let shouldThrow = true
+    const client = createRealtimeClient(() => {
+      if (shouldThrow) {
+        throw new Error('token factory failed')
+      }
+      return fake
+    })
+
+    await expect(client.connect()).rejects.toThrow('token factory failed')
+    expect(client.status.value).toBe('disconnected')
+
+    shouldThrow = false
+    await client.connect()
+    expect(client.status.value).toBe('connected')
+    expect(fake.startMock).toHaveBeenCalledTimes(1)
+  })
 })

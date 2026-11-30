@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { listTasksApi, requeueTaskApi } from '@/api/tasks'
+import { useAuthStore } from '@/stores/auth'
 import { useRealtime } from '@/composables/useRealtime'
 import { useAuth } from '@/composables/useAuth'
 import TaskDetailDrawer from '@/components/tasks/TaskDetailDrawer.vue'
@@ -12,7 +13,7 @@ import type { TransferTaskDto } from '@/types/wcs'
 import { TASK_STATUS_META, TASK_TYPE_META, formatDateTime, type TagType } from '@/utils/formatters'
 
 const route = useRoute()
-const realtime = useRealtime()
+const authStore = useAuthStore()
 const { isOperatorOrAbove } = useAuth()
 
 function readQueryKeyword(): string {
@@ -128,8 +129,9 @@ async function handleRequeue(task: TransferTaskDto): Promise<void> {
 
 onMounted(async () => {
   await loadTasks()
-  if (isUnmounted) return
+  if (isUnmounted || !authStore.isAuthenticated) return
 
+  const realtime = useRealtime()
   unsubs = [
     realtime.on('TaskProgress', () => void loadTasks()),
     realtime.on('TaskCompleted', () => void loadTasks()),

@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import ElementPlus from 'element-plus'
 import DashboardView from '@/views/DashboardView.vue'
+import { useAuthStore } from '@/stores/auth'
 import * as locationsApi from '@/api/locations'
 import * as ordersApi from '@/api/orders'
 import * as tasksApi from '@/api/tasks'
@@ -47,11 +48,22 @@ function createTestRouter() {
   })
 }
 
+function setAuthenticatedSession() {
+  const auth = useAuthStore()
+  auth.setSession({
+    token: 'jwt-op',
+    expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    user: { id: '1', userName: 'operator', displayName: '操作员', isActive: true, roles: ['Operator'] },
+  })
+}
+
 describe('DashboardView 仪表盘', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    localStorage.clear()
     vi.clearAllMocks()
     connectMock.mockResolvedValue(undefined)
+    setAuthenticatedSession()
   })
 
   it('聚合展示库位占用率、今日出入库、任务统计与设备状态 KPI', async () => {
@@ -193,5 +205,37 @@ describe('DashboardView 仪表盘', () => {
     await flushPromises()
 
     expect(onMock).toHaveBeenCalledTimes(storeListenerCount)
+  })
+
+  it('在 loadDashboard 期间遭遇 401 登出后不再启动 SignalR 连接与页面订阅', async () => {
+    let resolveLocations!: (value: Awaited<ReturnType<typeof locationsApi.listLocationsApi>>) => void
+    vi.mocked(locationsApi.listLocationsApi).mockReturnValue(
+      new Promise((resolve) => {
+        resolveLocations = resolve
+      }),
+    )
+    vi.mocked(ordersApi.listInboundOrdersApi).mockResolvedValue([])
+    vi.mocked(ordersApi.listOutboundOrdersApi).mockResolvedValue([])
+    vi.mocked(ordersApi.listMoveOrdersApi).mockResolvedValue([])
+    vi.mocked(tasksApi.listTasksApi).mockResolvedValue([])
+    vi.mocked(devicesApi.listDevicesApi).mockResolvedValue([])
+    vi.mocked(settingsApi.listChargingPoliciesApi).mockResolvedValue([])
+
+    const router = createTestRouter()
+    await router.push('/dashboard')
+    await router.isReady()
+
+    const wrapper = mount(DashboardView, {
+      global: { plugins: [ElementPlus, router] },
+    })
+
+    // 模拟请求过程中 401 触发认证态失效
+    useAuthStore().logout()
+    resolveLocations([])
+    await flushPromises()
+
+    expect(connectMock).not.toHaveBeenCalled()
+    expect(onMock).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 })

@@ -212,6 +212,41 @@ describe('业务单据管理页（入库 / 出库 / 移库）', () => {
     expect(ordersApi.pickOutboundOrderApi).toHaveBeenCalledWith('OUT-002')
   })
 
+  it('OutboundOrdersView 仅在 Created / Allocated 状态渲染取消按钮，Picking 状态禁止取消', async () => {
+    vi.mocked(ordersApi.listOutboundOrdersApi).mockResolvedValue([
+      {
+        id: 11,
+        orderNo: 'OUT-CREATED',
+        status: 'Created',
+        createdAt: '2026-11-30T10:00:00Z',
+        lines: [{ id: 30, itemId: 1, quantity: 5, containerId: null, sourceLocationId: null }],
+      },
+      {
+        id: 12,
+        orderNo: 'OUT-ALLOCATED',
+        status: 'Allocated',
+        createdAt: '2026-11-30T10:01:00Z',
+        lines: [{ id: 31, itemId: 1, quantity: 5, containerId: 21, sourceLocationId: 11 }],
+      },
+      {
+        id: 13,
+        orderNo: 'OUT-PICKING',
+        status: 'Picking',
+        createdAt: '2026-11-30T10:02:00Z',
+        lines: [{ id: 32, itemId: 1, quantity: 5, containerId: 21, sourceLocationId: 11 }],
+      },
+    ])
+
+    const wrapper = mountView(OutboundOrdersView)
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="cancel-OUT-CREATED"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="cancel-OUT-ALLOCATED"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="cancel-OUT-PICKING"]').exists()).toBe(false)
+    const cancelButtons = wrapper.findAll('button').filter((b) => b.text().trim() === '取消')
+    expect(cancelButtons).toHaveLength(2)
+  })
+
   it('MoveOrdersView 展示业务移库与系统清障标签并支持新建业务移库单', async () => {
     vi.mocked(ordersApi.listMoveOrdersApi).mockResolvedValue([
       {

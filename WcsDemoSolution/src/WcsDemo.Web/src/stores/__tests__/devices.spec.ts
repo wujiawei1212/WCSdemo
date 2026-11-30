@@ -4,29 +4,51 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useDeviceStore } from '@/stores/devices'
 import * as devicesApi from '@/api/devices'
 import * as settingsApi from '@/api/settings'
-import type { RealtimeStatus } from '@/composables/useRealtime'
+import type { RealtimeClient, RealtimeStatus } from '@/composables/useRealtime'
 
-const realtimeHandlers = new Map<string, Set<(payload: unknown) => void>>()
-const realtimeStatusRef = ref<RealtimeStatus>('disconnected')
-const connectMock = vi.fn(async () => {
-  realtimeStatusRef.value = 'connected'
-})
+interface MockRealtimeControl {
+  client: RealtimeClient
+  handlers: Map<string, Set<(payload: unknown) => void>>
+  statusRef: ReturnType<typeof ref<RealtimeStatus>>
+  connectMock: ReturnType<typeof vi.fn<() => Promise<void>>>
+  offSpy: ReturnType<typeof vi.fn>
+}
 
-vi.mock('@/composables/useRealtime', () => ({
-  useRealtime: () => ({
-    status: realtimeStatusRef,
+function createMockRealtimeControl(): MockRealtimeControl {
+  const handlers = new Map<string, Set<(payload: unknown) => void>>()
+  const statusRef = ref<RealtimeStatus>('disconnected')
+  const offSpy = vi.fn()
+  const connectMock = vi.fn(async () => {
+    statusRef.value = 'connected'
+  })
+
+  const client: RealtimeClient = {
+    status: statusRef,
     connect: connectMock,
-    disconnect: vi.fn(),
-    on: (event: string, handler: (payload: unknown) => void) => {
-      if (!realtimeHandlers.has(event)) {
-        realtimeHandlers.set(event, new Set())
+    disconnect: vi.fn(async () => {
+      statusRef.value = 'disconnected'
+    }),
+    on: (event, handler) => {
+      const key = String(event)
+      if (!handlers.has(key)) {
+        handlers.set(key, new Set())
       }
-      realtimeHandlers.get(event)!.add(handler)
+      const wrapped = handler as unknown as (payload: unknown) => void
+      handlers.get(key)!.add(wrapped)
       return () => {
-        realtimeHandlers.get(event)?.delete(handler)
+        offSpy(key)
+        handlers.get(key)?.delete(wrapped)
       }
     },
-  }),
+  }
+
+  return { client, handlers, statusRef, connectMock, offSpy }
+}
+
+let activeRealtime = createMockRealtimeControl()
+
+vi.mock('@/composables/useRealtime', () => ({
+  useRealtime: () => activeRealtime.client,
 }))
 
 vi.mock('@/api/devices', () => ({
@@ -44,8 +66,7 @@ describe('useDeviceStore 实时设备与告警状态', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
-    realtimeHandlers.clear()
-    realtimeStatusRef.value = 'disconnected'
+    activeRealtime = createMockRealtimeControl()
   })
 
   it('加载设备快照后能增量合并 DeviceStatusChanged 并识别低电量与故障统计', async () => {
@@ -144,10 +165,10 @@ describe('useDeviceStore 实时设备与告警状态', () => {
     await store.startRealtime()
     await store.startRealtime()
 
-    expect(connectMock).toHaveBeenCalledTimes(2)
+    expect(activeRealtime.connectMock).toHaveBeenCalledTimes(2)
     expect(store.realtimeStatus).toBe('connected')
 
-    realtimeHandlers.get('TaskWaiting')?.forEach((fn) =>
+    activeRealtime.handlers.get('TaskWaiting')?.forEach((fn) =>
       fn({
         taskId: 10,
         taskNo: 'T-10',
@@ -160,7 +181,7 @@ describe('useDeviceStore 实时设备与告警状态', () => {
     expect(store.waitingDeviceIds.has('SHUTTLE-01')).toBe(true)
     expect(store.alerts[0].title).toBe('等待预约：T-10')
 
-    realtimeHandlers.get('TaskRerouted')?.forEach((fn) =>
+    activeRealtime.handlers.get('TaskRerouted')?.forEach((fn) =>
       fn({
         taskId: 10,
         taskNo: 'T-10',
@@ -174,7 +195,7 @@ describe('useDeviceStore 实时设备与告警状态', () => {
     expect(store.waitingDeviceIds.has('SHUTTLE-01')).toBe(false)
     expect(store.alerts[0].title).toBe('超时改道成功：T-10')
 
-    realtimeHandlers.get('TaskFailed')?.forEach((fn) =>
+    activeRealtime.handlers.get('TaskFailed')?.forEach((fn) =>
       fn({
         taskId: 11,
         taskNo: 'T-11',
@@ -186,7 +207,7 @@ describe('useDeviceStore 实时设备与告警状态', () => {
     )
     expect(store.alerts[0].level).toBe('error')
 
-    realtimeHandlers.get('RelocationCreated')?.forEach((fn) =>
+    activeRealtime.handlers.get('RelocationCreated')?.forEach((fn) =>
       fn({
         parentTaskId: 11,
         childTaskId: 12,
@@ -201,11 +222,11 @@ describe('useDeviceStore 实时设备与告警状态', () => {
 
     // 第一次 stopRealtime 仍有 1 个订阅者，监听保持活跃
     store.stopRealtime()
-    expect(realtimeHandlers.get('TaskFailed')?.size).toBe(1)
+    expect(activeRealtime.handlers.get('TaskFailed')?.size).toBe(1)
 
     // 第二次 stopRealtime 后归零释放全部监听
     store.stopRealtime()
-    expect(realtimeHandlers.get('TaskFailed')?.size).toBe(0)
+    expect(activeRealtime.handlers.get('TaskFailed')?.size).toBe(0)
   })
 
   it('支持清障、查状态并刷新设备列表以及 reset 重置', async () => {
@@ -258,11 +279,11 @@ describe('useDeviceStore 实时设备与告警状态', () => {
     scope1.stop()
     store.stopRealtime()
 
-    realtimeStatusRef.value = 'reconnecting'
+    activeRealtime.statusRef.value = 'reconnecting'
     await nextTick()
     expect(store.realtimeStatus).toBe('reconnecting')
 
-    realtimeStatusRef.value = 'connected'
+    activeRealtime.statusRef.value = 'connected'
     await nextTick()
     expect(store.realtimeStatus).toBe('connected')
 
@@ -270,8 +291,86 @@ describe('useDeviceStore 实时设备与告警状态', () => {
     scope2.stop()
     store.stopRealtime()
 
-    realtimeStatusRef.value = 'disconnected'
+    activeRealtime.statusRef.value = 'disconnected'
     await nextTick()
     expect(store.realtimeStatus).toBe('connected')
+  })
+
+  it('disconnectRealtime 替换客户端后 startRealtime 卸载旧监听并重绑新客户端，且 reset 复位阈值与 loading', async () => {
+    vi.mocked(settingsApi.listChargingPoliciesApi).mockResolvedValue([
+      {
+        id: 1,
+        deviceId: null,
+        lowBatteryThreshold: 35,
+        criticalBatteryThreshold: 15,
+        targetChargeLevel: 90,
+        allowChargeDuringTask: false,
+        chargeTaskPriority: 'High',
+      },
+    ])
+
+    const store = useDeviceStore()
+    await store.loadLowBatteryThreshold()
+    expect(store.lowBatteryThreshold).toBe(35)
+    store.loading = true
+
+    const firstClient = activeRealtime
+    await store.startRealtime()
+    expect(firstClient.handlers.get('TaskFailed')?.size).toBe(1)
+
+    // 模拟 disconnectRealtime() 后单例客户端被替换
+    const secondClient = createMockRealtimeControl()
+    activeRealtime = secondClient
+
+    await store.startRealtime()
+
+    // 旧客户端监听已全部卸载，新客户端已绑定监听与状态同步
+    expect(firstClient.offSpy).toHaveBeenCalledTimes(5)
+    expect(firstClient.handlers.get('TaskFailed')?.size).toBe(0)
+    expect(secondClient.handlers.get('TaskFailed')?.size).toBe(1)
+    expect(store.realtimeStatus).toBe('connected')
+
+    // 旧客户端触发事件不再污染 store，新客户端状态变化正常同步
+    firstClient.handlers.get('TaskFailed')?.forEach((fn) =>
+      fn({
+        taskId: 99,
+        taskNo: 'T-STALE',
+        taskType: 'Outbound',
+        status: 'Failed',
+        errorCode: 'STALE',
+        occurredAt: '2026-11-30T10:05:00Z',
+      }),
+    )
+    expect(store.alerts).toHaveLength(0)
+
+    secondClient.statusRef.value = 'reconnecting'
+    await nextTick()
+    expect(store.realtimeStatus).toBe('reconnecting')
+
+    // reset 清空全部跨会话状态，包括 lowBatteryThreshold 与 loading
+    store.reset()
+    expect(store.lowBatteryThreshold).toBe(20)
+    expect(store.loading).toBe(false)
+    expect(store.realtimeStatus).toBe('disconnected')
+    expect(secondClient.handlers.get('TaskFailed')?.size).toBe(0)
+
+    // 在 connect 挂起期间被 reset，resolve 后不得回写旧客户端状态
+    const thirdClient = createMockRealtimeControl()
+    let resolveThirdConnect!: () => void
+    thirdClient.connectMock.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveThirdConnect = () => {
+            thirdClient.statusRef.value = 'connected'
+            resolve()
+          }
+        }),
+    )
+    activeRealtime = thirdClient
+    const pendingStart = store.startRealtime()
+    store.reset()
+    resolveThirdConnect()
+    await pendingStart
+    expect(store.realtimeStatus).toBe('disconnected')
   })
 })

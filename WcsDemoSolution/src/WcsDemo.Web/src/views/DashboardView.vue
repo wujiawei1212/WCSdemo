@@ -7,6 +7,7 @@ import type { EChartsCoreOption } from 'echarts'
 import { listLocationsApi } from '@/api/locations'
 import { listInboundOrdersApi, listMoveOrdersApi, listOutboundOrdersApi } from '@/api/orders'
 import { listTasksApi } from '@/api/tasks'
+import { useAuthStore } from '@/stores/auth'
 import { useDeviceStore } from '@/stores/devices'
 import { useRealtime } from '@/composables/useRealtime'
 import EChartPanel from '@/components/common/EChartPanel.vue'
@@ -16,8 +17,8 @@ import { TASK_STATUS_META, TASK_TYPE_META, formatDateTime } from '@/utils/format
 import type { TransferTaskStatus, TransferTaskType } from '@/types/realtime'
 
 const router = useRouter()
+const authStore = useAuthStore()
 const deviceStore = useDeviceStore()
-const realtime = useRealtime()
 
 const loading = ref(false)
 const locations = ref<LocationDto[]>([])
@@ -171,12 +172,18 @@ async function loadDashboard(): Promise<void> {
 
 onMounted(async () => {
   await loadDashboard()
-  if (isUnmounted) return
+  if (isUnmounted || !authStore.isAuthenticated) return
 
   realtimeStarted = true
   await deviceStore.startRealtime()
   if (isUnmounted) return
+  if (!authStore.isAuthenticated) {
+    deviceStore.stopRealtime()
+    realtimeStarted = false
+    return
+  }
 
+  const realtime = useRealtime()
   unsubs = [
     realtime.on('TaskCompleted', () => void loadDashboard()),
     realtime.on('TaskFailed', () => void loadDashboard()),

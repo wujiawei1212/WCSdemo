@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Setting, Lightning } from '@element-plus/icons-vue'
+import { useAuthStore } from '@/stores/auth'
 import { useDeviceStore } from '@/stores/devices'
 import { useAuth } from '@/composables/useAuth'
 import ChargingPolicyDialog from '@/components/devices/ChargingPolicyDialog.vue'
@@ -15,6 +16,7 @@ import {
   formatDeviceLocation,
 } from '@/utils/formatters'
 
+const authStore = useAuthStore()
 const deviceStore = useDeviceStore()
 const { isAdmin, isOperatorOrAbove } = useAuth()
 
@@ -80,10 +82,15 @@ async function refreshAll(): Promise<void> {
 
 onMounted(async () => {
   await refreshAll()
-  if (isUnmounted) return
+  if (isUnmounted || !authStore.isAuthenticated) return
 
   realtimeStarted = true
   await deviceStore.startRealtime()
+  if (isUnmounted) return
+  if (!authStore.isAuthenticated) {
+    deviceStore.stopRealtime()
+    realtimeStarted = false
+  }
 })
 
 onBeforeUnmount(() => {

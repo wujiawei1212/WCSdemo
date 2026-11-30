@@ -70,8 +70,8 @@ export function createRealtimeClient(connectionFactory: () => HubConnectionLike)
     }
     const currentEpoch = ++epoch
     status.value = 'connecting'
-    const conn = ensureConnection()
     try {
+      const conn = ensureConnection()
       await conn.start()
       if (currentEpoch !== epoch || connection !== conn) {
         await conn.stop().catch(() => {})

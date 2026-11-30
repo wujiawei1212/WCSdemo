@@ -317,6 +317,34 @@ describe('TasksView 任务中心与清障恢复时间线', () => {
     expect(connectMock).not.toHaveBeenCalled()
   })
 
+  it('在 loadTasks 期间遭遇 401 登出后跳过 SignalR 订阅与连接', async () => {
+    setRoleSession('Operator')
+
+    let resolveTasks!: (value: TransferTaskDto[]) => void
+    vi.mocked(tasksApi.listTasksApi).mockReturnValue(
+      new Promise((resolve) => {
+        resolveTasks = resolve
+      }),
+    )
+
+    const router = createTestRouter()
+    await router.push('/operations/tasks')
+    await router.isReady()
+
+    const wrapper = mount(TasksView, {
+      global: { plugins: [ElementPlus, router] },
+      attachTo: document.body,
+    })
+    mountedWrappers.push(wrapper)
+
+    useAuthStore().logout()
+    resolveTasks([])
+    await flushPromises()
+
+    expect(onMock).not.toHaveBeenCalled()
+    expect(connectMock).not.toHaveBeenCalled()
+  })
+
   it('TaskDetailDrawer 快速切换任务时丢弃过期的异步响应', async () => {
     const taskA: TransferTaskDto = {
       id: 301,

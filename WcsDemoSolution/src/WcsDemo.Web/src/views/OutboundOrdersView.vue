@@ -263,12 +263,13 @@ onMounted(() => void loadAll())
             开始拣货
           </el-button>
           <el-button
-            v-if="isOperatorOrAbove && (row.status === 'Created' || row.status === 'Allocated' || row.status === 'Picking')"
+            v-if="isOperatorOrAbove && (row.status === 'Created' || row.status === 'Allocated')"
             size="small"
             link
             type="danger"
             :loading="isOrderBusy(row.orderNo)"
             :disabled="isOrderBusy(row.orderNo)"
+            :data-testid="`cancel-${row.orderNo}`"
             @click="handleCancel(row)"
           >
             取消

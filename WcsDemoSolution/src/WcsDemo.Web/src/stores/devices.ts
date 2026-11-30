@@ -7,7 +7,7 @@ import {
   queryDeviceStatusApi,
 } from '@/api/devices'
 import { listChargingPoliciesApi } from '@/api/settings'
-import { useRealtime, type RealtimeStatus } from '@/composables/useRealtime'
+import { useRealtime, type RealtimeClient, type RealtimeStatus } from '@/composables/useRealtime'
 import type { DeviceStatusChangedEvent } from '@/types/realtime'
 import type { DeviceViewDto, ReservationViewDto } from '@/types/wcs'
 
@@ -35,6 +35,7 @@ export const useDeviceStore = defineStore('devices', () => {
 
   let activeSubscribers = 0
   let unsubs: Array<() => void> = []
+  let subscribedClient: RealtimeClient | null = null
 
   const shuttles = computed(() => devices.value.filter((d) => d.kind === 'Shuttle'))
   const lifts = computed(() => devices.value.filter((d) => d.kind === 'Lift'))
@@ -171,7 +172,13 @@ export const useDeviceStore = defineStore('devices', () => {
     const realtime = useRealtime()
     realtimeStatus.value = realtime.status.value
 
+    if (subscribedClient !== realtime && unsubs.length > 0) {
+      for (const off of unsubs) off()
+      unsubs = []
+    }
+
     if (unsubs.length === 0) {
+      subscribedClient = realtime
       const statusScope = effectScope(true)
       statusScope.run(() => {
         watch(
@@ -238,7 +245,9 @@ export const useDeviceStore = defineStore('devices', () => {
     } catch {
       // 网络断开时由 SignalR 自动重连或用户手动刷新兜底
     } finally {
-      realtimeStatus.value = realtime.status.value
+      if (activeSubscribers > 0 && subscribedClient === realtime) {
+        realtimeStatus.value = realtime.status.value
+      }
     }
   }
 
@@ -247,6 +256,7 @@ export const useDeviceStore = defineStore('devices', () => {
     if (activeSubscribers === 0) {
       for (const off of unsubs) off()
       unsubs = []
+      subscribedClient = null
     }
   }
 
@@ -265,11 +275,14 @@ export const useDeviceStore = defineStore('devices', () => {
   function reset(): void {
     for (const off of unsubs) off()
     unsubs = []
+    subscribedClient = null
     activeSubscribers = 0
     devices.value = []
     reservations.value = []
     alerts.value = []
+    lowBatteryThreshold.value = 20
     waitingDeviceIds.value = new Set()
+    loading.value = false
     realtimeStatus.value = 'disconnected'
   }
 
