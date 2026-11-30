@@ -24,6 +24,7 @@ const resizeForm = reactive({ rows: 3, columns: 4, layers: 2 })
 const externalUpdateNotice = ref<string | null>(null)
 
 let unsubscribeLayoutEvent: (() => void) | null = null
+let isUnmounted = false
 
 function openResizeDialog(): void {
   resizeForm.rows = store.draft.rows
@@ -105,27 +106,43 @@ function handleKeydown(evt: KeyboardEvent): void {
   }
 }
 
-onMounted(async () => {
-  window.addEventListener('keydown', handleKeydown)
+async function handleRefreshCurrentLayout(): Promise<void> {
   try {
     await store.loadCurrentLayout()
+    externalUpdateNotice.value = null
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : '加载当前仓库布局失败')
   }
+}
 
+onMounted(async () => {
+  window.addEventListener('keydown', handleKeydown)
   unsubscribeLayoutEvent = realtime.on('LayoutPublished', (ev) => {
     if (store.currentPublishedVersion !== ev.versionNumber) {
       externalUpdateNotice.value = `检测到服务器已发布新布局版本 v${ev.versionNumber}，点击刷新以同步最新布局。`
     }
   })
-  realtime.connect().catch(() => {
-    // 建模器离线编辑不因 SignalR 未连接阻塞
-  })
+
+  try {
+    await store.loadCurrentLayout()
+  } catch (err) {
+    if (!isUnmounted) {
+      ElMessage.error(err instanceof Error ? err.message : '加载当前仓库布局失败')
+    }
+  }
+
+  if (!isUnmounted) {
+    realtime.connect().catch(() => {
+      // 建模器离线编辑不因 SignalR 未连接阻塞
+    })
+  }
 })
 
 onBeforeUnmount(() => {
+  isUnmounted = true
   window.removeEventListener('keydown', handleKeydown)
   unsubscribeLayoutEvent?.()
+  unsubscribeLayoutEvent = null
 })
 </script>
 
@@ -155,7 +172,7 @@ onBeforeUnmount(() => {
       @close="externalUpdateNotice = null"
     >
       <template #default>
-        <el-button size="small" type="primary" link @click="store.loadCurrentLayout()">
+        <el-button size="small" type="primary" link @click="handleRefreshCurrentLayout">
           立即刷新布局
         </el-button>
       </template>

@@ -7,6 +7,20 @@ import { useAuthStore } from '@/stores/auth'
 import { createStarterLayout } from '@/utils/layoutTemplates'
 import * as layoutsApi from '@/api/layouts'
 
+const realtimeHandlers = new Map<string, Set<(payload: unknown) => void>>()
+const unsubscribeSpy = vi.fn()
+const connectMock = vi.fn().mockResolvedValue(undefined)
+const onMock = vi.fn((event: string, handler: (payload: unknown) => void) => {
+  if (!realtimeHandlers.has(event)) {
+    realtimeHandlers.set(event, new Set())
+  }
+  realtimeHandlers.get(event)!.add(handler)
+  return () => {
+    unsubscribeSpy()
+    realtimeHandlers.get(event)?.delete(handler)
+  }
+})
+
 vi.mock('@/api/layouts', () => ({
   getCurrentLayoutApi: vi.fn(),
   listLayoutVersionsApi: vi.fn(),
@@ -18,9 +32,9 @@ vi.mock('@/api/layouts', () => ({
 vi.mock('@/composables/useRealtime', () => ({
   useRealtime: () => ({
     status: { value: 'disconnected' },
-    connect: vi.fn().mockResolvedValue(undefined),
+    connect: connectMock,
     disconnect: vi.fn().mockResolvedValue(undefined),
-    on: vi.fn(() => () => {}),
+    on: onMock,
   }),
 }))
 
@@ -29,6 +43,7 @@ describe('LayoutModelerView 仓库建模器页面', () => {
     setActivePinia(createPinia())
     localStorage.clear()
     vi.clearAllMocks()
+    realtimeHandlers.clear()
 
     const template = createStarterLayout()
     vi.mocked(layoutsApi.getCurrentLayoutApi).mockResolvedValue({
@@ -88,5 +103,81 @@ describe('LayoutModelerView 仓库建模器页面', () => {
     expect(wrapper.text()).toContain('只读模式')
     const publishBtn = wrapper.get('button[data-testid="publish-layout-btn"]')
     expect(publishBtn.attributes('disabled')).toBeDefined()
+  })
+
+  it('收到 LayoutPublished 事件时展示更新提醒，点击立即刷新布局后重载并清除横幅', async () => {
+    const auth = useAuthStore()
+    auth.setSession({
+      token: 'jwt-admin',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      user: { id: '1', userName: 'admin', displayName: '管理员', isActive: true, roles: ['Admin'] },
+    })
+
+    const wrapper = mount(LayoutModelerView, {
+      global: { plugins: [ElementPlus] },
+    })
+    await flushPromises()
+
+    const handlers = realtimeHandlers.get('LayoutPublished')
+    expect(handlers?.size).toBe(1)
+    handlers?.forEach((fn) => fn({ versionNumber: 3, publishedAt: '2026-11-30T10:20:00Z' }))
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('检测到服务器已发布新布局版本 v3')
+
+    const template = createStarterLayout()
+    vi.mocked(layoutsApi.getCurrentLayoutApi).mockResolvedValueOnce({
+      ...template,
+      warehouseId: 1,
+      currentVersionNumber: 3,
+      publishedAt: '2026-11-30T10:20:00Z',
+    })
+
+    const refreshBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('立即刷新布局'))
+    expect(refreshBtn).toBeDefined()
+    await refreshBtn!.trigger('click')
+    await flushPromises()
+
+    expect(layoutsApi.getCurrentLayoutApi).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).not.toContain('检测到服务器已发布新布局版本 v3')
+  })
+
+  it('在 loadCurrentLayout 完成前卸载组件时仍能清理 SignalR 订阅且不触发后续连接', async () => {
+    const auth = useAuthStore()
+    auth.setSession({
+      token: 'jwt-admin',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      user: { id: '1', userName: 'admin', displayName: '管理员', isActive: true, roles: ['Admin'] },
+    })
+
+    let resolveLayout!: (value: Awaited<ReturnType<typeof layoutsApi.getCurrentLayoutApi>>) => void
+    vi.mocked(layoutsApi.getCurrentLayoutApi).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLayout = resolve
+        }),
+    )
+
+    const wrapper = mount(LayoutModelerView, {
+      global: { plugins: [ElementPlus] },
+    })
+
+    expect(onMock).toHaveBeenCalledWith('LayoutPublished', expect.any(Function))
+    wrapper.unmount()
+
+    expect(unsubscribeSpy).toHaveBeenCalledTimes(1)
+
+    const template = createStarterLayout()
+    resolveLayout({
+      ...template,
+      warehouseId: 1,
+      currentVersionNumber: 2,
+      publishedAt: '2026-11-30T10:00:00Z',
+    })
+    await flushPromises()
+
+    expect(connectMock).not.toHaveBeenCalled()
   })
 })

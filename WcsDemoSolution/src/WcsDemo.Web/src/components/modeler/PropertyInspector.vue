@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useLayoutStore } from '@/stores/layout'
 import type { GridCellKind } from '@/types/layout'
 import { DIRECTION_LIST, formatLocationCode } from '@/utils/connectivityCodec'
@@ -41,6 +41,111 @@ const selectedBuffer = computed(() => {
 const locationCount = computed(
   () => store.draft.cells.filter((c) => c.kind === 'Location').length,
 )
+
+const stationCodeDraft = ref('')
+const bufferCodeDraft = ref('')
+const deviceIdDraft = ref('')
+const warehouseNameDraft = ref('')
+const batteryDraft = ref(100)
+
+watch(
+  () => selectedStation.value?.code,
+  (val) => {
+    stationCodeDraft.value = val ?? ''
+  },
+  { immediate: true },
+)
+
+watch(
+  () => selectedBuffer.value?.code,
+  (val) => {
+    bufferCodeDraft.value = val ?? ''
+  },
+  { immediate: true },
+)
+
+watch(
+  () => store.selectedDeviceModel?.deviceId,
+  (val) => {
+    deviceIdDraft.value = val ?? ''
+  },
+  { immediate: true },
+)
+
+watch(
+  () => store.draft.warehouseName,
+  (val) => {
+    warehouseNameDraft.value = val
+  },
+  { immediate: true },
+)
+
+watch(
+  () => store.selectedDeviceModel?.initialBattery,
+  (val) => {
+    batteryDraft.value = val ?? 100
+  },
+  { immediate: true },
+)
+
+function commitStationCode(val: string | number): void {
+  const station = selectedStation.value
+  if (!station) return
+  const next = String(val).trim()
+  if (!next) {
+    stationCodeDraft.value = station.code
+    return
+  }
+  stationCodeDraft.value = next
+  if (next !== station.code) {
+    store.updateStationMeta(station.layer, station.row, station.column, next)
+  }
+}
+
+function commitBufferCode(val: string | number): void {
+  const buf = selectedBuffer.value
+  if (!buf) return
+  const next = String(val).trim()
+  if (!next) {
+    bufferCodeDraft.value = buf.code
+    return
+  }
+  bufferCodeDraft.value = next
+  if (next !== buf.code) {
+    store.updateBufferMeta(buf.layer, buf.row, buf.column, { code: next })
+  }
+}
+
+function commitDeviceId(val: string | number): void {
+  const dev = store.selectedDeviceModel
+  if (!dev) return
+  const next = String(val).trim()
+  if (!next) {
+    deviceIdDraft.value = dev.deviceId
+    return
+  }
+  deviceIdDraft.value = next
+  if (next !== dev.deviceId) {
+    store.updateDevice(dev.deviceId, { deviceId: next })
+  }
+}
+
+function commitWarehouseName(val: string | number): void {
+  const next = String(val).trim()
+  warehouseNameDraft.value = next
+  if (next !== store.draft.warehouseName) {
+    store.setWarehouseName(next)
+  }
+}
+
+function commitBattery(val: number | number[]): void {
+  const dev = store.selectedDeviceModel
+  if (!dev || typeof val !== 'number') return
+  const current = dev.initialBattery ?? 100
+  if (val !== current) {
+    store.updateDevice(dev.deviceId, { initialBattery: val })
+  }
+}
 
 function hasDirection(flag: number): boolean {
   const c = store.selectedCellModel
@@ -103,36 +208,20 @@ function toggleDir(flag: number): void {
 
         <el-form-item v-if="selectedStation" label="充电桩编号">
           <el-input
-            :model-value="selectedStation.code"
+            v-model="stationCodeDraft"
             :disabled="readOnly"
             maxlength="32"
-            @change="
-              (val: string | number) =>
-                store.updateStationMeta(
-                  selectedStation!.layer,
-                  selectedStation!.row,
-                  selectedStation!.column,
-                  String(val),
-                )
-            "
+            @change="commitStationCode"
           />
         </el-form-item>
 
         <template v-if="selectedBuffer">
           <el-form-item label="缓冲位编号">
             <el-input
-              :model-value="selectedBuffer.code"
+              v-model="bufferCodeDraft"
               :disabled="readOnly"
               maxlength="32"
-              @change="
-                (val: string | number) =>
-                  store.updateBufferMeta(
-                    selectedBuffer!.layer,
-                    selectedBuffer!.row,
-                    selectedBuffer!.column,
-                    { code: String(val) },
-                  )
-              "
+              @change="commitBufferCode"
             />
           </el-form-item>
           <el-form-item label="缓冲位容量">
@@ -167,13 +256,10 @@ function toggleDir(flag: number): void {
       <el-form label-position="top" size="small">
         <el-form-item label="设备编号">
           <el-input
-            :model-value="store.selectedDeviceModel.deviceId"
+            v-model="deviceIdDraft"
             :disabled="readOnly"
             maxlength="32"
-            @change="
-              (val: string | number) =>
-                store.updateDevice(store.selectedDeviceModel!.deviceId, { deviceId: String(val) })
-            "
+            @change="commitDeviceId"
           />
         </el-form-item>
 
@@ -238,16 +324,12 @@ function toggleDir(flag: number): void {
 
         <el-form-item v-if="store.selectedDeviceModel.kind === 'Shuttle'" label="初始电量 (%)">
           <el-slider
-            :model-value="store.selectedDeviceModel.initialBattery ?? 100"
+            v-model="batteryDraft"
             :disabled="readOnly"
             :min="0"
             :max="100"
             show-input
-            @change="
-              (val: number | number[]) =>
-                typeof val === 'number' &&
-                store.updateDevice(store.selectedDeviceModel!.deviceId, { initialBattery: val })
-            "
+            @change="commitBattery"
           />
         </el-form-item>
 
@@ -270,10 +352,10 @@ function toggleDir(flag: number): void {
       <el-form label-position="top" size="small" style="margin-top: 10px">
         <el-form-item label="仓库名称">
           <el-input
-            :model-value="store.draft.warehouseName"
+            v-model="warehouseNameDraft"
             :disabled="readOnly"
             maxlength="64"
-            @change="(val: string | number) => store.setWarehouseName(String(val))"
+            @change="commitWarehouseName"
           />
         </el-form-item>
       </el-form>
