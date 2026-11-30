@@ -164,6 +164,7 @@ function handlePointerDown(evt: MouseEvent): void {
   }
 
   if (evt.button !== 0) return
+  if (renderer?.hasDeviceAt(evt.clientX, evt.clientY)) return
   const pt = worldPointFromEvent(evt)
   if (!pt) return
   const cell = pixelToCell(pt.x, pt.y, props.rows, props.columns)

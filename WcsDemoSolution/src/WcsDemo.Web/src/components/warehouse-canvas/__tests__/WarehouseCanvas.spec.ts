@@ -3,6 +3,7 @@ import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import WarehouseCanvas from '@/components/warehouse-canvas/WarehouseCanvas.vue'
+import { WarehouseKonvaRenderer } from '@/components/warehouse-canvas/renderer'
 import { cellRect, computeFitViewport } from '@/components/warehouse-canvas/geometry'
 import { createStarterLayout } from '@/utils/layoutTemplates'
 import { GRID_DIR } from '@/utils/connectivityCodec'
@@ -186,5 +187,50 @@ describe('WarehouseCanvas 组件', () => {
     expect(wrapper.emitted('select-cell')?.[0]).toEqual([{ layer: 1, row: 1, column: 1 }])
     expect(wrapper.emitted('paint-cell')).toBeUndefined()
     expect(wrapper.emitted('drop-new-device')).toBeUndefined()
+  })
+
+  it('当渲染器命中交互设备时，handlePointerDown 不派发 select-cell 以避免中断拖拽', async () => {
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockImplementation((() =>
+        new Proxy(
+          {
+            measureText: () => ({ width: 10 }),
+            getImageData: () => ({ data: new Uint8ClampedArray(4) }),
+          },
+          {
+            get: (obj, prop) => (prop in obj ? obj[prop as keyof typeof obj] : () => undefined),
+          },
+        )) as unknown as typeof HTMLCanvasElement.prototype.getContext)
+    const hasDeviceAtSpy = vi
+      .spyOn(WarehouseKonvaRenderer.prototype, 'hasDeviceAt')
+      .mockReturnValue(true)
+
+    try {
+      const layout = createStarterLayout()
+      const wrapper = mount(WarehouseCanvas, {
+        props: {
+          mode: 'editor',
+          rows: layout.rows,
+          columns: layout.columns,
+          layer: 1,
+          cells: layout.cells.filter((c) => c.layer === 1),
+          devices: layout.devices,
+          tool: 'select',
+        },
+        global: { plugins: [ElementPlus] },
+      })
+
+      const stage = wrapper.get('.canvas-stage')
+      const r1c1 = cellRect(1, 1)
+      const c1 = worldToClient(r1c1.x + r1c1.width / 2, r1c1.y + r1c1.height / 2, layout.rows, layout.columns)
+      await stage.trigger('mousedown', { button: 0, ...c1 })
+
+      expect(hasDeviceAtSpy).toHaveBeenCalled()
+      expect(wrapper.emitted('select-cell')).toBeUndefined()
+    } finally {
+      hasDeviceAtSpy.mockRestore()
+      getContextSpy.mockRestore()
+    }
   })
 })

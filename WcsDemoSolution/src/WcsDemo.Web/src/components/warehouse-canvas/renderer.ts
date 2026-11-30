@@ -30,6 +30,21 @@ export class WarehouseKonvaRenderer {
     this.stage.add(this.gridLayer, this.overlayLayer, this.deviceLayer, this.previewLayer)
   }
 
+  getStage(): Konva.Stage {
+    return this.stage
+  }
+
+  hasDeviceAt(clientX: number, clientY: number): boolean {
+    if (!this.deviceLayer.listening()) return false
+    const rect = this.stage.container().getBoundingClientRect()
+    return Boolean(
+      this.deviceLayer.getIntersection({
+        x: clientX - rect.left,
+        y: clientY - rect.top,
+      }),
+    )
+  }
+
   resize(width: number, height: number): void {
     this.stage.width(Math.max(width, 100))
     this.stage.height(Math.max(height, 100))
@@ -252,6 +267,9 @@ export class WarehouseKonvaRenderer {
 
   private renderDevices(state: CanvasRenderState): void {
     this.deviceLayer.destroyChildren()
+    const canInteractWithDevices =
+      state.mode === 'monitor' || state.readOnly || state.tool === 'select'
+    this.deviceLayer.listening(canInteractWithDevices)
     const canDrag = state.mode === 'editor' && !state.readOnly && state.tool === 'select'
 
     // 建模模式按布局设备绘制；监控模式优先叠加 liveDevices
@@ -320,6 +338,17 @@ export class WarehouseKonvaRenderer {
               : '#0f766e'
 
       if (dev.kind === 'Shuttle') {
+        if (dev.inHoist) {
+          group.add(
+            new Konva.Circle({
+              radius: 24,
+              stroke: '#7c3aed',
+              strokeWidth: 2,
+              dash: [4, 3],
+              listening: false,
+            }),
+          )
+        }
         group.add(
           new Konva.Circle({
             radius: 17,
@@ -355,6 +384,37 @@ export class WarehouseKonvaRenderer {
             }),
           )
         }
+        if (dev.inHoist) {
+          const badge = new Konva.Group({
+            x: 10,
+            y: -22,
+            name: 'in-hoist-badge',
+            listening: false,
+          })
+          badge.add(
+            new Konva.Rect({
+              width: 14,
+              height: 14,
+              cornerRadius: 4,
+              fill: '#7c3aed',
+              stroke: '#ffffff',
+              strokeWidth: 1,
+            }),
+          )
+          badge.add(
+            new Konva.Text({
+              x: 0,
+              y: 2,
+              width: 14,
+              align: 'center',
+              text: '轿',
+              fontSize: 9,
+              fontStyle: 'bold',
+              fill: '#ffffff',
+            }),
+          )
+          group.add(badge)
+        }
       } else {
         group.add(
           new Konva.Rect({
@@ -384,8 +444,14 @@ export class WarehouseKonvaRenderer {
         }),
       )
 
+      group.on('mousedown touchstart', (evt) => {
+        evt.cancelBubble = true
+        evt.evt?.stopPropagation?.()
+      })
+
       group.on('click tap', (evt) => {
         evt.cancelBubble = true
+        evt.evt?.stopPropagation?.()
         this.callbacks.onSelectDevice(dev.deviceId)
       })
 
@@ -394,7 +460,7 @@ export class WarehouseKonvaRenderer {
           const current = this.lastState
           if (!current) return
           const target = pixelToCell(group.x(), group.y(), current.rows, current.columns)
-          if (target) {
+          if (target && (target.row !== dev.row || target.column !== dev.column)) {
             this.callbacks.onMoveDevice(dev.deviceId, target.row, target.column)
           } else {
             this.renderDevices(current)
