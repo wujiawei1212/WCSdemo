@@ -1,0 +1,129 @@
+using WcsDemo.Contracts.Devices;
+using WcsDemo.Domain.Layout;
+using WcsDemo.Domain.Wcs;
+using WcsDemo.Wcs.State;
+using WcsDemo.Wcs.Topology;
+
+namespace WcsDemo.Wcs.Tests;
+
+public sealed class TopologyAndStateStoreTests
+{
+    public static WcsGridTopology CreateSampleTopology()
+    {
+        var warehouse = new Warehouse("测试立库", 3, 4, 2);
+        var version = new LayoutVersion(1, 1, "{}");
+
+        var cells = new List<GridCell>();
+        for (var layer = 1; layer <= 2; layer++)
+        {
+            cells.Add(new GridCell(1, layer, 1, 1, GridCellKind.HoistAccess, GridDirection.East | GridDirection.South));
+            cells.Add(new GridCell(1, layer, 1, 2, GridCellKind.Aisle, GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new GridCell(1, layer, 1, 3, GridCellKind.ChargingStation, GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new GridCell(1, layer, 1, 4, GridCellKind.HoistAccess, GridDirection.South | GridDirection.West));
+
+            cells.Add(new GridCell(1, layer, 2, 1, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South));
+            cells.Add(new GridCell(1, layer, 2, 2, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new GridCell(1, layer, 2, 3, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new GridCell(1, layer, 2, 4, GridCellKind.Location, GridDirection.North | GridDirection.South | GridDirection.West));
+
+            cells.Add(new GridCell(1, layer, 3, 1, GridCellKind.Aisle, GridDirection.North | GridDirection.East));
+            cells.Add(new GridCell(1, layer, 3, 2, GridCellKind.Aisle, GridDirection.North | GridDirection.East | GridDirection.West));
+            cells.Add(new GridCell(1, layer, 3, 3, GridCellKind.Buffer, GridDirection.North | GridDirection.East | GridDirection.West));
+            cells.Add(new GridCell(1, layer, 3, 4, GridCellKind.Aisle, GridDirection.North | GridDirection.West));
+        }
+
+        var devices = new List<DeviceInstance>
+        {
+            new(1, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 2, 1, 1, 80),
+            new(1, "SHUTTLE-02", DeviceKind.Shuttle, 5102, 2, 4, 1, 80),
+            new(1, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 1, 1, 1),
+            new(1, "LIFT-01", DeviceKind.Lift, 5301, 1, 1, 1),
+            new(1, "LIFT-02", DeviceKind.Lift, 5302, 1, 4, 1),
+        };
+
+        var stations = new List<ChargingStation>
+        {
+            new(1, "CHG-L01", 1, 1, 3),
+            new(1, "CHG-L02", 2, 1, 3),
+        };
+
+        var buffers = new List<BufferPosition>
+        {
+            new(1, "BUF-R3C3-L01", 1, 3, 3, 1),
+            new(1, "BUF-R3C3-L02", 2, 3, 3, 1),
+        };
+
+        return WcsGridTopology.Build(warehouse, version, cells, devices, stations, buffers);
+    }
+
+    [Fact]
+    public void Build_ResolvesLocationBufferStationAndHoistAccess()
+    {
+        var topology = CreateSampleTopology();
+
+        Assert.True(topology.TryResolveCode("R2-C03-L02", out var locCoord));
+        Assert.Equal(new GridCoord(2, 2, 3), locCoord);
+
+        Assert.True(topology.TryResolveCode("BUF-R3C3-L01", out var bufCoord));
+        Assert.Equal(new GridCoord(1, 3, 3), bufCoord);
+
+        Assert.True(topology.TryResolveCode("CHG-L02", out var chgCoord));
+        Assert.Equal(new GridCoord(2, 1, 3), chgCoord);
+
+        Assert.Equal(new GridCoord(2, 1, 1), topology.GetHoistAccess("LIFT-01", 2));
+        Assert.Equal(new GridCoord(1, 1, 4), topology.GetHoistAccess("LIFT-02", 1));
+        Assert.True(topology.TryGetHoistIdAt(new GridCoord(1, 1, 4), out var hoistId));
+        Assert.Equal("LIFT-02", hoistId);
+
+        var standby = topology.FindStandbyCells(1);
+        Assert.NotEmpty(standby);
+        Assert.Equal(new GridCoord(1, 3, 3), standby[0]);
+        Assert.DoesNotContain(new GridCoord(1, 1, 3), standby);
+        Assert.DoesNotContain(new GridCoord(1, 1, 1), standby);
+        Assert.DoesNotContain(new GridCoord(1, 1, 4), standby);
+    }
+
+    [Fact]
+    public void DeviceStateStore_TracksReportsAndDrainsDirtySnapshots()
+    {
+        var topology = CreateSampleTopology();
+        var time = new TestTimeProvider();
+        var store = new DeviceStateStore(time);
+
+        store.ResetForLayout(topology);
+        Assert.Equal(5, store.ListAll().Count);
+        Assert.False(store.AreAllConnectedDevicesReported());
+
+        store.MarkConnected("SHUTTLE-01");
+        Assert.False(store.AreAllConnectedDevicesReported());
+
+        store.ApplyStatusReport(new DeviceStatus(
+            "SHUTTLE-01",
+            DeviceType.Shuttle,
+            DeviceState.Charging,
+            new Position(1, 3, 1),
+            BatteryLevel: 45.5,
+            ChargingState: ChargingState.Charging,
+            IsLoaded: true,
+            InHoist: false,
+            HoistId: null));
+
+        Assert.True(store.AreAllConnectedDevicesReported());
+        var state = store.TryGet("SHUTTLE-01");
+        Assert.NotNull(state);
+        Assert.Equal(DeviceRunState.Charging, state.State);
+        Assert.Equal(DeviceChargingState.Charging, state.ChargingState);
+        Assert.Equal(45.5, state.BatteryLevel);
+        Assert.Equal(new GridCoord(1, 1, 3), state.Position);
+        Assert.True(state.IsLoaded);
+
+        var dirty = store.DrainDirtySnapshots();
+        Assert.Single(dirty);
+        Assert.Equal("SHUTTLE-01", dirty[0].DeviceId);
+        Assert.Empty(store.DrainDirtySnapshots());
+
+        store.MarkDisconnected("SHUTTLE-01");
+        Assert.Equal(DeviceRunState.Offline, store.TryGet("SHUTTLE-01")!.State);
+        Assert.Single(store.DrainDirtySnapshots());
+    }
+}
