@@ -155,4 +155,26 @@ public sealed class OrchestratorAndBatteryTests
         Assert.Null(shuttle.BatteryLevel);
         Assert.False(battery.CanAcceptNewWork(shuttle, policy));
     }
+
+    [Fact]
+    public void BuildStagesForRecovery_OutboundUnloaded_SelectsHoistUsingLoadedPath()
+    {
+        var (topology, _, store, reservations, orchestrator, _) = CreateContext();
+        store.ApplyStatusReport(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle,
+            new Position(2, 3, 2), 85, ChargingState: ChargingState.NotCharging,
+            IsLoaded: false, InHoist: false));
+
+        // 占用 2 层充电桩 (2,1,3) 并堵塞 R2-C04-L02 (2,2,4)，使 2 层到 LIFT-02 (2,1,4) 仅空车能穿行、载货不可达
+        Assert.True(reservations.TryAcquireChargingStation("SHUTTLE-02", null, new GridCoord(2, 1, 3), out _));
+        var blockedCargo = new HashSet<GridCoord> { new(2, 2, 4) };
+        var task = new TransferTask("TSK-OUT-REC-LD", TransferTaskType.Outbound, 50, "R2-C03-L02", "CONVEYOR-01", "OUT-002");
+
+        var stages = orchestrator.BuildStagesForRecovery(
+            topology, task, "SHUTTLE-01", blockedCargo);
+
+        Assert.NotNull(stages);
+        Assert.Contains(stages, s => s is LiftMoveStage { HoistId: "LIFT-01", TargetLayer: 1 });
+        Assert.DoesNotContain(stages, s => s is LiftMoveStage { HoistId: "LIFT-02" });
+    }
 }

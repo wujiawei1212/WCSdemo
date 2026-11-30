@@ -220,7 +220,7 @@ public sealed class TransferTaskOrchestrator
                 var anchorCoord = state.IsLoaded ? currentCoord : sourceCoord;
                 var hoist = _hoistScheduler.SelectBestHoist(
                     topology, shuttleId, anchorCoord, anchorCoord.Layer, targetLayer: 1,
-                    isLoaded: state.IsLoaded, blockedCargoCells);
+                    isLoaded: true, blockedCargoCells);
                 if (hoist is null) return null;
 
                 if (!state.IsLoaded)

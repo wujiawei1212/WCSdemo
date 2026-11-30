@@ -161,4 +161,37 @@ public sealed class SpaceReservationAndRoutingTests
         Assert.Equal(new GridCoord(1, 1, 4), selection.SourceAccess);
         Assert.Equal(new GridCoord(2, 1, 4), selection.TargetAccess);
     }
+
+    [Fact]
+    public void TryAcquireHoistShaft_EnforcesHoistCabinMutualExclusion()
+    {
+        var time = new TestTimeProvider();
+        var mgr = new SpaceReservationManager(time);
+
+        mgr.ReserveHoistCabin("SHUTTLE-01", "LIFT-01", taskId: 42);
+        // 他车不得覆盖已占用的轿厢预约
+        mgr.ReserveHoistCabin("SHUTTLE-02", "LIFT-01", taskId: 77);
+        Assert.True(mgr.IsHoistCabinFree("LIFT-01", "SHUTTLE-01"));
+        Assert.False(mgr.IsHoistCabinFree("LIFT-01", "SHUTTLE-02"));
+
+        // allowedShuttleInCabin 为 null（如 LiftMoveStage）或为他车时必须被拒绝
+        var deniedNull = mgr.TryAcquireHoistShaft(
+            "LIFT-01", taskId: 99, targetLayer: 2, allowedShuttleAtTargetAccess: null,
+            out var conflictNull, allowedShuttleInCabin: null);
+        Assert.False(deniedNull);
+        Assert.Equal("HoistCabin(LIFT-01)", conflictNull);
+
+        var deniedOther = mgr.TryAcquireHoistShaft(
+            "LIFT-01", taskId: 99, targetLayer: 2, allowedShuttleAtTargetAccess: null,
+            out var conflictOther, allowedShuttleInCabin: "SHUTTLE-02");
+        Assert.False(deniedOther);
+        Assert.Equal("HoistCabin(LIFT-01)", conflictOther);
+
+        // 允许轿厢内同一台穿梭车调用提升机井道
+        var allowedSame = mgr.TryAcquireHoistShaft(
+            "LIFT-01", taskId: 42, targetLayer: 2, allowedShuttleAtTargetAccess: null,
+            out var conflictSame, allowedShuttleInCabin: "SHUTTLE-01");
+        Assert.True(allowedSame);
+        Assert.Null(conflictSame);
+    }
 }

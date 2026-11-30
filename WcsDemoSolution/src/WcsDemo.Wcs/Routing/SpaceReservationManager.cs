@@ -217,15 +217,39 @@ public sealed class SpaceReservationManager
         }
     }
 
+    /// <summary>登记或保留穿梭车在提升机轿厢内的独占占位（如异常、离线或重启恢复期间防他车抢占）。</summary>
+    public void ReserveHoistCabin(string shuttleId, string hoistId, long? taskId = null)
+    {
+        if (string.IsNullOrWhiteSpace(shuttleId) || string.IsNullOrWhiteSpace(hoistId))
+            return;
+
+        var cabinKey = ReservationResourceKey.HoistCabin(hoistId);
+        var now = _timeProvider.GetUtcNow();
+        lock (_gate)
+        {
+            if (_reservations.TryGetValue(cabinKey, out var existing)
+                && !string.Equals(existing.DeviceId, shuttleId, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            var effectiveTaskId = taskId ?? existing?.TaskId;
+            _reservations[cabinKey] = new ReservationEntry(
+                cabinKey, shuttleId, effectiveTaskId, ReservationKind.Exclusive, StepDirection.None, now);
+        }
+    }
+
     public bool TryAcquireHoistShaft(
         string hoistId,
         long taskId,
         int targetLayer,
         string? allowedShuttleAtTargetAccess,
-        out string? conflictResourceKey)
+        out string? conflictResourceKey,
+        string? allowedShuttleInCabin = null)
     {
         conflictResourceKey = null;
         var shaftKey = ReservationResourceKey.HoistShaft(hoistId);
+        var cabinKey = ReservationResourceKey.HoistCabin(hoistId);
         var accessKey = ReservationResourceKey.HoistAccess(hoistId, targetLayer);
         var now = _timeProvider.GetUtcNow();
 
@@ -234,6 +258,14 @@ public sealed class SpaceReservationManager
             if (IsOccupiedByOther(shaftKey, hoistId))
             {
                 conflictResourceKey = shaftKey.ToKeyString();
+                return false;
+            }
+
+            if (_reservations.TryGetValue(cabinKey, out var cabinHolder)
+                && (allowedShuttleInCabin is null
+                    || !string.Equals(cabinHolder.DeviceId, allowedShuttleInCabin, StringComparison.OrdinalIgnoreCase)))
+            {
+                conflictResourceKey = cabinKey.ToKeyString();
                 return false;
             }
 
