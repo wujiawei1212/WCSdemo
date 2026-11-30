@@ -1,0 +1,157 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import ElementPlus from 'element-plus'
+import DevicesView from '@/views/DevicesView.vue'
+import { useAuthStore } from '@/stores/auth'
+import * as devicesApi from '@/api/devices'
+import * as settingsApi from '@/api/settings'
+
+const unsubscribeSpy = vi.fn()
+const connectMock = vi.fn().mockResolvedValue(undefined)
+const onMock = vi.fn(() => unsubscribeSpy)
+
+vi.mock('@/api/devices', () => ({
+  listDevicesApi: vi.fn(),
+  listReservationsApi: vi.fn(),
+  clearDeviceFaultApi: vi.fn(),
+  queryDeviceStatusApi: vi.fn(),
+}))
+vi.mock('@/api/settings', () => ({
+  listChargingPoliciesApi: vi.fn(),
+  getSimulationSettingApi: vi.fn(),
+}))
+vi.mock('@/composables/useRealtime', () => ({
+  useRealtime: () => ({
+    status: { value: 'connected' },
+    connect: connectMock,
+    disconnect: vi.fn().mockResolvedValue(undefined),
+    on: onMock,
+  }),
+}))
+
+describe('DevicesView 设备管理页', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    localStorage.clear()
+    vi.clearAllMocks()
+    connectMock.mockResolvedValue(undefined)
+  })
+
+  it('展示穿梭车电量、坐标、载货与在轿厢徽标，并允许操作员清故障与查状态', async () => {
+    const auth = useAuthStore()
+    auth.setSession({
+      token: 'jwt-op',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      user: { id: '2', userName: 'op1', displayName: '操作员', isActive: true, roles: ['Operator'] },
+    })
+
+    vi.mocked(devicesApi.listDevicesApi).mockResolvedValue([
+      {
+        deviceId: 'SHUTTLE-01',
+        kind: 'Shuttle',
+        port: 5101,
+        isConnected: true,
+        state: 'Fault',
+        batteryLevel: 35,
+        chargingState: 'NotCharging',
+        row: 1,
+        column: 3,
+        layer: 2,
+        isLoaded: true,
+        inHoist: true,
+        hoistId: 'LIFT-01',
+        updatedAt: '2026-11-30T10:00:00Z',
+      },
+      {
+        deviceId: 'LIFT-01',
+        kind: 'Lift',
+        port: 5301,
+        isConnected: true,
+        state: 'Idle',
+        batteryLevel: null,
+        chargingState: 'NotCharging',
+        row: 1,
+        column: 1,
+        layer: 2,
+        isLoaded: false,
+        inHoist: false,
+        hoistId: null,
+        updatedAt: '2026-11-30T10:00:00Z',
+      },
+    ])
+    vi.mocked(devicesApi.clearDeviceFaultApi).mockResolvedValue('已向设备 SHUTTLE-01 发送清故障指令')
+    vi.mocked(devicesApi.queryDeviceStatusApi).mockResolvedValue('已向设备 LIFT-01 发送状态查询')
+    vi.mocked(settingsApi.listChargingPoliciesApi).mockResolvedValue([])
+
+    const wrapper = mount(DevicesView, {
+      global: { plugins: [ElementPlus] },
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('SHUTTLE-01')
+    expect(wrapper.text()).toContain('轿厢(LIFT-01)')
+    expect(wrapper.text()).toContain('载货中')
+    expect(wrapper.text()).toContain('在轿厢')
+
+    await wrapper.get('[data-testid="clear-fault-SHUTTLE-01"]').trigger('click')
+    await flushPromises()
+    expect(devicesApi.clearDeviceFaultApi).toHaveBeenCalledWith('SHUTTLE-01')
+
+    const queryButtons = wrapper.findAll('button').filter((b) => b.text().includes('查状态'))
+    expect(queryButtons.length).toBe(2)
+    await queryButtons[1].trigger('click')
+    await flushPromises()
+    expect(devicesApi.queryDeviceStatusApi).toHaveBeenCalledWith('LIFT-01')
+
+    wrapper.unmount()
+    expect(unsubscribeSpy).toHaveBeenCalled()
+  })
+
+  it('在异步刷新完成前卸载不会泄漏实时订阅', async () => {
+    let resolveDevices!: (value: Awaited<ReturnType<typeof devicesApi.listDevicesApi>>) => void
+    vi.mocked(devicesApi.listDevicesApi).mockReturnValue(
+      new Promise((resolve) => {
+        resolveDevices = resolve
+      }),
+    )
+    vi.mocked(settingsApi.listChargingPoliciesApi).mockResolvedValue([])
+
+    const wrapper = mount(DevicesView, {
+      global: { plugins: [ElementPlus] },
+    })
+
+    wrapper.unmount()
+
+    resolveDevices([])
+    await flushPromises()
+
+    expect(onMock).not.toHaveBeenCalled()
+    expect(connectMock).not.toHaveBeenCalled()
+  })
+
+  it('在 realtime.connect 挂起期间卸载会清理已注册的实时订阅', async () => {
+    let resolveConnect!: () => void
+    connectMock.mockReturnValue(
+      new Promise<void>((resolve) => {
+        resolveConnect = resolve
+      }),
+    )
+    vi.mocked(devicesApi.listDevicesApi).mockResolvedValue([])
+    vi.mocked(settingsApi.listChargingPoliciesApi).mockResolvedValue([])
+
+    const wrapper = mount(DevicesView, {
+      global: { plugins: [ElementPlus] },
+    })
+    await flushPromises()
+
+    expect(onMock).toHaveBeenCalled()
+    expect(unsubscribeSpy).not.toHaveBeenCalled()
+
+    wrapper.unmount()
+    expect(unsubscribeSpy).toHaveBeenCalled()
+
+    resolveConnect()
+    await flushPromises()
+  })
+})
