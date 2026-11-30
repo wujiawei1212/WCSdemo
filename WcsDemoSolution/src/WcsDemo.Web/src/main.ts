@@ -1,12 +1,36 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessage } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import 'element-plus/dist/index.css'
 import './styles/main.css'
 import App from './App.vue'
+import router from './router'
+import { configureHttpAuth } from './api/http'
+import { useAuthStore } from './stores/auth'
 
 const app = createApp(App)
-app.use(createPinia())
+const pinia = createPinia()
+
+app.use(pinia)
+app.use(router)
 app.use(ElementPlus, { locale: zhCn })
+
+const authStore = useAuthStore(pinia)
+configureHttpAuth({
+  getToken: () => authStore.token,
+  onUnauthorized: () => {
+    authStore.logout()
+    if (router.currentRoute.value.name !== 'Login') {
+      void router.push({
+        name: 'Login',
+        query: { redirect: router.currentRoute.value.fullPath },
+      })
+    }
+  },
+  onForbidden: (message: string) => {
+    ElMessage.warning(message || '当前账号无权执行该操作')
+  },
+})
+
 app.mount('#app')
