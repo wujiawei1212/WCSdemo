@@ -96,7 +96,7 @@ export function installAuthGuard(router: Router): void {
       return { name: 'Login', query: { redirect: to.fullPath } }
     }
 
-    if (!authStore.sessionVerified && !authStore.user) {
+    if (!authStore.sessionVerified) {
       const restored = await authStore.restoreSession()
       if (!restored) {
         return { name: 'Login', query: { redirect: to.fullPath } }
