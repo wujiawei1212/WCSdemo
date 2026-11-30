@@ -1,0 +1,63 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using WcsDemo.Wcs.Engine;
+using WcsDemoWebApi.Auth;
+using WcsDemoWebApi.Common;
+
+namespace WcsDemoWebApi.Controllers;
+
+/// <summary>WCS 设备实时状态、空间预约视图与人工清故障控制接口。</summary>
+[ApiController]
+[Route("api/v1/devices")]
+[Authorize(Policy = AuthPolicies.ViewerOrAbove)]
+public sealed class DevicesController(IWcsControlService wcsControl) : ControllerBase
+{
+    /// <summary>查询全部设备实时状态。</summary>
+    [HttpGet]
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<DeviceViewDto>>>> List(
+        CancellationToken cancellationToken)
+    {
+        var devices = await wcsControl.ListDevicesAsync(cancellationToken);
+        return Ok(ApiResponse<IReadOnlyList<DeviceViewDto>>.Ok(devices));
+    }
+
+    /// <summary>查询当前有效空间预约视图。</summary>
+    [HttpGet("reservations")]
+    public ActionResult<ApiResponse<IReadOnlyList<ReservationViewDto>>> ListReservations()
+    {
+        var entries = wcsControl.ListReservations();
+        return Ok(ApiResponse<IReadOnlyList<ReservationViewDto>>.Ok(entries));
+    }
+
+    /// <summary>按设备编号查询单台设备实时状态。</summary>
+    [HttpGet("{deviceId}")]
+    public async Task<ActionResult<ApiResponse<DeviceViewDto>>> GetById(
+        string deviceId,
+        CancellationToken cancellationToken)
+    {
+        var device = await wcsControl.GetDeviceAsync(deviceId, cancellationToken);
+        return Ok(ApiResponse<DeviceViewDto>.Ok(device));
+    }
+
+    /// <summary>人工向设备发送清故障指令（操作员及以上）。</summary>
+    [HttpPost("{deviceId}/clear-fault")]
+    [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
+    public async Task<ActionResult<ApiResponse<object?>>> ClearFault(
+        string deviceId,
+        CancellationToken cancellationToken)
+    {
+        await wcsControl.ClearFaultAsync(deviceId, User.Identity?.Name, cancellationToken);
+        return Ok(ApiResponse<object?>.Ok(null, $"已向设备 {deviceId} 发送清故障指令"));
+    }
+
+    /// <summary>向设备发送状态主动查询指令（操作员及以上）。</summary>
+    [HttpPost("{deviceId}/query-status")]
+    [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
+    public async Task<ActionResult<ApiResponse<object?>>> QueryStatus(
+        string deviceId,
+        CancellationToken cancellationToken)
+    {
+        await wcsControl.QueryStatusAsync(deviceId, cancellationToken);
+        return Ok(ApiResponse<object?>.Ok(null, $"已向设备 {deviceId} 发送状态查询"));
+    }
+}

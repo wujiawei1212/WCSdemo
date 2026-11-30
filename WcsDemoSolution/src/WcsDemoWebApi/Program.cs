@@ -4,14 +4,18 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Serilog;
+using WcsDemo.Domain.Wcs;
 using WcsDemo.Infrastructure;
 using WcsDemo.Infrastructure.Identity;
+using WcsDemo.Wcs;
 using WcsDemo.Wms;
 using WcsDemoWebApi.Auth;
 using WcsDemoWebApi.Common;
+using WcsDemoWebApi.Hubs;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -52,6 +56,15 @@ builder.Services.AddOpenApi();
 builder.Services.AddWcsInfrastructure(connectionString);
 builder.Services.AddWcsIdentity().AddDefaultTokenProviders();
 builder.Services.AddWcsWms();
+builder.Services.AddWcsEngine(builder.Configuration);
+builder.Services.AddSignalR()
+    .AddJsonProtocol(options =>
+    {
+        options.PayloadSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+        options.PayloadSerializerOptions.Converters.Add(
+            new JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false));
+    });
+builder.Services.Replace(ServiceDescriptor.Singleton<IWcsMonitorNotifier, SignalRMonitorNotifier>());
 
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
 builder.Services.Configure<SimulatorApiKeyOptions>(
@@ -90,6 +103,16 @@ builder.Services
 
         options.Events = new JwtBearerEvents
         {
+            OnMessageReceived = context =>
+            {
+                var accessToken = context.Request.Query["access_token"];
+                var path = context.HttpContext.Request.Path;
+                if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs/monitor"))
+                {
+                    context.Token = accessToken;
+                }
+                return Task.CompletedTask;
+            },
             OnTokenValidated = async context =>
             {
                 var userId = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier)
@@ -111,7 +134,8 @@ builder.Services
 builder.Services.AddAuthorization(AuthPolicies.Configure);
 
 builder.Services.AddHealthChecks()
-    .AddCheck<DatabaseHealthCheck>("database");
+    .AddCheck<DatabaseHealthCheck>("database")
+    .AddCheck<WcsHealthCheck>("wcs");
 
 var app = builder.Build();
 
@@ -127,6 +151,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapHub<MonitorHub>("/hubs/monitor");
 app.MapHealthChecks("/health").AllowAnonymous();
 
 if (app.Configuration.GetValue("Identity:SeedDefaultAdmin", true))

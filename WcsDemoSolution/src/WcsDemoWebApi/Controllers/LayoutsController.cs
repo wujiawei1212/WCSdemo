@@ -3,6 +3,8 @@ using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using WcsDemo.Domain.Wcs;
+using WcsDemo.Wcs.Engine;
 using WcsDemo.Wms.Services;
 using WcsDemoWebApi.Auth;
 using WcsDemoWebApi.Common;
@@ -14,7 +16,9 @@ namespace WcsDemoWebApi.Controllers;
 [Route("api/v1/layouts")]
 public sealed class LayoutsController(
     ILayoutService layoutService,
-    IOptions<SimulatorApiKeyOptions> simulatorKeyOptions) : ControllerBase
+    IOptions<SimulatorApiKeyOptions> simulatorKeyOptions,
+    IWcsEngineControl engineControl,
+    IWcsMonitorNotifier monitorNotifier) : ControllerBase
 {
     /// <summary>获取当前已发布布局详情。</summary>
     [HttpGet("current")]
@@ -58,6 +62,10 @@ public sealed class LayoutsController(
     {
         var published = await layoutService.PublishAsync(
             request, User.Identity?.Name, cancellationToken);
+        await engineControl.RequestLayoutReloadAsync(cancellationToken);
+        await monitorNotifier.NotifyLayoutPublishedAsync(
+            new LayoutPublishedEvent(published.WarehouseId, published.CurrentVersionNumber, published.PublishedAt),
+            cancellationToken);
         return Ok(ApiResponse<PublishedLayoutView>.Ok(published, "布局发布成功"));
     }
 
@@ -70,6 +78,10 @@ public sealed class LayoutsController(
     {
         var layout = await layoutService.RollbackAsync(
             version, User.Identity?.Name, cancellationToken);
+        await engineControl.RequestLayoutReloadAsync(cancellationToken);
+        await monitorNotifier.NotifyLayoutPublishedAsync(
+            new LayoutPublishedEvent(layout.WarehouseId, layout.CurrentVersionNumber, layout.PublishedAt),
+            cancellationToken);
         return Ok(ApiResponse<PublishedLayoutView>.Ok(layout, $"已回滚至版本 {version}"));
     }
 

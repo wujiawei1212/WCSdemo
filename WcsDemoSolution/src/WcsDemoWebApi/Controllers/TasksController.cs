@@ -3,19 +3,21 @@ using Microsoft.AspNetCore.Mvc;
 using WcsDemo.Domain.Common;
 using WcsDemo.Domain.Wcs;
 using WcsDemo.Domain.Wcs.Repositories;
+using WcsDemo.Wcs.Engine;
 using WcsDemoWebApi.Auth;
 using WcsDemoWebApi.Common;
 
 namespace WcsDemoWebApi.Controllers;
 
-/// <summary>WCS 搬运任务、步骤与事件只读查询接口。</summary>
+/// <summary>WCS 搬运任务、步骤与事件查询及失败任务重发接口。</summary>
 [ApiController]
 [Route("api/v1/tasks")]
 [Authorize(Policy = AuthPolicies.ViewerOrAbove)]
 public sealed class TasksController(
     ITransferTaskRepository transferTasks,
     ITaskStepRepository taskSteps,
-    ITaskEventRepository taskEvents) : ControllerBase
+    ITaskEventRepository taskEvents,
+    IWcsControlService wcsControl) : ControllerBase
 {
     /// <summary>搬运任务响应视图。</summary>
     public sealed record TransferTaskResponse(
@@ -117,6 +119,17 @@ public sealed class TasksController(
         var events = await taskEvents.ListByTaskAsync(id, cancellationToken);
         var result = events.Select(ToEventResponse).ToArray();
         return Ok(ApiResponse<IReadOnlyList<TaskEventResponse>>.Ok(result));
+    }
+
+    /// <summary>人工清障后重新下发失败任务（操作员及以上）。</summary>
+    [HttpPost("{id:long}/requeue")]
+    [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
+    public async Task<ActionResult<ApiResponse<TransferTaskResponse>>> Requeue(
+        long id,
+        CancellationToken cancellationToken)
+    {
+        var task = await wcsControl.RequeueTaskAsync(id, User.Identity?.Name, cancellationToken);
+        return Ok(ApiResponse<TransferTaskResponse>.Ok(ToTaskResponse(task), "任务已重新排队等待调度"));
     }
 
     private static TransferTaskResponse ToTaskResponse(TransferTask task) =>

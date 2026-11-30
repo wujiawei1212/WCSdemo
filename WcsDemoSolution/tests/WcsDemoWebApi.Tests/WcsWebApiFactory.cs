@@ -19,6 +19,21 @@ namespace WcsDemoWebApi.Tests;
 public sealed class WcsWebApiFactory : WebApplicationFactory<Program>
 {
     private readonly string _dbName = $"webapi-tests-{Guid.NewGuid():N}";
+    private readonly bool _enableWcsEngine;
+    private readonly IReadOnlyDictionary<string, string?>? _extraConfig;
+
+    public WcsWebApiFactory()
+        : this(enableWcsEngine: false, extraConfig: null)
+    {
+    }
+
+    internal WcsWebApiFactory(
+        bool enableWcsEngine,
+        IReadOnlyDictionary<string, string?>? extraConfig = null)
+    {
+        _enableWcsEngine = enableWcsEngine;
+        _extraConfig = extraConfig;
+    }
 
     public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -29,7 +44,7 @@ public sealed class WcsWebApiFactory : WebApplicationFactory<Program>
     {
         builder.ConfigureAppConfiguration((_, config) =>
         {
-            config.AddInMemoryCollection(new Dictionary<string, string?>
+            var settings = new Dictionary<string, string?>
             {
                 ["Jwt:SigningKey"] = "wcsdemo-test-signing-key-at-least-32-bytes!",
                 ["Jwt:Issuer"] = "WcsDemo.Tests",
@@ -37,7 +52,16 @@ public sealed class WcsWebApiFactory : WebApplicationFactory<Program>
                 ["Jwt:ExpireMinutes"] = "60",
                 ["Identity:SeedDefaultAdmin"] = "true",
                 ["Serilog:ConsoleOnly"] = "true",
-            });
+                ["Wcs:Enabled"] = _enableWcsEngine ? "true" : "false",
+            };
+
+            if (_extraConfig is not null)
+            {
+                foreach (var kv in _extraConfig)
+                    settings[kv.Key] = kv.Value;
+            }
+
+            config.AddInMemoryCollection(settings);
         });
 
         builder.ConfigureServices(services =>
@@ -95,10 +119,10 @@ public sealed class WcsWebApiFactory : WebApplicationFactory<Program>
         return user;
     }
 
-    /// <summary>创建已携带指定账号 JWT 的 HttpClient。</summary>
-    public async Task<HttpClient> CreateAuthenticatedClientAsync(string userName, string password)
+    /// <summary>登录并获取指定账号的 JWT 访问令牌。</summary>
+    public async Task<string> LoginAndGetTokenAsync(string userName, string password)
     {
-        var client = CreateClient();
+        using var client = CreateClient();
         var loginResp = await client.PostAsJsonAsync(
             "/api/v1/auth/login",
             new { userName, password });
@@ -113,6 +137,14 @@ public sealed class WcsWebApiFactory : WebApplicationFactory<Program>
         if (string.IsNullOrWhiteSpace(token))
             throw new InvalidOperationException("登录响应未包含有效的 JWT Token");
 
+        return token;
+    }
+
+    /// <summary>创建已携带指定账号 JWT 的 HttpClient。</summary>
+    public async Task<HttpClient> CreateAuthenticatedClientAsync(string userName, string password)
+    {
+        var token = await LoginAndGetTokenAsync(userName, password);
+        var client = CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return client;
     }
