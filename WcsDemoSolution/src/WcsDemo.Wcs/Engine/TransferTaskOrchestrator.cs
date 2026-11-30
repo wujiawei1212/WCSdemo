@@ -217,8 +217,9 @@ public sealed class TransferTaskOrchestrator
                 var conveyorId = ResolveConveyorId(topology, task.TargetCode);
                 if (conveyorId is null) return null;
 
+                var anchorCoord = state.IsLoaded ? currentCoord : sourceCoord;
                 var hoist = _hoistScheduler.SelectBestHoist(
-                    topology, shuttleId, currentCoord, sourceCoord.Layer, targetLayer: 1,
+                    topology, shuttleId, anchorCoord, anchorCoord.Layer, targetLayer: 1,
                     isLoaded: state.IsLoaded, blockedCargoCells);
                 if (hoist is null) return null;
 
@@ -237,7 +238,7 @@ public sealed class TransferTaskOrchestrator
                 if (toHoist is null) return null;
                 stages.AddRange(toHoist);
                 stages.Add(new ShuttleForkStage(shuttleId, hoist.SourceAccess, IsFetch: false, TargetIsBuffer: false));
-                if (sourceCoord.Layer != 1)
+                if (anchorCoord.Layer != 1)
                 {
                     stages.Add(new LiftMoveStage(
                         hoist.HoistId, 1, topology.GetHoistAccess(hoist.HoistId, 1)!.Value, null));

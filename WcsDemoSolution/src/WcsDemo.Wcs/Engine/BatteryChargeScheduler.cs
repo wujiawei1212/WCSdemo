@@ -49,11 +49,11 @@ public sealed class BatteryChargeScheduler
 
     public bool CanAcceptNewWork(DeviceRuntimeState shuttleState, ChargingPolicy policy)
     {
-        if (shuttleState.BatteryLevel is not double battery)
-            return true;
-
         if (shuttleState.State == DeviceRunState.Charging)
             return false;
+
+        if (shuttleState.BatteryLevel is not double battery)
+            return true;
 
         // 低于紧急或低电量阈值均不接新搬运任务（符合设计 5.5）
         return battery >= policy.LowBatteryThreshold

@@ -119,4 +119,40 @@ public sealed class OrchestratorAndBatteryTests
         Assert.Contains(actions, a => a is CreateChargeTaskAction { DeviceId: "SHUTTLE-01", TargetStationCode: "CHG-L01" });
         Assert.Contains(actions, a => a is CreateLeaveChargerTaskAction { DeviceId: "SHUTTLE-02" });
     }
+
+    [Fact]
+    public void BuildStagesForRecovery_OutboundOnLayer2WhenEmptyShuttleOnLayer1_Succeeds()
+    {
+        var (topology, _, store, _, orchestrator, _) = CreateContext();
+        store.ApplyStatusReport(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle,
+            new Position(2, 1, 1), 85, ChargingState.NotCharging,
+            IsLoaded: false, InHoist: false));
+
+        var task = new TransferTask("TSK-OUT-REC", TransferTaskType.Outbound, 50, "R2-C01-L02", "CONVEYOR-01", "OUT-001");
+
+        var stages = orchestrator.BuildStagesForRecovery(
+            topology, task, "SHUTTLE-01", new HashSet<GridCoord>());
+
+        Assert.NotNull(stages);
+        Assert.Contains(stages, s => s is HoistTransferStage { SourceLayer: 1, TargetLayer: 2 });
+        Assert.Contains(stages, s => s is ShuttleForkStage { IsFetch: true, Target: { Layer: 2, Row: 2, Column: 1 } });
+        Assert.Contains(stages, s => s is LiftMoveStage { TargetLayer: 1 });
+        Assert.IsType<ConveyorTransferStage>(stages[^1]);
+    }
+
+    [Fact]
+    public void CanAcceptNewWork_ReturnsFalseWhenChargingEvenIfBatteryLevelIsNull()
+    {
+        var (_, _, store, _, _, battery) = CreateContext();
+        var policy = new ChargingPolicy(lowBatteryThreshold: 20, criticalBatteryThreshold: 10, targetChargeLevel: 90);
+        store.ApplyStatusReport(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Charging,
+            new Position(1, 3, 1), BatteryLevel: null, ChargingState: ChargingState.Charging));
+
+        var shuttle = store.TryGet("SHUTTLE-01")!;
+
+        Assert.Null(shuttle.BatteryLevel);
+        Assert.False(battery.CanAcceptNewWork(shuttle, policy));
+    }
 }
