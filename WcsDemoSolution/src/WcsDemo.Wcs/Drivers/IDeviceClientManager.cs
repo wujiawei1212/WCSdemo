@@ -1,0 +1,38 @@
+using System.Threading.Channels;
+using WcsDemo.Domain.Layout;
+
+namespace WcsDemo.Wcs.Drivers;
+
+/// <summary>设备 TCP 连接端点定义。</summary>
+public sealed record DeviceEndpoint(string DeviceId, DeviceKind Kind, int Port);
+
+/// <summary>WCS 设备通信驱动门面（支持真实 TCP 与测试替身）。</summary>
+public interface IDeviceClientManager : IAsyncDisposable
+{
+    ChannelReader<DeviceChannelEvent> Events { get; }
+
+    void PostWakeup(string reason);
+
+    Task SyncDevicesAsync(IReadOnlyList<DeviceEndpoint> endpoints, CancellationToken cancellationToken);
+
+    Task<bool> SendTaskRequestAsync(
+        string deviceId,
+        string correlationId,
+        string command,
+        object args,
+        CancellationToken cancellationToken);
+
+    Task<bool> SendClearFaultAsync(
+        string deviceId,
+        string correlationId,
+        CancellationToken cancellationToken);
+
+    Task<bool> SendStatusQueryAsync(
+        string deviceId,
+        string correlationId,
+        CancellationToken cancellationToken);
+
+    bool IsConnected(string deviceId);
+
+    int GetConnectedCount();
+}
