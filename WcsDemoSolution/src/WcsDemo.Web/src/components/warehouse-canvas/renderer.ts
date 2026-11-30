@@ -1,9 +1,24 @@
 import Konva from 'konva'
 import type { LayoutCellModel, LayoutDeviceModel } from '@/types/layout'
+import type { DeviceChargingState } from '@/types/realtime'
 import { DIRECTION_LIST, GRID_DIR } from '@/utils/connectivityCodec'
 import { cellKey } from '@/utils/layoutValidator'
 import { CELL_SIZE, GRID_PADDING, cellRect, pixelToCell } from './geometry'
-import { CELL_KIND_META, type CanvasRenderState, type CanvasViewport } from './types'
+import {
+  CELL_KIND_META,
+  type CanvasRenderState,
+  type CanvasReservationOverlay,
+  type CanvasViewport,
+} from './types'
+
+const RESERVATION_STYLE: Record<
+  CanvasReservationOverlay['kind'],
+  { stroke: string; dash?: number[] }
+> = {
+  Physical: { stroke: '#dc2626' },
+  Window: { stroke: '#f97316', dash: [6, 3] },
+  Exclusive: { stroke: '#7c3aed', dash: [3, 3] },
+}
 
 export interface RendererCallbacks {
   onSelectDevice: (deviceId: string) => void
@@ -19,6 +34,8 @@ export class WarehouseKonvaRenderer {
   private readonly previewLayer: Konva.Layer
   private readonly callbacks: RendererCallbacks
   private lastState: CanvasRenderState | null = null
+  private readonly lastDeviceCoords = new Map<string, { x: number; y: number; layer: number }>()
+  private activeTweens: Konva.Tween[] = []
 
   constructor(container: HTMLDivElement, width: number, height: number, callbacks: RendererCallbacks) {
     this.callbacks = callbacks
@@ -102,13 +119,15 @@ export class WarehouseKonvaRenderer {
       )
     }
 
+    const layerCells = state.cells.filter((c) => c.layer === state.layer)
+
     const cellMap = new Map<string, LayoutCellModel>()
-    for (const c of state.cells) {
+    for (const c of layerCells) {
       cellMap.set(`${c.row}:${c.column}`, c)
     }
 
     // 绘制网格单元
-    for (const cell of state.cells) {
+    for (const cell of layerCells) {
       const rect = cellRect(cell.row, cell.column)
       const meta = CELL_KIND_META[cell.kind]
       const isSelected =
@@ -161,7 +180,7 @@ export class WarehouseKonvaRenderer {
     }
 
     // 绘制四向联通通道线（对称绿色通道；单向不对称或越界红色虚线预警）
-    for (const cell of state.cells) {
+    for (const cell of layerCells) {
       const rect = cellRect(cell.row, cell.column)
       const cx = rect.x + CELL_SIZE / 2
       const cy = rect.y + CELL_SIZE / 2
@@ -225,20 +244,52 @@ export class WarehouseKonvaRenderer {
         Disabled: 'rgba(100, 116, 139, 0.35)',
       }
       for (const ov of state.locationOverlays) {
-        const color = colorByStatus[ov.status]
-        if (!color) continue
         const rect = cellRect(ov.row, ov.column)
-        this.overlayLayer.add(
-          new Konva.Rect({
-            x: rect.x + 8,
-            y: rect.y + 8,
-            width: CELL_SIZE - 16,
-            height: CELL_SIZE - 16,
-            cornerRadius: 6,
-            fill: color,
+        const color = colorByStatus[ov.status]
+        if (color) {
+          this.overlayLayer.add(
+            new Konva.Rect({
+              x: rect.x + 8,
+              y: rect.y + 8,
+              width: CELL_SIZE - 16,
+              height: CELL_SIZE - 16,
+              cornerRadius: 6,
+              fill: color,
+              listening: false,
+            }),
+          )
+        }
+        if (ov.bufferOccupiedCount && ov.bufferOccupiedCount > 0) {
+          const badge = new Konva.Group({
+            x: rect.x + 6,
+            y: rect.y + CELL_SIZE - 20,
+            name: 'buffer-badge',
             listening: false,
-          }),
-        )
+          })
+          badge.add(
+            new Konva.Rect({
+              width: 44,
+              height: 14,
+              cornerRadius: 4,
+              fill: '#f59e0b',
+              stroke: '#ffffff',
+              strokeWidth: 1,
+            }),
+          )
+          badge.add(
+            new Konva.Text({
+              x: 0,
+              y: 2,
+              width: 44,
+              align: 'center',
+              text: `暂存 ${ov.bufferOccupiedCount}`,
+              fontSize: 9,
+              fontStyle: 'bold',
+              fill: '#ffffff',
+            }),
+          )
+          this.overlayLayer.add(badge)
+        }
       }
     }
 
@@ -246,6 +297,7 @@ export class WarehouseKonvaRenderer {
     if (state.showReservations && state.reservations && state.reservations.length > 0) {
       for (const res of state.reservations) {
         const rect = cellRect(res.row, res.column)
+        const resStyle = RESERVATION_STYLE[res.kind]
         this.overlayLayer.add(
           new Konva.Rect({
             x: rect.x + 3,
@@ -253,9 +305,9 @@ export class WarehouseKonvaRenderer {
             width: CELL_SIZE - 6,
             height: CELL_SIZE - 6,
             cornerRadius: 8,
-            stroke: res.kind === 'Physical' ? '#dc2626' : '#f97316',
+            stroke: resStyle.stroke,
             strokeWidth: 2,
-            dash: res.kind === 'Window' ? [6, 3] : undefined,
+            dash: resStyle.dash,
             listening: false,
           }),
         )
@@ -265,8 +317,19 @@ export class WarehouseKonvaRenderer {
     this.overlayLayer.batchDraw()
   }
 
+  private clearActiveTweens(): void {
+    for (const tween of this.activeTweens) {
+      tween.destroy()
+    }
+    this.activeTweens = []
+  }
+
   private renderDevices(state: CanvasRenderState): void {
+    this.clearActiveTweens()
     this.deviceLayer.destroyChildren()
+    if (state.mode !== 'monitor') {
+      this.lastDeviceCoords.clear()
+    }
     const canInteractWithDevices =
       state.mode === 'monitor' || state.readOnly || state.tool === 'select'
     this.deviceLayer.listening(canInteractWithDevices)
@@ -279,9 +342,13 @@ export class WarehouseKonvaRenderer {
       row: number
       column: number
       battery: number | null
+      chargingState?: DeviceChargingState
       isLoaded: boolean
       inHoist: boolean
+      hoistLayer?: number | null
       isFault: boolean
+      isLowBattery: boolean
+      isWaitingAlert: boolean
     }> =
       state.mode === 'monitor' && state.liveDevices
         ? state.liveDevices
@@ -292,9 +359,13 @@ export class WarehouseKonvaRenderer {
               row: d.row,
               column: d.column,
               battery: d.batteryLevel,
+              chargingState: d.chargingState,
               isLoaded: d.isLoaded,
               inHoist: d.inHoist,
+              hoistLayer: d.hoistLayer,
               isFault: d.state === 'Fault' || d.state === 'Offline',
+              isLowBattery: Boolean(d.isLowBattery),
+              isWaitingAlert: Boolean(d.isWaitingAlert),
             }))
         : state.devices
             .filter((d) => d.kind === 'Lift' || d.layer === state.layer)
@@ -304,9 +375,13 @@ export class WarehouseKonvaRenderer {
               row: d.row,
               column: d.column,
               battery: d.initialBattery,
+              chargingState: undefined,
               isLoaded: false,
               inHoist: false,
+              hoistLayer: null,
               isFault: false,
+              isLowBattery: false,
+              isWaitingAlert: false,
             }))
 
     // 同格多设备微偏移避免完全遮挡
@@ -337,7 +412,31 @@ export class WarehouseKonvaRenderer {
               ? '#7c3aed'
               : '#0f766e'
 
+      if (dev.isLowBattery || dev.isWaitingAlert || dev.isFault) {
+        group.add(
+          new Konva.Circle({
+            radius: 26,
+            stroke: '#ef4444',
+            strokeWidth: 2,
+            dash: [4, 3],
+            name: 'alert-halo',
+            listening: false,
+          }),
+        )
+      }
+
       if (dev.kind === 'Shuttle') {
+        if (dev.chargingState === 'Charging') {
+          group.add(
+            new Konva.Circle({
+              radius: 25,
+              stroke: '#10b981',
+              strokeWidth: 2,
+              name: 'charging-halo',
+              listening: false,
+            }),
+          )
+        }
         if (dev.inHoist) {
           group.add(
             new Konva.Circle({
@@ -428,6 +527,37 @@ export class WarehouseKonvaRenderer {
             strokeWidth: isSelected ? 3 : 1.5,
           }),
         )
+        if (dev.kind === 'Lift' && typeof dev.hoistLayer === 'number') {
+          const layerBadge = new Konva.Group({
+            x: 6,
+            y: -21,
+            name: 'lift-layer-badge',
+            listening: false,
+          })
+          layerBadge.add(
+            new Konva.Rect({
+              width: 20,
+              height: 14,
+              cornerRadius: 4,
+              fill: dev.hoistLayer === state.layer ? '#10b981' : '#475569',
+              stroke: '#ffffff',
+              strokeWidth: 1,
+            }),
+          )
+          layerBadge.add(
+            new Konva.Text({
+              x: 0,
+              y: 2,
+              width: 20,
+              align: 'center',
+              text: `L${dev.hoistLayer}`,
+              fontSize: 9,
+              fontStyle: 'bold',
+              fill: '#ffffff',
+            }),
+          )
+          group.add(layerBadge)
+        }
       }
 
       group.add(
@@ -469,6 +599,29 @@ export class WarehouseKonvaRenderer {
       }
 
       this.deviceLayer.add(group)
+
+      if (state.mode === 'monitor') {
+        const prev = this.lastDeviceCoords.get(dev.deviceId)
+        if (prev && prev.layer === state.layer && (prev.x !== cx || prev.y !== cy)) {
+          if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+            group.position({ x: prev.x, y: prev.y })
+            try {
+              const tween = new Konva.Tween({
+                node: group,
+                x: cx,
+                y: cy,
+                duration: 0.35,
+                easing: Konva.Easings.EaseInOut,
+              })
+              tween.play()
+              this.activeTweens.push(tween)
+            } catch {
+              group.position({ x: cx, y: cy })
+            }
+          }
+        }
+        this.lastDeviceCoords.set(dev.deviceId, { x: cx, y: cy, layer: state.layer })
+      }
     }
 
     this.deviceLayer.batchDraw()
@@ -502,6 +655,8 @@ export class WarehouseKonvaRenderer {
   }
 
   destroy(): void {
+    this.clearActiveTweens()
+    this.lastDeviceCoords.clear()
     this.stage.destroy()
   }
 }

@@ -277,15 +277,17 @@ function handlePointerUp(): void {
   lastPaintedKey = ''
 }
 
+const VALID_DEVICE_KINDS = new Set<DeviceKind>(['Shuttle', 'Conveyor', 'Lift'])
+
 function handleDrop(evt: DragEvent): void {
   if (props.mode !== 'editor' || props.readOnly) return
-  const kind = evt.dataTransfer?.getData('application/wcs-device-kind') as DeviceKind | ''
-  if (!kind) return
+  const kind = evt.dataTransfer?.getData('application/wcs-device-kind')
+  if (!kind || !VALID_DEVICE_KINDS.has(kind as DeviceKind)) return
   const pt = worldPointFromEvent(evt)
   if (!pt) return
   const cell = pixelToCell(pt.x, pt.y, props.rows, props.columns)
   if (!cell) return
-  emit('drop-new-device', { kind, row: cell.row, column: cell.column })
+  emit('drop-new-device', { kind: kind as DeviceKind, row: cell.row, column: cell.column })
 }
 
 function supportsCanvas2d(): boolean {
@@ -330,6 +332,7 @@ watch(
 
 watch(
   () => [
+    props.mode,
     props.layer,
     props.cells,
     props.devices,
@@ -382,6 +385,26 @@ onBeforeUnmount(() => {
       <span class="legend-chip">
         <span class="legend-line err" /> 异常联通
       </span>
+      <template v-if="props.mode === 'monitor'">
+        <span class="legend-chip">
+          <span class="legend-swatch monitor-occupied" /> 占用
+        </span>
+        <span class="legend-chip">
+          <span class="legend-swatch monitor-locked" /> 锁定
+        </span>
+        <span class="legend-chip">
+          <span class="legend-swatch monitor-reserved" /> 预留
+        </span>
+        <span class="legend-chip">
+          <span class="legend-swatch monitor-loaded" /> 载货
+        </span>
+        <span class="legend-chip">
+          <span class="legend-swatch monitor-hoist" /> 轿厢
+        </span>
+        <span class="legend-chip">
+          <span class="legend-line monitor-reservation" /> 预约路径
+        </span>
+      </template>
     </div>
 
     <div class="canvas-zoom-bar">
@@ -455,6 +478,35 @@ onBeforeUnmount(() => {
 
 .legend-line.err {
   background: #ef4444;
+}
+
+.legend-swatch.monitor-occupied {
+  background: rgba(37, 99, 235, 0.25);
+  border-color: #2563eb;
+}
+
+.legend-swatch.monitor-locked {
+  background: rgba(245, 158, 11, 0.3);
+  border-color: #f59e0b;
+}
+
+.legend-swatch.monitor-reserved {
+  background: rgba(139, 92, 246, 0.28);
+  border-color: #8b5cf6;
+}
+
+.legend-swatch.monitor-loaded {
+  background: #f59e0b;
+  border-color: #d97706;
+}
+
+.legend-swatch.monitor-hoist {
+  background: #7c3aed;
+  border-color: #6d28d9;
+}
+
+.legend-line.monitor-reservation {
+  background: linear-gradient(90deg, #dc2626 50%, #f97316 50%);
 }
 
 .canvas-zoom-bar {

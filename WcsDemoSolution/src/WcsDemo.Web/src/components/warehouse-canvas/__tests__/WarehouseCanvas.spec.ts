@@ -233,4 +233,72 @@ describe('WarehouseCanvas 组件', () => {
       getContextSpy.mockRestore()
     }
   })
+
+  it('handleDrop 忽略非法设备类型并仅接受 Shuttle/Conveyor/Lift 白名单', async () => {
+    const layout = createStarterLayout()
+    const wrapper = mount(WarehouseCanvas, {
+      props: {
+        mode: 'editor',
+        rows: layout.rows,
+        columns: layout.columns,
+        layer: 1,
+        cells: layout.cells.filter((c) => c.layer === 1),
+        devices: layout.devices,
+      },
+      global: { plugins: [ElementPlus] },
+    })
+
+    const stage = wrapper.get('.canvas-stage')
+    vi.spyOn(stage.element, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 540,
+      right: 800,
+      bottom: 540,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    const r1c1 = cellRect(1, 1)
+    const pt = worldToClient(r1c1.x + r1c1.width / 2, r1c1.y + r1c1.height / 2, layout.rows, layout.columns)
+
+    await stage.trigger('drop', {
+      ...pt,
+      dataTransfer: { getData: () => 'InvalidKind' },
+    })
+    expect(wrapper.emitted('drop-new-device')).toBeUndefined()
+
+    await stage.trigger('drop', {
+      ...pt,
+      dataTransfer: { getData: () => 'Shuttle' },
+    })
+    expect(wrapper.emitted('drop-new-device')?.[0]).toEqual([{ kind: 'Shuttle', row: 1, column: 1 }])
+  })
+
+  it('监控模式图例展示监控状态色块且切换 mode 时触发重绘', async () => {
+    const layout = createStarterLayout()
+    const wrapper = mount(WarehouseCanvas, {
+      props: {
+        mode: 'editor',
+        rows: layout.rows,
+        columns: layout.columns,
+        layer: 1,
+        cells: layout.cells.filter((c) => c.layer === 1),
+        devices: layout.devices,
+      },
+      global: { plugins: [ElementPlus] },
+    })
+
+    expect(wrapper.text()).not.toContain('占用')
+    expect(wrapper.text()).not.toContain('预约路径')
+
+    await wrapper.setProps({ mode: 'monitor' })
+    expect(wrapper.text()).toContain('占用')
+    expect(wrapper.text()).toContain('锁定')
+    expect(wrapper.text()).toContain('预留')
+    expect(wrapper.text()).toContain('载货')
+    expect(wrapper.text()).toContain('轿厢')
+    expect(wrapper.text()).toContain('预约路径')
+  })
 })

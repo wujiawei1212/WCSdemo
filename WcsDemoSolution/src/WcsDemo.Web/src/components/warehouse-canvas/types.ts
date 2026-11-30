@@ -1,5 +1,5 @@
 import type { DeviceKind, GridCellKind, LayoutCellModel, LayoutDeviceModel } from '@/types/layout'
-import type { DeviceRunState } from '@/types/realtime'
+import type { DeviceChargingState, DeviceRunState } from '@/types/realtime'
 import type { EditorTool, SelectedCellCoord } from '@/stores/layout'
 
 export type CanvasMode = 'editor' | 'monitor'
@@ -16,6 +16,7 @@ export interface CanvasLocationOverlay {
   column: number
   status: 'Free' | 'Occupied' | 'Locked' | 'Reserved' | 'Disabled'
   containerBarcode?: string
+  bufferOccupiedCount?: number
 }
 
 /** 阶段 7 监控大屏实时设备叠加信息 */
@@ -27,9 +28,13 @@ export interface CanvasLiveDevice {
   column: number
   layer: number
   batteryLevel: number | null
+  chargingState?: DeviceChargingState
   isLoaded: boolean
   inHoist: boolean
   hoistId: string | null
+  hoistLayer?: number | null
+  isLowBattery?: boolean
+  isWaitingAlert?: boolean
 }
 
 /** 阶段 7 监控大屏空间预约格叠加信息 */
@@ -37,7 +42,7 @@ export interface CanvasReservationOverlay {
   row: number
   column: number
   deviceId: string
-  kind: 'Physical' | 'Window'
+  kind: 'Physical' | 'Window' | 'Exclusive'
 }
 
 export interface CanvasRenderState {

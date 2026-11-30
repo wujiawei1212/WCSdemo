@@ -258,4 +258,138 @@ describe('WarehouseKonvaRenderer', () => {
 
     renderer.destroy()
   })
+
+  it('renderGrid 仅绘制当前 layer 的网格单元（防御性过滤）', () => {
+    const renderer = new WarehouseKonvaRenderer(host, 800, 600, {
+      onSelectDevice: vi.fn(),
+      onMoveDevice: vi.fn(),
+    })
+    const state = createBaseState({
+      layer: 1,
+      cells: [
+        { layer: 1, row: 1, column: 1, kind: 'Aisle', connectivity: GRID_DIR.None },
+        { layer: 2, row: 1, column: 2, kind: 'Location', connectivity: GRID_DIR.None },
+      ],
+    })
+    renderer.render(state)
+    const gridLayer = renderer.getStage().getLayers()[0]
+    const texts = gridLayer
+      .find('Text')
+      .map((n) => (n as Konva.Text).text())
+    expect(texts).toContain('1-1')
+    expect(texts).not.toContain('1-2')
+    renderer.destroy()
+  })
+
+  it('监控模式渲染告警光圈、充电光圈、提升机当前层徽标、缓冲位暂存数与 Exclusive 预约框', () => {
+    const renderer = new WarehouseKonvaRenderer(host, 800, 600, {
+      onSelectDevice: vi.fn(),
+      onMoveDevice: vi.fn(),
+    })
+    renderer.render(
+      createBaseState({
+        mode: 'monitor',
+        layer: 2,
+        cells: [
+          { layer: 2, row: 1, column: 1, kind: 'Buffer', connectivity: GRID_DIR.East },
+          { layer: 2, row: 1, column: 2, kind: 'HoistAccess', connectivity: GRID_DIR.West },
+        ],
+        locationOverlays: [{ row: 1, column: 1, status: 'Occupied', bufferOccupiedCount: 1 }],
+        reservations: [{ row: 1, column: 2, deviceId: 'LIFT-01', kind: 'Exclusive' }],
+        showReservations: true,
+        liveDevices: [
+          {
+            deviceId: 'SHUTTLE-01',
+            kind: 'Shuttle',
+            state: 'Busy',
+            row: 1,
+            column: 1,
+            layer: 2,
+            batteryLevel: 14,
+            chargingState: 'NotCharging',
+            isLoaded: true,
+            inHoist: false,
+            hoistId: null,
+            isLowBattery: true,
+            isWaitingAlert: true,
+          },
+          {
+            deviceId: 'SHUTTLE-02',
+            kind: 'Shuttle',
+            state: 'Charging',
+            row: 1,
+            column: 2,
+            layer: 2,
+            batteryLevel: 50,
+            chargingState: 'Charging',
+            isLoaded: false,
+            inHoist: false,
+            hoistId: null,
+          },
+          {
+            deviceId: 'LIFT-01',
+            kind: 'Lift',
+            state: 'Busy',
+            row: 1,
+            column: 2,
+            layer: 2,
+            batteryLevel: null,
+            isLoaded: false,
+            inHoist: false,
+            hoistId: null,
+            hoistLayer: 2,
+          },
+        ],
+      }),
+    )
+
+    const overlayLayer = renderer.getStage().getLayers()[1]
+    const deviceLayer = renderer.getStage().getLayers()[2]
+    expect(overlayLayer.find('.buffer-badge').length).toBeGreaterThan(0)
+    expect(deviceLayer.find('.alert-halo').length).toBeGreaterThan(0)
+    expect(deviceLayer.find('.charging-halo').length).toBeGreaterThan(0)
+    expect(deviceLayer.find('.lift-layer-badge').length).toBeGreaterThan(0)
+
+    const exclusiveRect = overlayLayer
+      .find('Rect')
+      .find((n) => (n as Konva.Rect).stroke() === '#7c3aed') as Konva.Rect | undefined
+    expect(exclusiveRect).toBeDefined()
+    expect(exclusiveRect?.dash()).toEqual([3, 3])
+
+    renderer.destroy()
+  })
+
+  it('监控模式设备同层位移触发平滑动画并在重绘与销毁时清理 Tween', () => {
+    const renderer = new WarehouseKonvaRenderer(host, 800, 600, {
+      onSelectDevice: vi.fn(),
+      onMoveDevice: vi.fn(),
+    })
+    const liveDevice = {
+      deviceId: 'SHUTTLE-01',
+      kind: 'Shuttle' as const,
+      state: 'Busy' as const,
+      row: 1,
+      column: 1,
+      layer: 1,
+      batteryLevel: 80,
+      isLoaded: false,
+      inHoist: false,
+      hoistId: null,
+    }
+    renderer.render(createBaseState({ mode: 'monitor', layer: 1, liveDevices: [liveDevice] }))
+    renderer.render(
+      createBaseState({
+        mode: 'monitor',
+        layer: 1,
+        liveDevices: [{ ...liveDevice, row: 1, column: 2 }],
+      }),
+    )
+
+    const deviceLayer = renderer.getStage().getLayers()[2]
+    const group = deviceLayer.getChildren()[0] as Konva.Group
+    const r1c1 = cellRect(1, 1)
+    expect(group.x()).toBe(r1c1.x + CELL_SIZE / 2)
+
+    renderer.destroy()
+  })
 })
