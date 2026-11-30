@@ -23,11 +23,11 @@
 
 修改任何代码前先读该文档，遵循其中的项目结构与依赖方向（Domain/Contracts 零依赖，依赖只指向内侧）。
 
-## 当前阶段（2026年11月27日）
+## 当前阶段（2026年11月30日）
 
-阶段 1（解决方案骨架 + 协议契约）、阶段 2（设备模拟器基础）、阶段 2.5（模拟器与协议扩展）、阶段 3（Domain + Infrastructure + 数据库迁移）、阶段 3.5（基础架构与模拟器缺陷修复）与阶段 4（WMS 模块 + REST API + 认证）已完成，398 个测试全绿。
-阶段 4 交付：`WcsDemo.Wms` 全业务与 0-1 BFS 清障/LIFO 恢复编排、`WcsDemo.Infrastructure` Identity 9.0.23 与 `AddIdentityTables` 迁移、`WcsDemoWebApi`（JWT/RBAC、ProblemDetails、Serilog、`/health`、9 个 REST 控制器含 `/api/v1/layouts/simulator`）、`WcsDemo.DeviceSimulator` `ApiLayoutSource` 接入与校验下沉。
-下一步：生成阶段 5（WCS 引擎 + 路径预约 + 设备驱动 + SignalR）实施计划；当前约定暂不开始编码。
+阶段 1（解决方案骨架 + 协议契约）、阶段 2（设备模拟器基础）、阶段 2.5（模拟器与协议扩展）、阶段 3（Domain + Infrastructure + 数据库迁移）、阶段 3.5（基础架构与模拟器缺陷修复）、阶段 4（WMS 模块 + REST API + 认证）与阶段 5（WCS 引擎 + 路径预约 + 设备驱动 + SignalR）已完成，443 个测试全绿。
+阶段 5 交付：`WcsDemo.Domain` 监控通知接口 `IWcsMonitorNotifier`（8 个通知方法 / 7 个事件记录）与 `MoveOrder.Restart()`、`WcsDemo.Wms` `RelocationService` 实时通知钩子、`WcsDemo.Wcs` 全套模块（`WcsGridTopology`、`DeviceStateStore`、`SpaceReservationManager` 六类空间预约与滑动窗口/相向禁止/提升机轿厢井道互斥、`RoutePlanner` 载货避障 BFS、`HoistScheduler`、`TcpDeviceConnection` 每设备独立 TCP 长连接与 3s/9s 心跳重连、`TransferTaskOrchestrator` 7 类任务编排与重启恢复、`BatteryChargeScheduler`、`WcsEngine` 单调度循环与 60s 改道/30s 步骤超时、`WcsControlService`）、`WcsDemoWebApi` SignalR `/hubs/monitor`（JWT `?access_token=`）、`DevicesController`、失败任务重发 `/requeue`、`LayoutsController` 热重载与 `WcsHealthCheck`，以及基于真实 `DeviceSimulator` TCP 通信的 5 大端到端闭环测试。
+下一步：生成阶段 6（前端脚手架 + 登录 + 仓库建模器画布）实施计划；当前约定暂不开始编码。
 
 **进度、延后技术债与关键裁决见 `WcsDemoSolution/docs/progress.md`（每个阶段收尾时更新）。**
 
