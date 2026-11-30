@@ -7,14 +7,12 @@ export interface AppRouteMeta {
   requiresAuth?: boolean
   roles?: UserRole[]
   group?: string
-  phaseNote?: string
 }
 
 export interface NavItem {
   path: string
   title: string
   roles?: UserRole[]
-  implementedInPhase6?: boolean
 }
 
 export interface NavGroup {
@@ -23,7 +21,7 @@ export interface NavGroup {
   items: NavItem[]
 }
 
-export const DEFAULT_HOME_PATH = '/warehouse/modeler'
+export const DEFAULT_HOME_PATH = '/dashboard'
 
 export const APP_NAV_GROUPS: ReadonlyArray<NavGroup> = [
   {
@@ -39,7 +37,6 @@ export const APP_NAV_GROUPS: ReadonlyArray<NavGroup> = [
         path: '/warehouse/modeler',
         title: '仓库建模器',
         roles: ['Admin', 'Operator', 'Viewer'],
-        implementedInPhase6: true,
       },
       { path: '/warehouse/monitor', title: '实时监控大屏', roles: ['Admin', 'Operator', 'Viewer'] },
     ],

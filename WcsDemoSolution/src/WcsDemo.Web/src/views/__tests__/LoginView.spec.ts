@@ -77,7 +77,7 @@ describe('LoginView 登录页', () => {
     await wrapper.get('button[data-testid="login-submit"]').trigger('click')
     await flushPromises()
 
-    expect(router.currentRoute.value.path).toBe('/warehouse/modeler')
+    expect(router.currentRoute.value.path).toBe('/dashboard')
   })
 
   it('登录失败时展示后端错误消息', async () => {

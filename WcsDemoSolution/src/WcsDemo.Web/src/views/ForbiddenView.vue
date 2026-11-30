@@ -9,7 +9,7 @@ const router = useRouter()
   <div class="forbidden-page">
     <el-result icon="warning" title="403 无访问权限" sub-title="当前登录角色无权访问该页面，请联系系统管理员。">
       <template #extra>
-        <el-button type="primary" @click="router.push(DEFAULT_HOME_PATH)">返回仓库建模器</el-button>
+        <el-button type="primary" @click="router.push(DEFAULT_HOME_PATH)">返回仪表盘</el-button>
       </template>
     </el-result>
   </div>

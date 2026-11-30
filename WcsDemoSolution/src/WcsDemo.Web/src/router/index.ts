@@ -2,7 +2,6 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import AppShell from '@/components/layout/AppShell.vue'
 import LoginView from '@/views/LoginView.vue'
 import LayoutModelerView from '@/views/LayoutModelerView.vue'
-import PlaceholderView from '@/views/PlaceholderView.vue'
 import ForbiddenView from '@/views/ForbiddenView.vue'
 import { DEFAULT_HOME_PATH, installAuthGuard } from './guards'
 
@@ -22,8 +21,8 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'dashboard',
         name: 'Dashboard',
-        component: PlaceholderView,
-        meta: { title: '仪表盘', requiresAuth: true, roles: ['Admin', 'Operator', 'Viewer'], phaseNote: '仪表盘图表与统计指标将在阶段 7 实现。' },
+        component: () => import('@/views/DashboardView.vue'),
+        meta: { title: '仪表盘', requiresAuth: true, roles: ['Admin', 'Operator', 'Viewer'] },
       },
       {
         path: 'warehouse/modeler',
@@ -34,61 +33,61 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'warehouse/monitor',
         name: 'LiveMonitor',
-        component: PlaceholderView,
-        meta: { title: '实时监控大屏', requiresAuth: true, roles: ['Admin', 'Operator', 'Viewer'], phaseNote: '监控大屏实时动画与预约调试层将在阶段 7 实现。' },
+        component: () => import('@/views/LiveMonitorView.vue'),
+        meta: { title: '实时监控大屏', requiresAuth: true, roles: ['Admin', 'Operator', 'Viewer'] },
       },
       {
         path: 'business/inbound',
         name: 'InboundOrders',
-        component: PlaceholderView,
+        component: () => import('@/views/InboundOrdersView.vue'),
         meta: { title: '入库单管理', requiresAuth: true, roles: ['Admin', 'Operator', 'Viewer'] },
       },
       {
         path: 'business/outbound',
         name: 'OutboundOrders',
-        component: PlaceholderView,
+        component: () => import('@/views/OutboundOrdersView.vue'),
         meta: { title: '出库单管理', requiresAuth: true, roles: ['Admin', 'Operator', 'Viewer'] },
       },
       {
         path: 'business/moves',
         name: 'MoveOrders',
-        component: PlaceholderView,
+        component: () => import('@/views/MoveOrdersView.vue'),
         meta: { title: '移库单管理', requiresAuth: true, roles: ['Admin', 'Operator', 'Viewer'] },
       },
       {
         path: 'business/inventory',
         name: 'Inventory',
-        component: PlaceholderView,
+        component: () => import('@/views/InventoryView.vue'),
         meta: { title: '库存查询', requiresAuth: true, roles: ['Admin', 'Operator', 'Viewer'] },
       },
       {
         path: 'operations/tasks',
         name: 'Tasks',
-        component: PlaceholderView,
+        component: () => import('@/views/TasksView.vue'),
         meta: { title: '任务中心', requiresAuth: true, roles: ['Admin', 'Operator', 'Viewer'] },
       },
       {
         path: 'operations/devices',
         name: 'Devices',
-        component: PlaceholderView,
+        component: () => import('@/views/DevicesView.vue'),
         meta: { title: '设备管理', requiresAuth: true, roles: ['Admin', 'Operator', 'Viewer'] },
       },
       {
         path: 'system/users',
         name: 'Users',
-        component: PlaceholderView,
+        component: () => import('@/views/UsersView.vue'),
         meta: { title: '用户管理', requiresAuth: true, roles: ['Admin'] },
       },
       {
         path: 'system/roles',
         name: 'Roles',
-        component: PlaceholderView,
+        component: () => import('@/views/RolesView.vue'),
         meta: { title: '角色权限', requiresAuth: true, roles: ['Admin'] },
       },
       {
         path: 'system/logs',
         name: 'OperationLogs',
-        component: PlaceholderView,
+        component: () => import('@/views/OperationLogsView.vue'),
         meta: { title: '操作日志', requiresAuth: true, roles: ['Admin'] },
       },
       {

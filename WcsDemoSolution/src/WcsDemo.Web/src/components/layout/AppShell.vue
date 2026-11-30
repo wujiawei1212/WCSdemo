@@ -53,7 +53,6 @@ function handleSelect(path: string): void {
             @click="handleSelect(item.path)"
           >
             <span class="nav-item-text">{{ collapsed ? item.title.slice(0, 1) : item.title }}</span>
-            <span v-if="!collapsed && !item.implementedInPhase6" class="nav-badge">P7</span>
           </button>
         </div>
       </el-scrollbar>
@@ -169,14 +168,6 @@ function handleSelect(path: string): void {
   background: #2563eb;
   color: #ffffff;
   font-weight: 500;
-}
-
-.nav-badge {
-  font-size: 10px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.12);
-  color: #cbd5e1;
 }
 
 .app-main {

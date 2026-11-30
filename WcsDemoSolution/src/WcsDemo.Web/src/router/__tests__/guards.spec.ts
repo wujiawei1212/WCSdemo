@@ -19,6 +19,12 @@ function makeRouter() {
       { path: '/login', name: 'Login', component: Dummy, meta: { requiresAuth: false } },
       { path: '/403', name: 'Forbidden', component: Dummy, meta: { requiresAuth: true } },
       {
+        path: '/dashboard',
+        name: 'Dashboard',
+        component: Dummy,
+        meta: { requiresAuth: true, roles: ['Admin', 'Operator', 'Viewer'] },
+      },
+      {
         path: '/warehouse/modeler',
         name: 'LayoutModeler',
         component: Dummy,
@@ -76,7 +82,7 @@ describe('RBAC 路由守卫', () => {
 
     const router = makeRouter()
     await router.push('/login')
-    expect(router.currentRoute.value.path).toBe('/warehouse/modeler')
+    expect(router.currentRoute.value.path).toBe('/dashboard')
   })
 
   it('冷刷新命中带 user 缓存时仍校验 /auth/me 并刷新最新角色', async () => {

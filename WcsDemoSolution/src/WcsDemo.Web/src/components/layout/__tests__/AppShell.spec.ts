@@ -42,5 +42,6 @@ describe('AppShell 导航壳层', () => {
     expect(wrapper.text()).toContain('仓库建模器')
     expect(wrapper.text()).toContain('观察员')
     expect(wrapper.text()).not.toContain('用户管理')
+    expect(wrapper.text()).not.toContain('P7')
   })
 })
