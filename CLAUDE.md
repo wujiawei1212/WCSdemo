@@ -25,9 +25,9 @@
 
 ## 当前阶段（2026年11月30日）
 
-阶段 1（解决方案骨架 + 协议契约）、阶段 2（设备模拟器基础）、阶段 2.5（模拟器与协议扩展）、阶段 3（Domain + Infrastructure + 数据库迁移）、阶段 3.5（基础架构与模拟器缺陷修复）、阶段 4（WMS 模块 + REST API + 认证）、阶段 5（WCS 引擎 + 路径预约 + 设备驱动 + SignalR）与阶段 6（前端脚手架 + 登录 + 仓库建模器画布）已完成，后端 443 + 前端 65 = **508 个测试全绿**。
-阶段 6 交付：`WcsDemoSolution/src/WcsDemo.Web` 完整 Vue 3 + Vite 5 + TypeScript + Element Plus + Pinia + Vue Router + Axios + Konva.js + SignalR + Vitest 前端工程（`/api` 与 `/hubs` 开发代理，适配 Node 18.15.0 / npm 9.5.0）、后端对齐契约类型与 `[Flags] GridDirection` 逗号字符串 ↔ 位掩码编解码、JWT/401/403/`ProblemDetails` HTTP 客户端与 RBAC 路由守卫（冷刷新 `/auth/me` 校验与开放重定向防护）、SignalR `/hubs/monitor` `useRealtime`、`AppShell`（5 组全量导航）与 `LoginView`、镜像 `WmsLayoutValidator.cs` 全 11 项规则的前端校验引擎与 3×4×2 演示模板/安全缩放、`useLayoutStore`（50 步撤销/重做、404 模板降级、多提升机跨层井道口联动）、建模/监控双模式复用的 2D Konva `WarehouseCanvas`（含阶段 7 实时叠加接口与 `inHoist`/电量环/载货/预约格渲染），以及完整 `LayoutModelerView` 建模工作台（5 类画笔/框选填充/橡皮擦/联通线/设备箱拖放/属性微调/实时校验定位/版本历史与回滚）。
-下一步：生成阶段 7（前端业务页面 + 监控大屏 + 设备管理）实施计划；当前约定暂不开始编码。
+阶段 1（解决方案骨架 + 协议契约）、阶段 2（设备模拟器基础）、阶段 2.5（模拟器与协议扩展）、阶段 3（Domain + Infrastructure + 数据库迁移）、阶段 3.5（基础架构与模拟器缺陷修复）、阶段 4（WMS 模块 + REST API + 认证）、阶段 5（WCS 引擎 + 路径预约 + 设备驱动 + SignalR）、阶段 6（前端脚手架 + 登录 + 仓库建模器画布）与阶段 7（前端业务页面 + 监控大屏 + 设备管理）已完成，后端 443 + 前端 130 = **573 个测试全绿**。
+阶段 7 交付：`WcsDemoSolution/src/WcsDemo.Web` 补齐 ECharts 5.5 仪表盘与 8 个模块化 REST API 客户端（含 `http.ts` `unwrapVoid` 适配无 data 响应）、WMS/WCS/System 强类型 DTO 与通用格式化/预约资源键解析；加固 `useRealtime`（登出/401 重置单例、`reconnecting` 守卫与工厂异常恢复）并新增 `useDeviceStore`（实时设备快照、空间预约、告警流与跨会话清理）；增强复用 2D Konva `WarehouseCanvas` 监控模式（平滑坐标动画、提升机当前层徽标、缓冲位同层暂存角标、低电量/等待告警光圈、`Exclusive` 预约边框，并偿还阶段 6 三项防御优化）；上线全部 11 个前端页面（`DashboardView`、`LiveMonitorView`、`InboundOrdersView`、`OutboundOrdersView`、`MoveOrdersView`、`InventoryView`、`TasksView` + 清障/恢复时间线 `TaskDetailDrawer`、`DevicesView` + 充电策略与 13 项仿真参数弹窗、`UsersView`、`RolesView`、`OperationLogsView`），移除 `PlaceholderView` 与侧栏 `P7` 徽标并将默认首页切换为 `/dashboard`。
+下一步：生成阶段 8（测试补齐 + Docker Compose + CI + README）实施计划；当前约定暂不开始编码。
 
 **进度、延后技术债与关键裁决见 `WcsDemoSolution/docs/progress.md`（每个阶段收尾时更新）。**
 
