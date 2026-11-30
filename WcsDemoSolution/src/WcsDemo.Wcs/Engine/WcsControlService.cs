@@ -1,0 +1,168 @@
+using WcsDemo.Domain.Common;
+using WcsDemo.Domain.System;
+using WcsDemo.Domain.System.Repositories;
+using WcsDemo.Domain.Wcs;
+using WcsDemo.Domain.Wcs.Repositories;
+using WcsDemo.Domain.Wms;
+using WcsDemo.Domain.Wms.Repositories;
+using WcsDemo.Wcs.Drivers;
+using WcsDemo.Wcs.Routing;
+using WcsDemo.Wcs.State;
+
+namespace WcsDemo.Wcs.Engine;
+
+/// <summary>面向 WebApi 的设备控制、空间预约查看与失败任务重发服务。</summary>
+public sealed class WcsControlService(
+    DeviceStateStore stateStore,
+    SpaceReservationManager reservations,
+    IDeviceClientManager clientManager,
+    IWcsEngineControl engineControl,
+    ITransferTaskRepository tasks,
+    ITaskEventRepository taskEvents,
+    IMoveOrderRepository moveOrders,
+    ILocationRepository locations,
+    IOperationLogRepository operationLogs,
+    IUnitOfWork unitOfWork) : IWcsControlService
+{
+    public Task<IReadOnlyList<DeviceViewDto>> ListDevicesAsync(CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<DeviceViewDto> list = stateStore.ListAll().Select(ToDto).ToArray();
+        return Task.FromResult(list);
+    }
+
+    public Task<DeviceViewDto> GetDeviceAsync(string deviceId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+            throw new DomainException("设备编号不能为空");
+
+        var state = stateStore.TryGet(deviceId.Trim())
+            ?? throw new KeyNotFoundException($"设备 {deviceId} 不存在或尚未加载到当前布局");
+
+        return Task.FromResult(ToDto(state));
+    }
+
+    public IReadOnlyList<ReservationViewDto> ListReservations() =>
+        reservations.GetSnapshot()
+            .Select(r => new ReservationViewDto(
+                r.Resource.ToKeyString(),
+                r.Resource.Type,
+                r.DeviceId,
+                r.TaskId,
+                r.Kind,
+                r.Direction.ToString(),
+                r.AcquiredAt))
+            .ToArray();
+
+    public async Task ClearFaultAsync(
+        string deviceId,
+        string? operatorName = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+            throw new DomainException("设备编号不能为空");
+
+        var normalized = deviceId.Trim();
+        var state = stateStore.TryGet(normalized)
+            ?? throw new KeyNotFoundException($"设备 {normalized} 不存在");
+
+        var correlationId = $"clear-{Guid.NewGuid():N}";
+        var sent = await clientManager.SendClearFaultAsync(normalized, correlationId, cancellationToken);
+        if (!sent)
+            throw new InvalidOperationException($"设备 {normalized} 当前离线，无法发送清故障指令");
+
+        await operationLogs.AddAsync(
+            new OperationLog("DeviceControl", $"向设备 {normalized} 发送清故障复位指令（原状态 {state.State}）", operatorName),
+            cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        engineControl.NotifyWakeup($"ClearFault:{normalized}");
+    }
+
+    public async Task QueryStatusAsync(string deviceId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+            throw new DomainException("设备编号不能为空");
+
+        var normalized = deviceId.Trim();
+        _ = stateStore.TryGet(normalized)
+            ?? throw new KeyNotFoundException($"设备 {normalized} 不存在");
+
+        var correlationId = $"query-{Guid.NewGuid():N}";
+        var sent = await clientManager.SendStatusQueryAsync(normalized, correlationId, cancellationToken);
+        if (!sent)
+            throw new InvalidOperationException($"设备 {normalized} 当前离线，无法查询状态");
+    }
+
+    public async Task<TransferTask> RequeueTaskAsync(
+        long taskId,
+        string? operatorName = null,
+        CancellationToken cancellationToken = default)
+    {
+        TransferTask? requeued = null;
+        await unitOfWork.ExecuteInTransactionAsync(async innerCt =>
+        {
+            var task = await tasks.GetByIdAsync(taskId, innerCt)
+                ?? throw new KeyNotFoundException($"搬运任务 {taskId} 不存在");
+
+            if (task.Status != TransferTaskStatus.Failed)
+                throw new DomainException($"任务 {task.TaskNo} 当前状态 {task.Status} 不能重新下发");
+
+            if (string.Equals(task.ErrorCode, "ORDER_CANCELLED", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"任务 {task.TaskNo} 关联单据已取消，禁止重新下发");
+
+            if (string.Equals(task.ErrorCode, "RESTORE_BLOCKED", StringComparison.OrdinalIgnoreCase))
+            {
+                var targetLoc = await locations.GetByCodeAsync(task.TargetCode, innerCt)
+                    ?? throw new KeyNotFoundException($"恢复目标库位 {task.TargetCode} 不存在");
+                if (targetLoc.Status != LocationStatus.Free)
+                    throw new InvalidOperationException($"恢复目标库位 {targetLoc.Code} 当前状态为 {targetLoc.Status}，仍无法恢复");
+                targetLoc.Lock();
+            }
+
+            if (task.Type is TransferTaskType.Move or TransferTaskType.Clearance or TransferTaskType.Restore
+                && !string.IsNullOrWhiteSpace(task.OrderNo))
+            {
+                var moveOrder = await moveOrders.GetByNoAsync(task.OrderNo, innerCt);
+                if (moveOrder is not null && moveOrder.Status == MoveOrderStatus.Failed)
+                    moveOrder.Restart();
+            }
+
+            var waitingForClearance = false;
+            if (task.Type is TransferTaskType.Inbound or TransferTaskType.Outbound or TransferTaskType.Move)
+            {
+                var children = await tasks.ListChildrenAsync(task.Id, innerCt);
+                waitingForClearance = children.Any(c =>
+                    c.Type == TransferTaskType.Clearance && c.Status != TransferTaskStatus.Completed);
+            }
+
+            task.Requeue(waitingForClearance);
+
+            await taskEvents.AddAsync(
+                new TaskEvent(task.Id, TaskEventType.Fault, $"人工清障后重新下发（操作人：{operatorName ?? "system"}）"),
+                innerCt);
+            await operationLogs.AddAsync(
+                new OperationLog("TaskRequeue", $"重新下发失败任务 {task.TaskNo}", operatorName),
+                innerCt);
+            await unitOfWork.SaveChangesAsync(innerCt);
+            requeued = task;
+        }, cancellationToken);
+
+        engineControl.NotifyWakeup($"Requeue:{requeued!.Id}");
+        return requeued;
+    }
+
+    private static DeviceViewDto ToDto(DeviceRuntimeState s) => new(
+        s.DeviceId,
+        s.Kind,
+        s.Port,
+        s.IsConnected,
+        s.State,
+        s.BatteryLevel,
+        s.ChargingState,
+        s.Position?.Layer is not null ? s.Position.Value.Row : null,
+        s.Position?.Layer is not null ? s.Position.Value.Column : null,
+        s.Position?.Layer,
+        s.IsLoaded,
+        s.InHoist,
+        s.HoistId,
+        s.UpdatedAt);
+}
