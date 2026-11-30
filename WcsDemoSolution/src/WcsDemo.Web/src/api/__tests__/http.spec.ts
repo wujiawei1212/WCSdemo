@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios'
-import { createHttpClient } from '@/api/http'
+import { createHttpClient, unwrapVoid } from '@/api/http'
 import { ApiError } from '@/types/api'
 
 describe('http 客户端拦截器', () => {
@@ -83,5 +83,24 @@ describe('http 客户端拦截器', () => {
     } satisfies Partial<ApiError>)
     expect(onForbidden).toHaveBeenCalledWith('仅管理员可发布布局')
     expect(onUnauthorized).not.toHaveBeenCalled()
+  })
+
+  it('unwrapVoid 对 data 为 null 但 success 为 true 的响应返回提示消息', async () => {
+    const msg = await unwrapVoid(
+      Promise.resolve({
+        status: 200,
+        data: { success: true, data: null, message: '已向设备 SHUTTLE-01 发送清故障指令' },
+      } as never),
+    )
+    expect(msg).toBe('已向设备 SHUTTLE-01 发送清故障指令')
+
+    await expect(
+      unwrapVoid(
+        Promise.resolve({
+          status: 200,
+          data: { success: false, data: null, message: '执行失败' },
+        } as never),
+      ),
+    ).rejects.toThrow('执行失败')
   })
 })

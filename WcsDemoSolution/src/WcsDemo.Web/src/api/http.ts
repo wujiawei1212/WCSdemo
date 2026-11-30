@@ -114,3 +114,14 @@ export async function unwrapData<T>(request: Promise<AxiosResponse<ApiResponse<T
   }
   return body.data
 }
+
+export async function unwrapVoid(
+  request: Promise<AxiosResponse<ApiResponse<unknown>>>,
+): Promise<string> {
+  const response = await request
+  const body = response.data
+  if (!body || !body.success) {
+    throw new ApiError(response.status, body?.message || '操作失败')
+  }
+  return body.message ?? ''
+}
