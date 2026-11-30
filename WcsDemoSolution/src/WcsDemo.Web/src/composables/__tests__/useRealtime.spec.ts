@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { createRealtimeClient, type HubConnectionLike } from '@/composables/useRealtime'
+import {
+  createRealtimeClient,
+  disconnectRealtime,
+  useRealtime,
+  type HubConnectionLike,
+} from '@/composables/useRealtime'
 
 function createFakeConnection(): HubConnectionLike & {
   emit: (event: string, payload: unknown) => void
@@ -57,5 +62,80 @@ describe('useRealtime SignalR 封装', () => {
 
     await client.disconnect()
     expect(client.status.value).toBe('disconnected')
+  })
+
+  it('正确响应重连中、重连成功与关闭状态回调', async () => {
+    let onReconnectingCb: ((err?: Error) => void) | undefined
+    let onReconnectedCb: ((id?: string) => void) | undefined
+    let onCloseCb: ((err?: Error) => void) | undefined
+    const fake = createFakeConnection()
+    fake.onreconnecting = vi.fn((cb) => {
+      onReconnectingCb = cb
+    })
+    fake.onreconnected = vi.fn((cb) => {
+      onReconnectedCb = cb
+    })
+    fake.onclose = vi.fn((cb) => {
+      onCloseCb = cb
+    })
+
+    const client = createRealtimeClient(() => fake)
+    await client.connect()
+    expect(client.status.value).toBe('connected')
+
+    onReconnectingCb?.(new Error('network'))
+    expect(client.status.value).toBe('reconnecting')
+
+    onReconnectedCb?.('conn-2')
+    expect(client.status.value).toBe('connected')
+
+    onCloseCb?.()
+    expect(client.status.value).toBe('disconnected')
+  })
+
+  it('connect 尚未完成时调用 disconnect 不会误将状态置回 connected', async () => {
+    let resolveStart!: () => void
+    const fake = createFakeConnection()
+    fake.start = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveStart = resolve
+        }),
+    )
+
+    const client = createRealtimeClient(() => fake)
+    const connectPromise = client.connect()
+    expect(client.status.value).toBe('connecting')
+
+    await client.disconnect()
+    expect(client.status.value).toBe('disconnected')
+
+    resolveStart()
+    await connectPromise
+    expect(client.status.value).toBe('disconnected')
+    expect(fake.stopMock).toHaveBeenCalled()
+  })
+
+  it('disconnect 后旧连接的重连回调不会覆盖当前状态，且 disconnectRealtime 会重置单例', async () => {
+    let onReconnectingCb: ((err?: Error) => void) | undefined
+    const fake = createFakeConnection()
+    fake.onreconnecting = vi.fn((cb) => {
+      onReconnectingCb = cb
+    })
+
+    const client = createRealtimeClient(() => fake)
+    await client.connect()
+    await client.disconnect()
+    expect(client.status.value).toBe('disconnected')
+
+    onReconnectingCb?.(new Error('stale'))
+    expect(client.status.value).toBe('disconnected')
+
+    const first = useRealtime()
+    expect(useRealtime()).toBe(first)
+    await disconnectRealtime()
+    const second = useRealtime()
+    expect(second).not.toBe(first)
+    await disconnectRealtime()
   })
 })

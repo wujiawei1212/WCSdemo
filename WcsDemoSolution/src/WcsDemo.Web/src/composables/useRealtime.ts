@@ -28,19 +28,27 @@ export interface RealtimeClient {
 export function createRealtimeClient(connectionFactory: () => HubConnectionLike): RealtimeClient {
   const status = ref<RealtimeStatus>('disconnected')
   let connection: HubConnectionLike | null = null
+  let epoch = 0
   const handlers = new Map<string, Set<(payload: unknown) => void>>()
 
   function ensureConnection(): HubConnectionLike {
     if (connection) return connection
     const conn = connectionFactory()
+    const capturedConn = conn
     conn.onreconnecting(() => {
-      status.value = 'reconnecting'
+      if (connection === capturedConn) {
+        status.value = 'reconnecting'
+      }
     })
     conn.onreconnected(() => {
-      status.value = 'connected'
+      if (connection === capturedConn) {
+        status.value = 'connected'
+      }
     })
     conn.onclose(() => {
-      status.value = 'disconnected'
+      if (connection === capturedConn) {
+        status.value = 'disconnected'
+      }
     })
 
     for (const [event, set] of handlers.entries()) {
@@ -54,28 +62,42 @@ export function createRealtimeClient(connectionFactory: () => HubConnectionLike)
 
   async function connect(): Promise<void> {
     if (status.value === 'connected' || status.value === 'connecting') return
+    const currentEpoch = ++epoch
     status.value = 'connecting'
+    const conn = ensureConnection()
     try {
-      const conn = ensureConnection()
       await conn.start()
+      if (currentEpoch !== epoch || connection !== conn) {
+        await conn.stop().catch(() => {})
+        if (!connection) {
+          status.value = 'disconnected'
+        }
+        return
+      }
       status.value = 'connected'
     } catch (err) {
-      status.value = 'disconnected'
+      if (currentEpoch === epoch) {
+        status.value = 'disconnected'
+      }
       throw err
     }
   }
 
   async function disconnect(): Promise<void> {
+    epoch++
     if (!connection) {
       status.value = 'disconnected'
       return
     }
     const target = connection
     connection = null
+    status.value = 'disconnected'
     try {
       await target.stop()
     } finally {
-      status.value = 'disconnected'
+      if (!connection) {
+        status.value = 'disconnected'
+      }
     }
   }
 
@@ -121,4 +143,12 @@ export function useRealtime(): RealtimeClient {
     })
   }
   return singletonClient
+}
+
+/** 登出或 401 失效时关闭并重置 SignalR 单例，避免跨账号复用旧 Token 连接 */
+export async function disconnectRealtime(): Promise<void> {
+  if (!singletonClient) return
+  const current = singletonClient
+  singletonClient = null
+  await current.disconnect().catch(() => {})
 }

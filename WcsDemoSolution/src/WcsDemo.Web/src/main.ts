@@ -7,6 +7,7 @@ import './styles/main.css'
 import App from './App.vue'
 import router from './router'
 import { configureHttpAuth } from './api/http'
+import { disconnectRealtime } from './composables/useRealtime'
 import { useAuthStore } from './stores/auth'
 
 const app = createApp(App)
@@ -21,6 +22,7 @@ configureHttpAuth({
   getToken: () => authStore.token,
   onUnauthorized: () => {
     authStore.logout()
+    void disconnectRealtime()
     if (router.currentRoute.value.matched.length > 0 && router.currentRoute.value.name !== 'Login') {
       void router.push({
         name: 'Login',

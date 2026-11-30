@@ -1,6 +1,7 @@
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { disconnectRealtime } from '@/composables/useRealtime'
 import type { UserRole } from '@/types/auth'
 
 export function useAuth() {
@@ -13,6 +14,7 @@ export function useAuth() {
 
   async function logoutAndRedirect(): Promise<void> {
     authStore.logout()
+    await disconnectRealtime()
     await router.push({ name: 'Login' })
   }
 
