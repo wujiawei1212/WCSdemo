@@ -7,6 +7,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
+      konva: fileURLToPath(new URL('./node_modules/konva/lib/index.js', import.meta.url)),
     },
   },
   test: {
