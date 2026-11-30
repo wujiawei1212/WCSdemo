@@ -1,4 +1,4 @@
-import { computed, ref, watch } from 'vue'
+import { computed, effectScope, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import {
   clearDeviceFaultApi,
@@ -172,14 +172,17 @@ export const useDeviceStore = defineStore('devices', () => {
     realtimeStatus.value = realtime.status.value
 
     if (unsubs.length === 0) {
-      const stopStatusWatch = watch(
-        () => realtime.status.value,
-        (next) => {
-          realtimeStatus.value = next
-        },
-      )
+      const statusScope = effectScope(true)
+      statusScope.run(() => {
+        watch(
+          () => realtime.status.value,
+          (next) => {
+            realtimeStatus.value = next
+          },
+        )
+      })
       unsubs = [
-        stopStatusWatch,
+        () => statusScope.stop(),
         realtime.on('DeviceStatusChanged', (ev) => {
           applyDeviceStatusChanged(ev)
         }),

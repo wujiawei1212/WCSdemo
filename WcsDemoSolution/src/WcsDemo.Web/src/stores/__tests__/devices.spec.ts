@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { ref } from 'vue'
+import { effectScope, nextTick, ref } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDeviceStore } from '@/stores/devices'
 import * as devicesApi from '@/api/devices'
@@ -243,5 +243,35 @@ describe('useDeviceStore 实时设备与告警状态', () => {
     expect(store.reservations).toHaveLength(0)
     expect(store.alerts).toHaveLength(0)
     expect(store.realtimeStatus).toBe('disconnected')
+  })
+
+  it('首个订阅者所在的 effectScope 销毁后，只要仍有活跃订阅者，realtimeStatus 仍持续同步', async () => {
+    const store = useDeviceStore()
+    const scope1 = effectScope()
+    const scope2 = effectScope()
+
+    await scope1.run(() => store.startRealtime())
+    await scope2.run(() => store.startRealtime())
+    expect(store.realtimeStatus).toBe('connected')
+
+    // 第一个组件卸载：销毁其 effectScope 并调用 stopRealtime
+    scope1.stop()
+    store.stopRealtime()
+
+    realtimeStatusRef.value = 'reconnecting'
+    await nextTick()
+    expect(store.realtimeStatus).toBe('reconnecting')
+
+    realtimeStatusRef.value = 'connected'
+    await nextTick()
+    expect(store.realtimeStatus).toBe('connected')
+
+    // 第二个组件卸载：全部释放后不再同步
+    scope2.stop()
+    store.stopRealtime()
+
+    realtimeStatusRef.value = 'disconnected'
+    await nextTick()
+    expect(store.realtimeStatus).toBe('connected')
   })
 })

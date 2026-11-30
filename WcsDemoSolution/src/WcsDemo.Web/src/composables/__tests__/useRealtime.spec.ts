@@ -138,4 +138,30 @@ describe('useRealtime SignalR 封装', () => {
     expect(second).not.toBe(first)
     await disconnectRealtime()
   })
+
+  it('处于 reconnecting 状态时调用 connect 不会重复 start 或破坏重连状态', async () => {
+    let onReconnectingCb: ((err?: Error) => void) | undefined
+    let onReconnectedCb: ((id?: string) => void) | undefined
+    const fake = createFakeConnection()
+    fake.onreconnecting = vi.fn((cb) => {
+      onReconnectingCb = cb
+    })
+    fake.onreconnected = vi.fn((cb) => {
+      onReconnectedCb = cb
+    })
+
+    const client = createRealtimeClient(() => fake)
+    await client.connect()
+    expect(fake.startMock).toHaveBeenCalledTimes(1)
+
+    onReconnectingCb?.(new Error('network drop'))
+    expect(client.status.value).toBe('reconnecting')
+
+    await client.connect()
+    expect(fake.startMock).toHaveBeenCalledTimes(1)
+    expect(client.status.value).toBe('reconnecting')
+
+    onReconnectedCb?.('conn-reconnected')
+    expect(client.status.value).toBe('connected')
+  })
 })

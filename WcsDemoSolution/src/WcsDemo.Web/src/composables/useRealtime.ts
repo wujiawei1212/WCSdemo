@@ -61,7 +61,13 @@ export function createRealtimeClient(connectionFactory: () => HubConnectionLike)
   }
 
   async function connect(): Promise<void> {
-    if (status.value === 'connected' || status.value === 'connecting') return
+    if (
+      status.value === 'connected' ||
+      status.value === 'connecting' ||
+      status.value === 'reconnecting'
+    ) {
+      return
+    }
     const currentEpoch = ++epoch
     status.value = 'connecting'
     const conn = ensureConnection()
