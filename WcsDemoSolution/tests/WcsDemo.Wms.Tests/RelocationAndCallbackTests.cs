@@ -636,5 +636,55 @@ public sealed class RelocationAndCallbackTests
         await callback.OnTaskCompletedAsync(inTask2.Id);
         Assert.Equal(InboundOrderStatus.Completed, inOrder.Status);
     }
+
+    private sealed class RecordingMonitorNotifier : IWcsMonitorNotifier
+    {
+        public List<RelocationCreatedEvent> RelocationEvents { get; } = [];
+
+        public Task NotifyDeviceStatusChangedAsync(DeviceStatusChangedEvent payload, CancellationToken ct = default) => Task.CompletedTask;
+        public Task NotifyTaskProgressAsync(TaskProgressEvent payload, CancellationToken ct = default) => Task.CompletedTask;
+        public Task NotifyTaskCompletedAsync(TaskTerminalEvent payload, CancellationToken ct = default) => Task.CompletedTask;
+        public Task NotifyTaskFailedAsync(TaskTerminalEvent payload, CancellationToken ct = default) => Task.CompletedTask;
+        public Task NotifyLayoutPublishedAsync(LayoutPublishedEvent payload, CancellationToken ct = default) => Task.CompletedTask;
+        public Task NotifyTaskWaitingAsync(TaskWaitingEvent payload, CancellationToken ct = default) => Task.CompletedTask;
+        public Task NotifyTaskReroutedAsync(TaskReroutedEvent payload, CancellationToken ct = default) => Task.CompletedTask;
+        public Task NotifyRelocationCreatedAsync(RelocationCreatedEvent payload, CancellationToken ct = default)
+        {
+            RelocationEvents.Add(payload);
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task ScheduleClearanceAndRestore_EmitsRelocationCreatedNotifications()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await ctx.SeedBlindAlleyLayoutAsync(bufferCapacity: 1, buffersPerLayer: 1);
+        var loc21 = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+        var loc22 = (await ctx.Locations.GetByCodeAsync("R2-C02-L01"))!;
+        var loc23 = (await ctx.Locations.GetByCodeAsync("R2-C03-L01"))!;
+        var (item, _) = await SeedOccupiedAsync(ctx, loc21, "CTN-21");
+        var (_, c22) = await SeedOccupiedAsync(ctx, loc22, "CTN-22", item);
+
+        var notifier = new RecordingMonitorNotifier();
+        var reachability = new ReachabilityService(ctx.Layouts, ctx.Locations, ctx.Containers);
+        var relocation = new RelocationService(
+            ctx.MoveOrders, ctx.Containers, ctx.Locations, ctx.Layouts,
+            ctx.Tasks, ctx.TaskEvents, ctx.OperationLogs, reachability, ctx.UnitOfWork, notifier);
+        var callback = new WmsTaskCompletionCallback(
+            ctx.Tasks, ctx.InboundOrders, ctx.OutboundOrders, ctx.MoveOrders,
+            ctx.Containers, ctx.Locations, ctx.Transactions, ctx.TaskEvents,
+            ctx.OperationLogs, relocation, ctx.UnitOfWork);
+
+        await relocation.CreateAndStartAsync(c22.Id, loc23.Id, "operator-n");
+        Assert.Contains(notifier.RelocationEvents, e => e.TaskType == TransferTaskType.Clearance);
+
+        var parentTask = (await ctx.Tasks.ListAllAsync()).Single(t => t.Type == TransferTaskType.Move);
+        var clrTask = Assert.Single(await ctx.Tasks.ListChildrenAsync(parentTask.Id));
+        await callback.OnTaskCompletedAsync(clrTask.Id);
+        await callback.OnTaskCompletedAsync(parentTask.Id);
+
+        Assert.Contains(notifier.RelocationEvents, e => e.TaskType == TransferTaskType.Restore);
+    }
 }
 

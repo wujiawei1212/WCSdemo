@@ -92,6 +92,14 @@ public sealed class MoveOrder : Entity
         Status = MoveOrderStatus.Failed;
     }
 
+    /// <summary>失败重发恢复执行：仅 Failed 状态可退回 Executing。</summary>
+    public void Restart()
+    {
+        if (Status != MoveOrderStatus.Failed)
+            throw new DomainException($"移库单 {OrderNo} 当前状态 {Status} 不能恢复执行");
+        Status = MoveOrderStatus.Executing;
+    }
+
     public void Cancel()
     {
         if (Status is not (MoveOrderStatus.Created or MoveOrderStatus.Executing))

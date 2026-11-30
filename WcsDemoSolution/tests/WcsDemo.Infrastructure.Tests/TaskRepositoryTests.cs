@@ -94,16 +94,41 @@ public class TaskRepositoryTests
     }
 
     [Fact]
+    public async Task TaskSteps_GetByIdAsync_ReturnsMatchingStep()
+    {
+        using var db = TestDbContexts.InMemory();
+        var repository = new TaskStepRepository(db);
+        var step = new TaskStep(1, "SHUTTLE-01", "MoveTo", "{}", 1, null, null, null, null, null, null, null);
+        await repository.AddAsync(step);
+        await db.SaveChangesAsync();
+
+        var loaded = await repository.GetByIdAsync(step.Id);
+
+        Assert.NotNull(loaded);
+        Assert.Equal(step.Id, loaded.Id);
+        Assert.Equal("SHUTTLE-01", loaded.DeviceId);
+    }
+
+    [Fact]
     public async Task TaskEvents_ListByTask_OrdersByOccurredAt()
     {
         using var db = TestDbContexts.InMemory();
         var repository = new TaskEventRepository(db);
-        await repository.AddAsync(new TaskEvent(1, TaskEventType.Reroute, "改道"));
-        await repository.AddAsync(new TaskEvent(1, TaskEventType.Fault, "故障"));
+        var first = new TaskEvent(1, TaskEventType.ReservationWait, "等待预约");
+        await repository.AddAsync(first);
+        await Task.Delay(15);
+        var second = new TaskEvent(1, TaskEventType.Reroute, "改道");
+        await repository.AddAsync(second);
+        await Task.Delay(15);
+        var third = new TaskEvent(1, TaskEventType.Fault, "故障");
+        await repository.AddAsync(third);
         await db.SaveChangesAsync();
 
         var result = await repository.ListByTaskAsync(1);
 
-        Assert.Equal(2, result.Count);
+        Assert.Equal(3, result.Count);
+        Assert.Equal(new[] { first.Id, second.Id, third.Id }, result.Select(x => x.Id));
+        Assert.True(result[0].OccurredAt <= result[1].OccurredAt);
+        Assert.True(result[1].OccurredAt <= result[2].OccurredAt);
     }
 }

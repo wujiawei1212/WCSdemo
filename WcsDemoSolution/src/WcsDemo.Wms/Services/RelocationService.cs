@@ -57,11 +57,13 @@ public sealed class RelocationService(
     ITaskEventRepository taskEvents,
     IOperationLogRepository operationLogs,
     IReachabilityService reachability,
-    IUnitOfWork unitOfWork) : IRelocationService
+    IUnitOfWork unitOfWork,
+    IWcsMonitorNotifier? monitorNotifier = null) : IRelocationService
 {
     private const int DefaultMovePriority = 50;
     private const int ClearancePriorityOffset = 30;
     private const int RestorePriority = 70;
+    private readonly IWcsMonitorNotifier _monitorNotifier = monitorNotifier ?? NullWcsMonitorNotifier.Instance;
 
     public async Task<MoveOrder> CreateAndStartAsync(
         long containerId,
@@ -146,6 +148,7 @@ public sealed class RelocationService(
             return;
 
         var buffersById = await LoadCurrentBuffersByIdAsync(ct);
+        var createdTasks = new List<TransferTask>(clearanceSteps.Count);
 
         foreach (var step in clearanceSteps)
         {
@@ -172,6 +175,7 @@ public sealed class RelocationService(
                 clrOrder.OrderNo,
                 parentTask.Id);
             await tasks.AddAsync(clrTask, ct);
+            createdTasks.Add(clrTask);
         }
 
         parentTask.MarkWaitingForClearance();
@@ -182,6 +186,8 @@ public sealed class RelocationService(
         await operationLogs.AddAsync(
             new OperationLog("Clearance", $"父任务 {parentTask.TaskNo} 生成 {clearanceSteps.Count} 个清障任务", operatorName),
             ct);
+
+        await NotifyRelocationTasksAsync(parentTask.Id, createdTasks, TransferTaskType.Clearance, ct);
     }
 
     public async Task TryTriggerRestoreAsync(TransferTask parentTask, CancellationToken ct = default)
@@ -201,6 +207,7 @@ public sealed class RelocationService(
 
         var buffersById = await LoadCurrentBuffersByIdAsync(ct);
         var vacatingContainerIds = new HashSet<long>();
+        var createdRestoreTasks = new List<TransferTask>(stagedContainers.Count);
 
         foreach (var container in stagedContainers)
         {
@@ -272,9 +279,37 @@ public sealed class RelocationService(
                 rstOrder.OrderNo,
                 parentTask.Id);
             await tasks.AddAsync(restoreTask, ct);
+            createdRestoreTasks.Add(restoreTask);
 
             await taskEvents.AddAsync(
                 new TaskEvent(parentTask.Id, TaskEventType.Restore, $"生成恢复任务 {restoreTask.TaskNo}：{buffer.Code} → {origLoc.Code}"),
+                ct);
+        }
+
+        await NotifyRelocationTasksAsync(parentTask.Id, createdRestoreTasks, TransferTaskType.Restore, ct);
+    }
+
+    private async Task NotifyRelocationTasksAsync(
+        long parentTaskId,
+        IReadOnlyCollection<TransferTask> childTasks,
+        TransferTaskType taskType,
+        CancellationToken ct)
+    {
+        if (childTasks.Count == 0)
+            return;
+
+        await unitOfWork.SaveChangesAsync(ct);
+        foreach (var childTask in childTasks)
+        {
+            await _monitorNotifier.NotifyRelocationCreatedAsync(
+                new RelocationCreatedEvent(
+                    parentTaskId,
+                    childTask.Id,
+                    childTask.TaskNo,
+                    taskType,
+                    childTask.SourceCode,
+                    childTask.TargetCode,
+                    DateTime.UtcNow),
                 ct);
         }
     }

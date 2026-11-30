@@ -75,6 +75,9 @@ public sealed class TransferTaskRepository(WcsDbContext db) : ITransferTaskRepos
 
 public sealed class TaskStepRepository(WcsDbContext db) : ITaskStepRepository
 {
+    public Task<TaskStep?> GetByIdAsync(long id, CancellationToken cancellationToken = default) =>
+        db.TaskSteps.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+
     public async Task<IReadOnlyList<TaskStep>> ListByTaskAsync(
         long transferTaskId,
         CancellationToken cancellationToken = default) =>

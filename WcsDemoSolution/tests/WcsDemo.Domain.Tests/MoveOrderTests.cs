@@ -139,4 +139,26 @@ public class MoveOrderTests
         Assert.Throws<DomainException>(() => order.AddClearanceLine(10, 5, 0));
         Assert.Throws<DomainException>(() => order.AddRestoreLine(10, 0, 5));
     }
+
+    [Fact]
+    public void Restart_FromFailed_TransitionsToExecuting()
+    {
+        var order = new MoveOrder("MV-0003");
+        order.AddLine(10, 5, 7);
+        order.Start();
+        order.Fail();
+
+        order.Restart();
+
+        Assert.Equal(MoveOrderStatus.Executing, order.Status);
+    }
+
+    [Fact]
+    public void Restart_FromNonFailed_Throws()
+    {
+        var order = new MoveOrder("MV-0004");
+        order.AddLine(10, 5, 7);
+
+        Assert.Throws<DomainException>(() => order.Restart());
+    }
 }

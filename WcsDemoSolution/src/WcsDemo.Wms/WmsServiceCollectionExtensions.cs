@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using WcsDemo.Domain.Wcs;
 using WcsDemo.Wms.Services;
 
@@ -9,6 +10,7 @@ public static class WmsServiceCollectionExtensions
 {
     public static IServiceCollection AddWcsWms(this IServiceCollection services)
     {
+        services.TryAddSingleton<IWcsMonitorNotifier, NullWcsMonitorNotifier>();
         services.AddScoped<IReachabilityService, ReachabilityService>();
         services.AddScoped<ILayoutService, LayoutService>();
         services.AddScoped<ISettingsService, SettingsService>();

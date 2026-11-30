@@ -36,6 +36,8 @@ public interface ITransferTaskRepository
 /// <summary>任务步骤仓储。</summary>
 public interface ITaskStepRepository
 {
+    Task<TaskStep?> GetByIdAsync(long id, CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<TaskStep>> ListByTaskAsync(
         long transferTaskId,
         CancellationToken cancellationToken = default);
