@@ -47,6 +47,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
     private bool _recoveryPending;
     private bool _reloadRequested;
     private DateTimeOffset _lastLayoutCheckAt;
+    private DateTimeOffset _topologyLoadedAt;
     private DateTimeOffset _lastSnapshotFlushAt;
     private DateTimeOffset _lastBatteryWarnAt;
 
@@ -253,6 +254,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         Volatile.Write(ref _activeTaskCount, 0);
         _notifiedLowBatteryTasks.Clear();
         _notifiedStandbyUnavailable.Clear();
+        _topologyLoadedAt = _timeProvider.GetUtcNow();
         _recoveryPending = true;
         Volatile.Write(ref _initialized, true);
 
@@ -324,7 +326,8 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 var activeCtx = _activeTasks.Values.FirstOrDefault(c =>
                     string.Equals(c.AssignedShuttleId, runtime.DeviceId, StringComparison.OrdinalIgnoreCase));
                 var keepHoistWindow = activeCtx?.CurrentStage is HoistTransferStage
-                    && activeCtx.HoistSubState is HoistTransferSubState.WaitingLiftAcquire
+                    && activeCtx.HoistSubState is HoistTransferSubState.EnteringHoist
+                        or HoistTransferSubState.WaitingLiftAcquire
                         or HoistTransferSubState.MovingLift
                         or HoistTransferSubState.ExitingHoist;
                 var keepExitWindow = activeCtx?.CurrentStage is ShuttleExitHoistStage
@@ -425,10 +428,19 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 else if (ctx.HoistSubState == HoistTransferSubState.EnteringHoist)
                 {
                     _reservations.ReleasePhysicalCell(hoistStage.ShuttleId);
-                    _reservations.TryAcquireHoistTransfer(
+                    if (_reservations.TryAcquireHoistTransfer(
                         hoistStage.ShuttleId, ctx.TaskId, hoistStage.HoistId,
-                        hoistStage.TargetLayer, hoistStage.TargetAccess, out _);
-                    ctx.HoistSubState = HoistTransferSubState.WaitingLiftAcquire;
+                        hoistStage.TargetLayer, hoistStage.TargetAccess, out var conflict))
+                    {
+                        ctx.HoistSubState = HoistTransferSubState.WaitingLiftAcquire;
+                    }
+                    else
+                    {
+                        ctx.HoistSubState = HoistTransferSubState.WaitingLiftAcquire;
+                        await RecordWaitingAsync(
+                            ctx, hoistStage.ShuttleId, conflict ?? hoistStage.HoistId,
+                            _timeProvider.GetUtcNow(), ct);
+                    }
                 }
                 else if (ctx.HoistSubState == HoistTransferSubState.MovingLift)
                 {
@@ -484,15 +496,23 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         if (!_stateStore.AreAllConnectedDevicesReported())
             return;
 
-        _recoveryPending = false;
+        var allShuttlesReported = topology.GetShuttles()
+            .All(s => _stateStore.TryGet(s.DeviceId) is { HasReported: true });
+        if (!allShuttlesReported && _timeProvider.GetUtcNow() - _topologyLoadedAt < TimeSpan.FromSeconds(2))
+            return;
+
         using var scope = _scopeFactory.CreateScope();
         var taskRepo = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
         var stepRepo = scope.ServiceProvider.GetRequiredService<ITaskStepRepository>();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
         var executingTasks = await taskRepo.ListAllAsync(TransferTaskStatus.Executing, null, 200, ct);
-        if (executingTasks.Count == 0)
+        var pendingTasks = executingTasks.Where(t => !_activeTasks.ContainsKey(t.Id)).ToList();
+        if (pendingTasks.Count == 0)
+        {
+            _recoveryPending = false;
             return;
+        }
 
         var blockedCargo = await LoadBlockedCargoCellsAsync(scope.ServiceProvider, ct);
         var (globalPolicy, perDevice) = await LoadPoliciesAsync(scope.ServiceProvider, ct);
@@ -500,7 +520,8 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             .Select(c => c.AssignedShuttleId)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var task in executingTasks)
+        var hasUnassignedTask = false;
+        foreach (var task in pendingTasks)
         {
             var steps = await stepRepo.ListByTaskAsync(task.Id, ct);
             var hadPendingSave = false;
@@ -518,6 +539,12 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 .FirstOrDefault(id => topology.GetShuttles().Any(sh =>
                     string.Equals(sh.DeviceId, id, StringComparison.OrdinalIgnoreCase)));
 
+            if (!string.IsNullOrWhiteSpace(shuttleId) && busyShuttles.Contains(shuttleId))
+            {
+                hasUnassignedTask = true;
+                continue;
+            }
+
             if (string.IsNullOrWhiteSpace(shuttleId))
             {
                 shuttleId = _orchestrator.SelectShuttleForTask(
@@ -526,7 +553,10 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             }
 
             if (string.IsNullOrWhiteSpace(shuttleId))
+            {
+                hasUnassignedTask = true;
                 continue;
+            }
 
             var stages = _orchestrator.BuildStagesForRecovery(topology, task, shuttleId, blockedCargo);
             if (stages is null)
@@ -545,6 +575,9 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             Volatile.Write(ref _activeTaskCount, _activeTasks.Count);
             _logger.LogInformation("WCS 重启已恢复执行中任务 {TaskNo}，分配穿梭车 {ShuttleId}", task.TaskNo, shuttleId);
         }
+
+        if (!hasUnassignedTask)
+            _recoveryPending = false;
     }
 
     private async Task CheckInFlightTimeoutsAsync(DateTimeOffset now, CancellationToken ct)
@@ -609,6 +642,13 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 if (state is null || !state.IsConnected || state.State is DeviceRunState.Fault or DeviceRunState.Offline)
                     return;
                 if (state.State == DeviceRunState.Busy)
+                    return;
+
+                var hasInFlightOnConveyor = _activeTasks.Values.Any(c =>
+                    !ReferenceEquals(c, ctx)
+                    && c.InFlightStepId.HasValue
+                    && string.Equals(c.InFlightDeviceId, conveyor.ConveyorId, StringComparison.OrdinalIgnoreCase));
+                if (hasInFlightOnConveyor)
                     return;
 
                 await DispatchStepAsync(
@@ -786,6 +826,13 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             {
                 if (liftState.State == DeviceRunState.Busy)
                     return;
+
+                if (!_reservations.TryAcquireHoistTransfer(
+                    hoist.ShuttleId, ctx.TaskId, hoist.HoistId, hoist.TargetLayer, hoist.TargetAccess, out var transferConflict))
+                {
+                    await RecordWaitingAsync(ctx, hoist.ShuttleId, transferConflict ?? hoist.HoistId, now, ct);
+                    return;
+                }
 
                 if (!_reservations.TryAcquireHoistShaft(
                     hoist.HoistId, ctx.TaskId, hoist.TargetLayer, hoist.ShuttleId, out var shaftConflict))
@@ -1127,13 +1174,14 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             topology, globalPolicy, perDevice, busyShuttles, activeChargeShuttles);
 
         var createdAnyTask = false;
+        var utcNow = _timeProvider.GetUtcNow().UtcDateTime;
         foreach (var action in actions)
         {
             switch (action)
             {
                 case CreateChargeTaskAction charge:
                 {
-                    var taskNo = $"CHG-{DateTime.UtcNow:HHmmss}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
+                    var taskNo = $"CHG-{utcNow:HHmmss}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
                     var task = new TransferTask(
                         taskNo, TransferTaskType.Charge, charge.Priority,
                         charge.SourceCode, charge.TargetStationCode, orderNo: charge.DeviceId);
@@ -1147,7 +1195,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 case CreateLeaveChargerTaskAction leave:
                 {
                     _notifiedStandbyUnavailable.Remove(leave.DeviceId);
-                    var taskNo = $"LCH-{DateTime.UtcNow:HHmmss}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
+                    var taskNo = $"LCH-{utcNow:HHmmss}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
                     var task = new TransferTask(
                         taskNo, TransferTaskType.LeaveCharger, leave.Priority,
                         leave.SourceStationCode, leave.TargetStandbyCode, orderNo: leave.DeviceId);
@@ -1287,18 +1335,20 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         else
             _reservations.ReleaseUnusedWindow(ctx.AssignedShuttleId, st.Position.Value);
 
+        var keepCoordOnRelease = st is { InHoist: false, State: not (DeviceRunState.Fault or DeviceRunState.Offline) }
+            ? st.Position
+            : null;
+
         if (ctx.CurrentStage is HoistTransferStage hoist)
         {
             _reservations.ReleaseHoistShaft(hoist.HoistId);
             _reservations.ReleaseHoistTransfer(
-                hoist.ShuttleId, hoist.HoistId, hoist.TargetLayer,
-                st is { InHoist: false } ? st.Position : null);
+                hoist.ShuttleId, hoist.HoistId, hoist.TargetLayer, keepCoordOnRelease);
         }
         else if (ctx.CurrentStage is ShuttleExitHoistStage exitStage)
         {
             _reservations.ReleaseHoistTransfer(
-                exitStage.ShuttleId, exitStage.HoistId, exitStage.ExitAccessCoord.Layer,
-                st is { InHoist: false } ? st.Position : null);
+                exitStage.ShuttleId, exitStage.HoistId, exitStage.ExitAccessCoord.Layer, keepCoordOnRelease);
         }
         else if (ctx.CurrentStage is LiftMoveStage lift)
         {
