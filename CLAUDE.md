@@ -25,9 +25,9 @@
 
 ## 当前阶段（2026年11月30日）
 
-阶段 1（解决方案骨架 + 协议契约）、阶段 2（设备模拟器基础）、阶段 2.5（模拟器与协议扩展）、阶段 3（Domain + Infrastructure + 数据库迁移）、阶段 3.5（基础架构与模拟器缺陷修复）、阶段 4（WMS 模块 + REST API + 认证）与阶段 5（WCS 引擎 + 路径预约 + 设备驱动 + SignalR）已完成，443 个测试全绿。
-阶段 5 交付：`WcsDemo.Domain` 监控通知接口 `IWcsMonitorNotifier`（8 个通知方法 / 7 个事件记录）与 `MoveOrder.Restart()`、`WcsDemo.Wms` `RelocationService` 实时通知钩子、`WcsDemo.Wcs` 全套模块（`WcsGridTopology`、`DeviceStateStore`、`SpaceReservationManager` 六类空间预约与滑动窗口/相向禁止/提升机轿厢井道互斥、`RoutePlanner` 载货避障 BFS、`HoistScheduler`、`TcpDeviceConnection` 每设备独立 TCP 长连接与 3s/9s 心跳重连、`TransferTaskOrchestrator` 7 类任务编排与重启恢复、`BatteryChargeScheduler`、`WcsEngine` 单调度循环与 60s 改道/30s 步骤超时、`WcsControlService`）、`WcsDemoWebApi` SignalR `/hubs/monitor`（JWT `?access_token=`）、`DevicesController`、失败任务重发 `/requeue`、`LayoutsController` 热重载与 `WcsHealthCheck`，以及基于真实 `DeviceSimulator` TCP 通信的 5 大端到端闭环测试。
-下一步：生成阶段 6（前端脚手架 + 登录 + 仓库建模器画布）实施计划；当前约定暂不开始编码。
+阶段 1（解决方案骨架 + 协议契约）、阶段 2（设备模拟器基础）、阶段 2.5（模拟器与协议扩展）、阶段 3（Domain + Infrastructure + 数据库迁移）、阶段 3.5（基础架构与模拟器缺陷修复）、阶段 4（WMS 模块 + REST API + 认证）、阶段 5（WCS 引擎 + 路径预约 + 设备驱动 + SignalR）与阶段 6（前端脚手架 + 登录 + 仓库建模器画布）已完成，后端 443 + 前端 65 = **508 个测试全绿**。
+阶段 6 交付：`WcsDemoSolution/src/WcsDemo.Web` 完整 Vue 3 + Vite 5 + TypeScript + Element Plus + Pinia + Vue Router + Axios + Konva.js + SignalR + Vitest 前端工程（`/api` 与 `/hubs` 开发代理，适配 Node 18.15.0 / npm 9.5.0）、后端对齐契约类型与 `[Flags] GridDirection` 逗号字符串 ↔ 位掩码编解码、JWT/401/403/`ProblemDetails` HTTP 客户端与 RBAC 路由守卫（冷刷新 `/auth/me` 校验与开放重定向防护）、SignalR `/hubs/monitor` `useRealtime`、`AppShell`（5 组全量导航）与 `LoginView`、镜像 `WmsLayoutValidator.cs` 全 11 项规则的前端校验引擎与 3×4×2 演示模板/安全缩放、`useLayoutStore`（50 步撤销/重做、404 模板降级、多提升机跨层井道口联动）、建模/监控双模式复用的 2D Konva `WarehouseCanvas`（含阶段 7 实时叠加接口与 `inHoist`/电量环/载货/预约格渲染），以及完整 `LayoutModelerView` 建模工作台（5 类画笔/框选填充/橡皮擦/联通线/设备箱拖放/属性微调/实时校验定位/版本历史与回滚）。
+下一步：生成阶段 7（前端业务页面 + 监控大屏 + 设备管理）实施计划；当前约定暂不开始编码。
 
 **进度、延后技术债与关键裁决见 `WcsDemoSolution/docs/progress.md`（每个阶段收尾时更新）。**
 

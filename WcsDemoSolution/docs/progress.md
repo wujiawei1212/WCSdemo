@@ -13,24 +13,26 @@
 | 3.5 | 基础架构与模拟器缺陷修复（暂存/缓冲位分离、库位预留、建连状态推送与端口隔离、提升机互锁、充电任务/快照补齐、迁移重建） | ✅ 完成（2026年11月26日，测试 285 全绿） |
 | 4 | WMS 模块 + REST API + 认证（移库业务、清障编排、可达性分配） | ✅ 完成（2026年11月27日，main `043b9b8`，测试 398 全绿） |
 | 5 | WCS 引擎 + 路径预约 + 设备驱动 + SignalR | ✅ 完成（2026年11月30日，main `5768a70`，测试 443 全绿） |
-| 6 | 前端脚手架 + 登录 + 仓库建模器画布（网格类型/联通绘制、特殊格、多提升机） | ⬜ |
+| 6 | 前端脚手架 + 登录 + 仓库建模器画布（网格类型/联通绘制、特殊格、多提升机） | ✅ 完成（2026年11月30日，main `8abf6b3`，前端 65 + 后端 443 = 508 全绿） |
 | 7 | 前端业务页面 + 监控大屏 + 设备管理（移库单、清障时间线、载货/轿厢） | ⬜ |
 | 8 | 测试补齐 + Docker Compose + CI + README | ⬜ |
 
 ## 当前状态（2026年11月30日）
 
-- 分支：`main`（阶段 5 已合并，`5768a70`）
-- **阶段 5 已完成**（2026年11月30日，全量构建 0 警告 0 错误，EF 模型无漂移，测试 443 全绿），交付要点：
-  - **Domain & WMS 最小扩展**：`WcsDemo.Domain` 保持零依赖，新增 `IWcsMonitorNotifier`（8 个实时通知方法 / 7 个事件载荷记录）、`NullWcsMonitorNotifier`、`MoveOrder.Restart()` 与 `ITaskStepRepository.GetByIdAsync`；`WcsDemo.Wms` `RelocationService` 追加可选 `IWcsMonitorNotifier?` 参数并在生成清障/恢复子任务后推送 `RelocationCreated`。
-  - **WCS 核心引擎（`WcsDemo.Wcs`）**：仅依赖 `Domain`、`Contracts` 与 `Microsoft.Extensions.*` 10.0.1 抽象包（零 EF Core / SignalR / Wms 依赖）；实现 `WcsOptions`、`WcsGridTopology`、`DeviceStateStore`、`SpaceReservationManager`（6 类空间资源、当前格 + 前方 2 格原子滑动窗口、禁止相向、提升机轿厢+井道口+目标格原子预留与井道/轿厢互斥）、`RoutePlanner`（载货避开有货/锁定/预留库位与有货缓冲位、优先无冲突路径与改道严格绕行）、`HoistScheduler`、`TcpDeviceConnection` & `DeviceClientManager`（每设备独立 TCP 连接、3s 心跳 / 9s 超时自动重连、`CorrelationId` 关联）、`TransferTaskOrchestrator`（7 类任务拆解与重启恢复）、`BatteryChargeScheduler`（低电量门禁、自动充电与充满离桩）、`WcsEngine : BackgroundService`（单调度循环、60s 等待改道、30s 步骤超时、`ITaskCompletionCallback` 回调、停机/定期刷库序列化、布局热重载）与 `WcsControlService`（事务内失败重发与 `MoveOrder.Restart()` / `RESTORE_BLOCKED` 校验）。
-  - **WebApi 与 SignalR**：新增 `/hubs/monitor`（`MonitorHub`、`IMonitorHubClient`、`SignalRMonitorNotifier`、JWT `?access_token=`）、`DevicesController`（设备列表/详情/空间预约视图/清故障/状态查询）、`TasksController` `POST /api/v1/tasks/{id:long}/requeue`、`LayoutsController` 发布/回滚触发引擎重载与 `LayoutPublished` 广播，以及挂入 `/health` 的 `WcsHealthCheck`；`WcsDemoWebApi.Tests` 升级 `Microsoft.AspNetCore.SignalR.Client` 至 `10.0.13` 消除 `NU1903` 告警。
-  - **测试**：Contracts 30 + Domain 144 + Infrastructure 38 + Wms 69 + Wcs 35（含基于真实 TCP `DeviceSimulator` 的 5 大闭环 E2E 用例：入库+出库、跨层移库、盲巷清障+LIFO 恢复、故障注入→清故障→重发、低电量自动充电+充满离桩）+ WebApi 26 + DeviceSimulator 101 = **443 个用例全绿**，0 失败。
-- **下一步**：生成阶段 6（前端脚手架 + 登录 + 仓库建模器画布）实施计划；当前约定暂不开始编码
+- 分支：`main`（阶段 6 已合并，`8abf6b3`）
+- **阶段 6 已完成**（2026年11月30日，前端 `typecheck`/`lint`/`build` 0 错误、65 个 Vitest 用例全绿；后端零改动、443 个 xUnit 用例全绿；总计 **508 个测试全绿**），交付要点：
+  - **工程脚手架与基础设施（`src/WcsDemo.Web`）**：Vue 3.5 + Vite 5.4 + TypeScript 5.6 + Element Plus 2.8（`zhCn`）+ Pinia 2.2 + Vue Router 4.4 + Axios 1.7 + Konva 9.3 + `@microsoft/signalr` 8.0 + Vitest 2.1 + ESLint 8.57（适配 Node 18.15.0 / npm 9.5.0）；Vite 代理 `/api` 与 `/hubs`（`ws: true`）至 `http://localhost:5294`；`vitest.config.ts` 将 `konva` 映射至 `konva/lib/index.js` 规避 jsdom 原生 `canvas` 依赖。
+  - **契约、认证与实时连接**：`connectivityCodec.ts` 实现 `[Flags] GridDirection` 逗号分隔 PascalCase 字符串 ↔ 位掩码编解码；`http.ts` 统一注入 Bearer JWT、解包 `ApiResponse<T>`、提取 RFC 7807 `ProblemDetails`、处理 401/403（冷刷新 `START_LOCATION` 由守卫保留深链 `redirect`）；`useAuthStore` + `guards.ts` 实现 RBAC 路由守卫与冷刷新 `/api/v1/auth/me` 校验；`useRealtime` 封装 `/hubs/monitor` 自动重连与 8 类强类型事件；`AppShell` 按 Spec 8.1 提供 5 组全量导航（阶段 7 页面挂占位页）与 `LoginView`。
+  - **布局校验、模板与状态管理**：`layoutValidator.ts` 完整镜像后端 `WmsLayoutValidator.cs` 全部 11 项规则；`layoutTemplates.ts` 提供 3×4×2 标准可发布演示模板与安全缩放；`useLayoutStore` 实现 50 步撤销/重做（含楼层与选中态边界裁剪）、未发布布局 404 模板降级、多提升机增删改移跨全层 `HoistAccess` 井道口同步、历史版本载入与发布/回滚。
+  - **双模式复用 2D Konva 画布与建模器**：`src/components/warehouse-canvas/` 拆分为纯几何 `geometry.ts`、四层 Konva 渲染器 `renderer.ts` 与 `WarehouseCanvas.vue`，同时支持 `mode="editor"`（拖拽隔离/同格回弹/框选预览/边联通切换）与阶段 7 `mode="monitor"`（库位色块/设备电量环/`isLoaded`/`inHoist` 轿厢徽标/空间预约调试层）；`LayoutModelerView` 组装工具栏、设备箱、属性面板（本地草稿防回弹与空安全提交）、实时校验定位面板与版本历史回滚抽屉。
+  - **测试**：后端 Contracts 30 + Domain 144 + Infrastructure 38 + Wms 69 + Wcs 35 + WebApi 26 + DeviceSimulator 101 = 443；前端 Vitest 17 个文件 = **65**；总计 **508 个用例全绿**，0 失败。
+- **下一步**：生成阶段 7（前端业务页面 + 监控大屏 + 设备管理）实施计划；当前约定暂不开始编码
 - 阶段 2 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-24-wcs-wms-phase-2-device-simulator.md`
 - 阶段 2.5 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-25-wcs-wms-phase-2-5-simulator-extension.md`（已完成）
 - 阶段 3 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-25-wcs-wms-phase-3-domain-infrastructure.md`（已完成）
 - 阶段 4 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-27-wcs-wms-phase-4-wms-webapi-auth.md`（已完成）
 - 阶段 5 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-30-wcs-wms-phase-5-wcs-engine-devices-signalr.md`（已完成）
+- 阶段 6 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-30-wcs-wms-phase-6-frontend-scaffold-auth-modeler.md`（已完成）
 
 ## 待办 / 已延后的技术债
 
@@ -50,6 +52,10 @@
   - `ContainerStatus.InTransit`：保持以 `LocationStatus.Reserved` 阻止出库/移库/清障期间重复分配，不破坏阶段 4 回调契约，留作未来在途精细态扩展
   - 同层多行订单共享前置阻挡时主任务间显式等待链、跨段联合缓冲位回溯留作后续增强
   - 已重发（`Queued` 且含历史 `TaskSteps`）但尚未下发的任务若在 WCS 进程重启且原穿梭车尚未实报状态时落入首轮调度，当前未从 `DeviceStateSnapshot` 回填 `IsLoaded`/`InHoist`（可在阶段 8 补强）；以及 TCP 断线自动重连独立 E2E 用例归入阶段 8
+- **阶段 6 评估与延后（阶段 7/8 顺带优化）**：
+  - `useRealtime.ts` 在登出切换账号时断开单例连接、`connect()`/`disconnect()` 竞态防护与重连状态单测归入阶段 7 监控大屏联调时一并补强
+  - `WarehouseCanvas.vue` 动态 `mode` 监听、`renderer.ts` `renderGrid` 层防御过滤及 `handleDrop` 设备类型白名单可在阶段 7 复用接入监控大屏时顺带补齐
+  - 前端打包单 chunk > 500 kB（Element Plus 全量导入），可在阶段 8 生产构建配置 `manualChunks` 拆包优化
 - **阶段 8**：
   - 迁移脚本级测试（列类型/索引/FK 删除行为、Up/Down），当前 `GenerateCreateScript` 只来自模型
   - `appsettings.json` 生产环境通过环境变量覆盖 `Jwt__SigningKey`、`SimulatorAuth__ApiKey` 与数据库连接串
@@ -135,9 +141,16 @@
 3. **提升机互斥与故障重发恢复**：`SpaceReservationManager.TryAcquireHoistShaft` 增加 `allowedShuttleInCabin` 校验，`LiftMoveStage` 传 `null` 防止在穿梭车进出或停驻轿厢期间被他任务抢占提升机；穿梭车处于 `InHoist` 时即使 `Fault`/`Offline` 也保留 `HoistCabin` 占位；`DispatchQueuedTasksAsync` 对存在历史 `TaskSteps` 的重发任务按 `BuildStagesForRecovery` 从实报载货/轿厢态恢复并延续 `NextSegmentIndex`；`RecoverExecutingTasksIfReadyAsync` 强制等待关联穿梭车 `IsConnected && HasReported` 后再规划。
 4. **SignalR 与测试隔离**：`Program.cs` 使用 `services.Replace(ServiceDescriptor.Singleton<IWcsMonitorNotifier, SignalRMonitorNotifier>())` 覆盖默认空通知，`/hubs/monitor` 支持 JWT `?access_token=`；`WcsWebApiFactory` 保持唯一公开无参构造（默认 `Wcs:Enabled = false`）并将带参构造设为 `internal` 以兼容 xUnit `IClassFixture`；`WcsDemoWebApi.Tests` 升级 `Microsoft.AspNetCore.SignalR.Client` 至 `10.0.13` 消除 `NU1903` 告警。
 
+## 关键裁决记录（阶段 6）
+
+1. **Node 18.15.0 / npm 9.5.0 依赖锁定与直接封装 Konva**：前端采用 `npm` 管理依赖并锁定 Node 18 兼容版本（Vite 5.4 / Vitest 2.1 / ESLint 8.57）；不引入 `vue-konva`，直接封装 `konva` 为纯几何（`geometry.ts`）+ 四层渲染器（`renderer.ts`）+ Vue 包装组件（`WarehouseCanvas.vue`），并在 `vitest.config.ts` 将 `konva` 指向浏览器入口 `konva/lib/index.js` 以免 jsdom 触发原生 `node-canvas` 依赖。
+2. **`[Flags] GridDirection` 边缘编解码**：严格对齐后端 `JsonStringEnumConverter(allowIntegerValues: false)`，通过 `connectivityCodec.ts` 在 API 边界将位掩码（1/2/4/8）与逗号分隔 PascalCase 字符串（`"None"` / `"North, East, ..."`）互转。
+3. **冷刷新会话校验与 `START_LOCATION` 保护**：路由守卫在 `!authStore.sessionVerified` 时统一调用 `/api/v1/auth/me` 校验账号激活态与最新角色（避免 `localStorage` 缓存 `user` 绕过校验）；`main.ts` 的 `onUnauthorized` 仅在 `router.currentRoute.value.matched.length > 0` 时主动跳转，避免与冷刷新首跳守卫竞态覆盖深链 `redirect`。
+4. **画布拖拽隔离与受控表单草稿**：`WarehouseKonvaRenderer` 在非 `select` 工具下关闭 `deviceLayer.listening(false)`，设备节点阻断原生 `mousedown` 冒泡并由 `hasDeviceAt()` 纵深防御，避免重绘销毁拖拽节点；同格微拖自动回弹居中；`PropertyInspector.vue` 为 Element Plus `<el-input>` / `<el-slider>` 维护带实体标识的本地草稿 `ref`，并将全部数值提交抽取为空安全 helper 防止点击画布先清空选中态引发空引用。
+
 ## 新会话启动清单
 
 1. `CLAUDE.md`（自动加载，含项目定位、技术栈、约定）
 2. 设计文档：`WcsDemoSolution/docs/superpowers/specs/2026-11-23-wcs-wms-design.md`（方案事实来源；前端建模画布见 6、页面与实时推送见 8）
 3. 本文件：确认当前阶段、待办与裁决
-4. 下一阶段计划文件（阶段 6 计划待生成）→ 生成后开始执行
+4. 下一阶段计划文件（阶段 7 计划待生成）→ 生成后开始执行
