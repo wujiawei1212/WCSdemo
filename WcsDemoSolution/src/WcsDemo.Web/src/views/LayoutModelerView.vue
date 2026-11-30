@@ -1,3 +1,259 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { useAuthStore } from '@/stores/auth'
+import { useRealtime } from '@/composables/useRealtime'
+import { useLayoutStore } from '@/stores/layout'
+import type { LayoutValidationIssue } from '@/utils/layoutValidator'
+import WarehouseCanvas from '@/components/warehouse-canvas/WarehouseCanvas.vue'
+import ModelerToolbar from '@/components/modeler/ModelerToolbar.vue'
+import DevicePalette from '@/components/modeler/DevicePalette.vue'
+import PropertyInspector from '@/components/modeler/PropertyInspector.vue'
+import ValidationPanel from '@/components/modeler/ValidationPanel.vue'
+import VersionHistoryDrawer from '@/components/modeler/VersionHistoryDrawer.vue'
+
+const authStore = useAuthStore()
+const realtime = useRealtime()
+const store = useLayoutStore()
+
+const isAdmin = computed(() => authStore.isAdmin)
+const readOnly = computed(() => !isAdmin.value)
+const versionsDrawerVisible = ref(false)
+const resizeDialogVisible = ref(false)
+const resizeForm = reactive({ rows: 3, columns: 4, layers: 2 })
+const externalUpdateNotice = ref<string | null>(null)
+
+let unsubscribeLayoutEvent: (() => void) | null = null
+
+function openResizeDialog(): void {
+  resizeForm.rows = store.draft.rows
+  resizeForm.columns = store.draft.columns
+  resizeForm.layers = store.draft.layers
+  resizeDialogVisible.value = true
+}
+
+function confirmResize(): void {
+  store.resizeWarehouse(resizeForm.rows, resizeForm.columns, resizeForm.layers)
+  resizeDialogVisible.value = false
+  ElMessage.success(`仓库尺寸已调整为 ${resizeForm.rows}×${resizeForm.columns}×${resizeForm.layers}`)
+}
+
+async function handlePublish(): Promise<void> {
+  if (store.validationIssues.length > 0) {
+    ElMessage.warning('请先修复全部拓扑或设备校验错误后再发布')
+    return
+  }
+  try {
+    await store.publishCurrentDraft()
+    externalUpdateNotice.value = null
+    ElMessage.success(`布局版本 v${store.currentPublishedVersion} 发布成功，WCS 与模拟器将热重载`)
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '布局发布失败')
+  }
+}
+
+async function handleLoadVersion(versionNumber: number): Promise<void> {
+  try {
+    await store.loadVersion(versionNumber)
+    versionsDrawerVisible.value = false
+    ElMessage.info(`已将历史版本 v${versionNumber} 载入画布草稿`)
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '加载历史版本失败')
+  }
+}
+
+async function handleRollback(versionNumber: number): Promise<void> {
+  try {
+    await store.rollbackToVersion(versionNumber)
+    versionsDrawerVisible.value = false
+    externalUpdateNotice.value = null
+    ElMessage.success(`已回滚至版本 v${versionNumber}`)
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '布局回滚失败')
+  }
+}
+
+function handleFocusIssue(issue: LayoutValidationIssue): void {
+  if (issue.layer) {
+    store.activeLayer = issue.layer
+  }
+  if (issue.deviceId) {
+    store.selectDevice(issue.deviceId)
+  } else if (issue.layer && issue.row && issue.column) {
+    store.selectCell({ layer: issue.layer, row: issue.row, column: issue.column })
+  }
+}
+
+function handleKeydown(evt: KeyboardEvent): void {
+  if (readOnly.value) return
+  const target = evt.target as HTMLElement | null
+  if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return
+
+  if ((evt.ctrlKey || evt.metaKey) && evt.key.toLowerCase() === 'z') {
+    evt.preventDefault()
+    if (evt.shiftKey) {
+      store.redo()
+    } else {
+      store.undo()
+    }
+  } else if ((evt.ctrlKey || evt.metaKey) && evt.key.toLowerCase() === 'y') {
+    evt.preventDefault()
+    store.redo()
+  } else if (evt.key === 'Delete' && store.selectedDeviceId) {
+    evt.preventDefault()
+    store.removeDevice(store.selectedDeviceId)
+  }
+}
+
+onMounted(async () => {
+  window.addEventListener('keydown', handleKeydown)
+  try {
+    await store.loadCurrentLayout()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '加载当前仓库布局失败')
+  }
+
+  unsubscribeLayoutEvent = realtime.on('LayoutPublished', (ev) => {
+    if (store.currentPublishedVersion !== ev.versionNumber) {
+      externalUpdateNotice.value = `检测到服务器已发布新布局版本 v${ev.versionNumber}，点击刷新以同步最新布局。`
+    }
+  })
+  realtime.connect().catch(() => {
+    // 建模器离线编辑不因 SignalR 未连接阻塞
+  })
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleKeydown)
+  unsubscribeLayoutEvent?.()
+})
+</script>
+
 <template>
-  <div class="modeler-placeholder">仓库建模器加载中</div>
+  <div v-loading="store.loading" class="modeler-page">
+    <el-alert
+      v-if="readOnly"
+      title="当前账号为只读模式（仅 Admin 角色允许编辑、发布与回滚仓库布局）"
+      type="info"
+      show-icon
+      :closable="false"
+    />
+
+    <el-alert
+      v-if="store.isEmptyServerLayout"
+      title="仓库尚未发布任何布局版本：已自动载入标准演示模板（3×4×2，含双提升机与充电桩），微调后点击「发布布局」即可生效。"
+      type="warning"
+      show-icon
+      :closable="false"
+    />
+
+    <el-alert
+      v-if="externalUpdateNotice"
+      :title="externalUpdateNotice"
+      type="success"
+      show-icon
+      @close="externalUpdateNotice = null"
+    >
+      <template #default>
+        <el-button size="small" type="primary" link @click="store.loadCurrentLayout()">
+          立即刷新布局
+        </el-button>
+      </template>
+    </el-alert>
+
+    <ModelerToolbar
+      :is-admin="isAdmin"
+      @open-resize="openResizeDialog"
+      @open-versions="versionsDrawerVisible = true"
+      @publish="handlePublish"
+    />
+
+    <div class="modeler-workspace">
+      <DevicePalette :read-only="readOnly" />
+
+      <div class="canvas-pane">
+        <WarehouseCanvas
+          mode="editor"
+          :rows="store.draft.rows"
+          :columns="store.draft.columns"
+          :layer="store.activeLayer"
+          :cells="store.activeLayerCells"
+          :devices="store.activeLayerDevices"
+          :tool="store.activeTool"
+          :selected-cell="store.selectedCell"
+          :selected-device-id="store.selectedDeviceId"
+          :invalid-cell-keys="store.invalidCellKeys"
+          :read-only="readOnly"
+          @select-cell="store.selectCell"
+          @select-device="store.selectDevice"
+          @paint-cell="(p) => store.paintCell(store.activeLayer, p.row, p.column, p.kind)"
+          @erase-cell="(p) => store.eraseCell(store.activeLayer, p.row, p.column)"
+          @batch-fill="
+            (r) => store.batchFillRect(store.activeLayer, r.r1, r.c1, r.r2, r.c2, store.fillCellKind)
+          "
+          @toggle-edge="
+            (e) => store.toggleEdgeConnectivity(store.activeLayer, e.row, e.column, e.direction)
+          "
+          @move-device="(m) => store.moveDevice(m.deviceId, store.activeLayer, m.row, m.column)"
+          @drop-new-device="(d) => store.addDevice(d.kind, store.activeLayer, d.row, d.column)"
+        />
+      </div>
+
+      <PropertyInspector :read-only="readOnly" />
+    </div>
+
+    <ValidationPanel :issues="store.validationIssues" @focus-issue="handleFocusIssue" />
+
+    <VersionHistoryDrawer
+      v-model="versionsDrawerVisible"
+      :versions="store.versions"
+      :current-version="store.currentPublishedVersion"
+      :is-admin="isAdmin"
+      :loading="store.loading || store.publishing"
+      @load-version="handleLoadVersion"
+      @rollback-version="handleRollback"
+    />
+
+    <el-dialog v-model="resizeDialogVisible" title="调整仓库尺寸" width="380px">
+      <el-form label-width="96px" size="default">
+        <el-form-item label="排数 (Rows)">
+          <el-input-number v-model="resizeForm.rows" :min="2" :max="20" />
+        </el-form-item>
+        <el-form-item label="列数 (Columns)">
+          <el-input-number v-model="resizeForm.columns" :min="3" :max="30" />
+        </el-form-item>
+        <el-form-item label="层数 (Layers)">
+          <el-input-number v-model="resizeForm.layers" :min="1" :max="12" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="resizeDialogVisible = false">取消</el-button>
+        <el-button type="primary" @click="confirmResize">应用尺寸</el-button>
+      </template>
+    </el-dialog>
+  </div>
 </template>
+
+<style scoped>
+.modeler-page {
+  height: 100%;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.modeler-workspace {
+  flex: 1;
+  display: flex;
+  gap: 10px;
+  min-height: 440px;
+}
+
+.canvas-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 440px;
+}
+</style>
