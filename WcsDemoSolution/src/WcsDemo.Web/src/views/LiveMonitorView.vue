@@ -1,0 +1,689 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { Refresh } from '@element-plus/icons-vue'
+import { getCurrentLayoutApi } from '@/api/layouts'
+import { listLocationsApi } from '@/api/locations'
+import { listContainersApi } from '@/api/inventory'
+import { useDeviceStore } from '@/stores/devices'
+import { useRealtime } from '@/composables/useRealtime'
+import { useAuth } from '@/composables/useAuth'
+import WarehouseCanvas from '@/components/warehouse-canvas/WarehouseCanvas.vue'
+import type {
+  CanvasLiveDevice,
+  CanvasLocationOverlay,
+  CanvasReservationOverlay,
+} from '@/components/warehouse-canvas/types'
+import { ApiError } from '@/types/api'
+import type { PublishedLayoutModel } from '@/types/layout'
+import type { ContainerViewDto, LocationDto } from '@/types/wms'
+import type { SelectedCellCoord } from '@/stores/layout'
+import {
+  DEVICE_KIND_LABELS,
+  DEVICE_STATE_META,
+  LOCATION_STATUS_META,
+  formatDateTime,
+  formatDeviceLocation,
+  parseReservationResourceKey,
+} from '@/utils/formatters'
+
+const router = useRouter()
+const deviceStore = useDeviceStore()
+const realtime = useRealtime()
+const { isOperatorOrAbove } = useAuth()
+
+const layout = ref<PublishedLayoutModel | null>(null)
+const layoutNotPublished = ref(false)
+const loading = ref(false)
+const currentLayer = ref(1)
+const showReservations = ref(true)
+const locations = ref<LocationDto[]>([])
+const containers = ref<ContainerViewDto[]>([])
+const selectedCell = ref<SelectedCellCoord | null>(null)
+const selectedDeviceId = ref<string | null>(null)
+
+let extraUnsubs: Array<() => void> = []
+let refreshTimer: ReturnType<typeof setInterval> | null = null
+let isUnmounted = false
+let realtimeStarted = false
+
+const currentLayerCells = computed(() => {
+  if (!layout.value) return []
+  return layout.value.cells.filter((c) => c.layer === currentLayer.value)
+})
+
+const locationOverlays = computed<CanvasLocationOverlay[]>(() => {
+  const overlays: CanvasLocationOverlay[] = []
+  const containerByLocId = new Map<number, ContainerViewDto>()
+  const stagedByBufferCount = new Map<number, number>()
+
+  for (const c of containers.value) {
+    if (c.locationId != null) containerByLocId.set(c.locationId, c)
+    if (c.status === 'Staged' && c.stagingBufferId != null) {
+      stagedByBufferCount.set(c.stagingBufferId, (stagedByBufferCount.get(c.stagingBufferId) ?? 0) + 1)
+    }
+  }
+
+  for (const loc of locations.value) {
+    if (loc.layer !== currentLayer.value) continue
+    overlays.push({
+      row: loc.row,
+      column: loc.column,
+      status: loc.status,
+      containerBarcode: containerByLocId.get(loc.id)?.barcode,
+    })
+  }
+
+  // 缓冲位暂存计数提示（按本层缓冲位顺序映射提示）
+  if (layout.value && stagedByBufferCount.size > 0) {
+    const layerBuffers = layout.value.buffers.filter((b) => b.layer === currentLayer.value)
+    const totalStaged = Array.from(stagedByBufferCount.values()).reduce((sum, n) => sum + n, 0)
+    if (layerBuffers.length > 0 && totalStaged > 0) {
+      overlays.push({
+        row: layerBuffers[0].row,
+        column: layerBuffers[0].column,
+        status: 'Reserved',
+        bufferOccupiedCount: totalStaged,
+      })
+    }
+  }
+
+  return overlays
+})
+
+const liveDevices = computed<CanvasLiveDevice[]>(() => {
+  if (!layout.value) return []
+  const layoutDeviceById = new Map(layout.value.devices.map((d) => [d.deviceId, d]))
+  return deviceStore.devices.map((d) => {
+    const spec = layoutDeviceById.get(d.deviceId)
+    const isLow =
+      d.kind === 'Shuttle' &&
+      d.batteryLevel !== null &&
+      d.batteryLevel <= deviceStore.lowBatteryThreshold
+    return {
+      deviceId: d.deviceId,
+      kind: d.kind,
+      state: d.state,
+      row: d.row ?? spec?.row ?? 1,
+      column: d.column ?? spec?.column ?? 1,
+      layer: d.layer ?? spec?.layer ?? 1,
+      batteryLevel: d.batteryLevel,
+      chargingState: d.chargingState,
+      isLoaded: d.isLoaded,
+      inHoist: d.inHoist,
+      hoistId: d.hoistId,
+      hoistLayer: d.kind === 'Lift' ? (d.layer ?? 1) : null,
+      isLowBattery: isLow,
+      isWaitingAlert: deviceStore.waitingDeviceIds.has(d.deviceId),
+    }
+  })
+})
+
+const currentLayerReservations = computed<CanvasReservationOverlay[]>(() => {
+  if (!layout.value) return []
+  const list: CanvasReservationOverlay[] = []
+  for (const res of deviceStore.reservations) {
+    const parsed = parseReservationResourceKey(res.resourceKey)
+    if (!parsed) continue
+    if ((parsed.type === 'Cell' || parsed.type === 'Buffer') && parsed.layer === currentLayer.value) {
+      list.push({
+        row: parsed.row,
+        column: parsed.column,
+        deviceId: res.deviceId,
+        kind: res.kind,
+      })
+    } else if (parsed.type === 'ChargingStation' && parsed.layer === currentLayer.value) {
+      const station = layout.value.chargingStations.find((s) => s.layer === currentLayer.value)
+      if (station) {
+        list.push({
+          row: station.row,
+          column: station.column,
+          deviceId: res.deviceId,
+          kind: 'Exclusive',
+        })
+      }
+    } else if (parsed.type === 'HoistAccess' && parsed.layer === currentLayer.value) {
+      const lift = layout.value.devices.find(
+        (d) => d.kind === 'Lift' && d.deviceId.toUpperCase() === parsed.hoistId.toUpperCase(),
+      )
+      if (lift) {
+        list.push({
+          row: lift.row,
+          column: lift.column,
+          deviceId: res.deviceId,
+          kind: 'Exclusive',
+        })
+      }
+    }
+  }
+  return list
+})
+
+const selectedDevice = computed(() =>
+  selectedDeviceId.value
+    ? deviceStore.devices.find((d) => d.deviceId === selectedDeviceId.value) ?? null
+    : null,
+)
+
+const selectedLocation = computed(() => {
+  const cell = selectedCell.value
+  if (!cell) return null
+  return (
+    locations.value.find(
+      (l) => l.layer === cell.layer && l.row === cell.row && l.column === cell.column,
+    ) ?? null
+  )
+})
+
+const selectedContainer = computed(() => {
+  const loc = selectedLocation.value
+  if (!loc) return null
+  return containers.value.find((c) => c.locationId === loc.id) ?? null
+})
+
+const realtimeTag = computed(() => {
+  const s = realtime.status.value
+  if (s === 'connected') return { label: '实时推送已连接', type: 'success' as const }
+  if (s === 'reconnecting' || s === 'connecting') return { label: '连接中...', type: 'warning' as const }
+  return { label: '实时未连接', type: 'info' as const }
+})
+
+function shuttlesOnLayer(layer: number): number {
+  return deviceStore.shuttles.filter((d) => d.layer === layer).length
+}
+
+function liftsAtLayer(layer: number): string[] {
+  return deviceStore.lifts.filter((d) => d.layer === layer).map((d) => d.deviceId)
+}
+
+async function refreshSnapshot(): Promise<void> {
+  loading.value = true
+  try {
+    try {
+      const nextLayout = await getCurrentLayoutApi()
+      if (isUnmounted) return
+      layout.value = nextLayout
+      layoutNotPublished.value = false
+      if (currentLayer.value > nextLayout.layers) {
+        currentLayer.value = 1
+      }
+    } catch (err) {
+      if (isUnmounted) return
+      if (err instanceof ApiError && err.status === 404) {
+        layout.value = null
+        layoutNotPublished.value = true
+      } else {
+        throw err
+      }
+    }
+
+    const [locList, containerList] = await Promise.all([
+      listLocationsApi(),
+      listContainersApi(),
+      deviceStore.loadDevices(),
+      deviceStore.loadReservations(),
+      deviceStore.loadLowBatteryThreshold(),
+    ])
+    if (isUnmounted) return
+    locations.value = locList
+    containers.value = containerList
+  } catch (err) {
+    if (!isUnmounted) {
+      ElMessage.error(err instanceof Error ? err.message : '加载监控数据失败')
+    }
+  } finally {
+    if (!isUnmounted) {
+      loading.value = false
+    }
+  }
+}
+
+async function handleClearFault(deviceId: string): Promise<void> {
+  try {
+    const msg = await deviceStore.clearFault(deviceId)
+    ElMessage.success(msg || `已发送清故障指令：${deviceId}`)
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '清故障失败')
+  }
+}
+
+function handleSelectCell(coord: SelectedCellCoord | null): void {
+  selectedCell.value = coord
+  if (coord) selectedDeviceId.value = null
+}
+
+function handleSelectDevice(deviceId: string | null): void {
+  selectedDeviceId.value = deviceId
+  if (deviceId) selectedCell.value = null
+}
+
+onMounted(async () => {
+  await refreshSnapshot()
+  if (isUnmounted) return
+
+  realtimeStarted = true
+  await deviceStore.startRealtime()
+  if (isUnmounted) return
+
+  extraUnsubs = [
+    realtime.on('TaskProgress', () => {
+      void deviceStore.loadReservations()
+    }),
+    realtime.on('TaskCompleted', () => {
+      void refreshSnapshot()
+    }),
+    realtime.on('LayoutPublished', () => {
+      ElMessage.info('检测到新布局版本已发布，正在热刷新监控大屏')
+      void refreshSnapshot()
+    }),
+  ]
+  refreshTimer = setInterval(() => {
+    if (showReservations.value) {
+      void deviceStore.loadReservations()
+    }
+  }, 5000)
+})
+
+onBeforeUnmount(() => {
+  isUnmounted = true
+  if (refreshTimer) {
+    clearInterval(refreshTimer)
+    refreshTimer = null
+  }
+  for (const off of extraUnsubs) off()
+  extraUnsubs = []
+  if (realtimeStarted) {
+    deviceStore.stopRealtime()
+    realtimeStarted = false
+  }
+})
+</script>
+
+<template>
+  <div class="monitor-page">
+    <div class="monitor-toolbar">
+      <div class="toolbar-left">
+        <span class="warehouse-title">{{ layout?.warehouseName || '实时监控大屏' }}</span>
+        <el-tag v-if="layout" size="small" type="primary" effect="plain">
+          v{{ layout.currentVersionNumber }}
+        </el-tag>
+        <el-tag size="small" :type="realtimeTag.type" effect="dark">{{ realtimeTag.label }}</el-tag>
+        <el-tag v-if="deviceStore.faultCount > 0" size="small" type="danger">
+          故障设备 {{ deviceStore.faultCount }}
+        </el-tag>
+        <el-tag v-if="deviceStore.lowBatteryDevices.length > 0" size="small" type="warning">
+          低电量 {{ deviceStore.lowBatteryDevices.length }}
+        </el-tag>
+      </div>
+
+      <div class="toolbar-right">
+        <el-switch v-model="showReservations" active-text="显示预约路径" />
+        <el-button size="small" :icon="Refresh" :loading="loading" @click="refreshSnapshot">
+          刷新
+        </el-button>
+      </div>
+    </div>
+
+    <div v-if="layoutNotPublished" class="empty-layout-guide">
+      <el-empty description="尚未发布仓库布局，请先在建模器绘制网格并发布版本">
+        <el-button type="primary" @click="router.push('/warehouse/modeler')">前往仓库建模器</el-button>
+      </el-empty>
+    </div>
+
+    <div v-else-if="layout" class="monitor-body">
+      <div class="canvas-pane">
+        <div class="layer-tabs">
+          <button
+            v-for="l in layout.layers"
+            :key="l"
+            type="button"
+            class="layer-tab"
+            :class="{ active: currentLayer === l }"
+            @click="currentLayer = l"
+          >
+            <span>第 {{ l }} 层</span>
+            <span class="layer-meta">车 {{ shuttlesOnLayer(l) }}</span>
+            <span v-if="liftsAtLayer(l).length > 0" class="lift-chip">
+              轿 {{ liftsAtLayer(l).length }}
+            </span>
+          </button>
+        </div>
+
+        <div class="canvas-holder">
+          <WarehouseCanvas
+            mode="monitor"
+            :rows="layout.rows"
+            :columns="layout.columns"
+            :layer="currentLayer"
+            :cells="currentLayerCells"
+            :devices="layout.devices"
+            :selected-cell="selectedCell"
+            :selected-device-id="selectedDeviceId"
+            :location-overlays="locationOverlays"
+            :live-devices="liveDevices"
+            :reservations="currentLayerReservations"
+            :show-reservations="showReservations"
+            read-only
+            @select-cell="handleSelectCell"
+            @select-device="handleSelectDevice"
+          />
+        </div>
+      </div>
+
+      <aside class="monitor-sidebar">
+        <el-card shadow="never" class="side-card">
+          <template #header>
+            <div class="card-header">
+              <span>选中详情</span>
+              <el-button link type="primary" size="small" @click="router.push('/operations/tasks')">
+                任务中心
+              </el-button>
+            </div>
+          </template>
+
+          <div v-if="selectedDevice" class="detail-list">
+            <div class="detail-row">
+              <span class="label">设备编号</span>
+              <strong>{{ selectedDevice.deviceId }}</strong>
+            </div>
+            <div class="detail-row">
+              <span class="label">类型 / 状态</span>
+              <span>
+                {{ DEVICE_KIND_LABELS[selectedDevice.kind] }}
+                <el-tag size="small" :type="DEVICE_STATE_META[selectedDevice.state].type">
+                  {{ DEVICE_STATE_META[selectedDevice.state].label }}
+                </el-tag>
+              </span>
+            </div>
+            <div class="detail-row">
+              <span class="label">实时位置</span>
+              <span>{{ formatDeviceLocation(selectedDevice) }}</span>
+            </div>
+            <div v-if="selectedDevice.kind === 'Shuttle'" class="detail-row">
+              <span class="label">电量 / 载货</span>
+              <span>
+                {{ selectedDevice.batteryLevel?.toFixed(1) ?? '--' }}% ·
+                {{ selectedDevice.isLoaded ? '载货中' : '空车' }}
+                {{ selectedDevice.inHoist ? `· 在轿厢(${selectedDevice.hoistId})` : '' }}
+              </span>
+            </div>
+            <div v-if="isOperatorOrAbove && selectedDevice.state === 'Fault'" class="detail-actions">
+              <el-button type="danger" size="small" @click="handleClearFault(selectedDevice.deviceId)">
+                发送清故障复位
+              </el-button>
+            </div>
+          </div>
+
+          <div v-else-if="selectedLocation" class="detail-list">
+            <div class="detail-row">
+              <span class="label">库位编码</span>
+              <strong>{{ selectedLocation.code }}</strong>
+            </div>
+            <div class="detail-row">
+              <span class="label">库位状态</span>
+              <el-tag size="small" :type="LOCATION_STATUS_META[selectedLocation.status].type">
+                {{ LOCATION_STATUS_META[selectedLocation.status].label }}
+              </el-tag>
+            </div>
+            <div v-if="selectedContainer" class="detail-row">
+              <span class="label">容器 / 物料</span>
+              <span>{{ selectedContainer.barcode }} ({{ selectedContainer.sku }} × {{ selectedContainer.quantity }})</span>
+            </div>
+          </div>
+
+          <el-empty v-else description="点击画布设备或库位查看实时详情" :image-size="48" />
+        </el-card>
+
+        <el-card shadow="never" class="side-card">
+          <template #header>
+            <div class="card-header">
+              <span>实时设备 ({{ deviceStore.devices.length }})</span>
+              <el-tag size="small" effect="plain">预约 {{ deviceStore.reservations.length }}</el-tag>
+            </div>
+          </template>
+          <div class="device-mini-list">
+            <div
+              v-for="dev in deviceStore.devices"
+              :key="dev.deviceId"
+              class="device-mini-item"
+              :class="{ active: selectedDeviceId === dev.deviceId }"
+              @click="handleSelectDevice(dev.deviceId)"
+            >
+              <div class="mini-top">
+                <strong>{{ dev.deviceId }}</strong>
+                <div class="mini-tags">
+                  <el-tag v-if="dev.isLoaded" size="small" type="warning" effect="dark">载货</el-tag>
+                  <el-tag v-if="dev.inHoist" size="small" type="primary" effect="plain">轿厢</el-tag>
+                  <el-tag size="small" :type="DEVICE_STATE_META[dev.state].type">
+                    {{ DEVICE_STATE_META[dev.state].label }}
+                  </el-tag>
+                </div>
+              </div>
+              <div class="mini-sub">
+                <span>{{ formatDeviceLocation(dev) }}</span>
+                <span v-if="dev.batteryLevel !== null">电量 {{ dev.batteryLevel.toFixed(0) }}%</span>
+              </div>
+            </div>
+          </div>
+        </el-card>
+
+        <el-card shadow="never" class="side-card alert-card">
+          <template #header>
+            <div class="card-header">
+              <span>实时事件与告警 ({{ deviceStore.alerts.length }})</span>
+              <el-button link size="small" @click="deviceStore.clearAlerts()">清空</el-button>
+            </div>
+          </template>
+          <div v-if="deviceStore.alerts.length === 0" class="empty-alerts">暂无告警事件</div>
+          <div v-else class="alert-list">
+            <div
+              v-for="item in deviceStore.alerts"
+              :key="item.id"
+              class="alert-item"
+              :class="`level-${item.level}`"
+            >
+              <div class="alert-title">{{ item.title }}</div>
+              <div class="alert-detail">{{ item.detail }}</div>
+              <div class="alert-time">{{ formatDateTime(item.occurredAt) }}</div>
+            </div>
+          </div>
+        </el-card>
+      </aside>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.monitor-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 14px;
+  gap: 12px;
+}
+.monitor-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--wcs-surface);
+  border: 1px solid var(--wcs-border);
+  border-radius: 8px;
+  padding: 10px 14px;
+}
+.toolbar-left,
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.warehouse-title {
+  font-weight: 600;
+  font-size: 15px;
+}
+.empty-layout-guide {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--wcs-surface);
+  border-radius: 8px;
+}
+.monitor-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 340px;
+  gap: 12px;
+  min-height: 0;
+}
+.canvas-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.layer-tabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.layer-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--wcs-border);
+  background: var(--wcs-surface);
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.layer-tab.active {
+  background: #2563eb;
+  color: #ffffff;
+  border-color: #2563eb;
+}
+.layer-meta {
+  font-size: 11px;
+  opacity: 0.85;
+}
+.lift-chip {
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(16, 185, 129, 0.2);
+}
+.canvas-holder {
+  flex: 1;
+  min-height: 440px;
+}
+.monitor-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+}
+.side-card :deep(.el-card__header) {
+  padding: 10px 14px;
+}
+.side-card :deep(.el-card__body) {
+  padding: 10px 14px;
+}
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+  font-size: 13px;
+}
+.detail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+.detail-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.detail-row .label {
+  color: var(--wcs-text-muted);
+}
+.detail-actions {
+  margin-top: 6px;
+}
+.device-mini-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 210px;
+  overflow: auto;
+}
+.device-mini-item {
+  border: 1px solid var(--wcs-border);
+  border-radius: 6px;
+  padding: 7px 10px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.device-mini-item.active {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+.mini-top,
+.mini-sub {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.mini-tags {
+  display: flex;
+  gap: 4px;
+}
+.mini-sub {
+  margin-top: 4px;
+  color: var(--wcs-text-muted);
+}
+.alert-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow: auto;
+}
+.alert-item {
+  border-left: 3px solid #94a3b8;
+  background: #f8fafc;
+  padding: 6px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+.alert-item.level-warning {
+  border-left-color: #f59e0b;
+  background: #fffbeb;
+}
+.alert-item.level-error {
+  border-left-color: #ef4444;
+  background: #fef2f2;
+}
+.alert-title {
+  font-weight: 600;
+}
+.alert-detail {
+  color: #475569;
+  margin-top: 2px;
+}
+.alert-time {
+  color: #94a3b8;
+  font-size: 11px;
+  margin-top: 2px;
+}
+.empty-alerts {
+  text-align: center;
+  color: var(--wcs-text-muted);
+  font-size: 12px;
+  padding: 16px 0;
+}
+</style>
