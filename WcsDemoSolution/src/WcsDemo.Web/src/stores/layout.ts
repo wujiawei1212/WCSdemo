@@ -40,6 +40,7 @@ export type { LayoutValidationIssue, StarterLayoutOptions }
 /** 建模器画布工具类型 */
 export type EditorTool =
   | 'select'
+  | 'pan'
   | 'paint-location'
   | 'paint-aisle'
   | 'paint-charging'

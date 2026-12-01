@@ -4,12 +4,12 @@ import type { DeviceKind, GridCellKind, LayoutCellModel, LayoutDeviceModel } fro
 import type { EditorTool, SelectedCellCoord } from '@/stores/layout'
 import { GRID_DIR } from '@/utils/connectivityCodec'
 import {
-  MAX_SCALE,
-  MIN_SCALE,
+  PAN_DRAG_THRESHOLD_PX,
   computeFitViewport,
   pixelToCell,
   pixelToEdge,
   screenToWorld,
+  zoomViewportAroundPoint,
 } from './geometry'
 import { WarehouseKonvaRenderer } from './renderer'
 import {
@@ -63,24 +63,55 @@ const emit = defineEmits<{
   (e: 'drop-new-device', payload: { kind: DeviceKind; row: number; column: number }): void
 }>()
 
+interface PendingPanState {
+  startX: number
+  startY: number
+  offsetX: number
+  offsetY: number
+  startedOnDevice: boolean
+  startCell: { row: number; column: number } | null
+  moved: boolean
+}
+
 const containerRef = ref<HTMLDivElement | null>(null)
 const viewport = ref<CanvasViewport>({ scale: 1, offsetX: 0, offsetY: 0 })
 const fillPreviewRect = ref<{ r1: number; c1: number; r2: number; c2: number } | null>(null)
+const isPanning = ref(false)
+const isSpacePressed = ref(false)
 
 let renderer: WarehouseKonvaRenderer | null = null
 let resizeObserver: ResizeObserver | null = null
 let isPointerDown = false
-let isPanning = false
-let panStart = { x: 0, y: 0, offsetX: 0, offsetY: 0 }
+let directPanStart: { x: number; y: number; offsetX: number; offsetY: number } | null = null
+let pendingPan: PendingPanState | null = null
+let lastHandledPanMoveEvent: MouseEvent | null = null
+let suppressNextDeviceClick = false
+let suppressClickTimer: number | null = null
+let windowPanListening = false
 let lastPaintedKey = ''
 let connectAnchor: { row: number; column: number } | null = null
 
 const zoomPercent = computed(() => `${Math.round(viewport.value.scale * 100)}%`)
 
+const isPanReady = computed(() => {
+  if (isSpacePressed.value) return true
+  if (props.mode === 'monitor' || props.readOnly) return true
+  return props.tool === 'pan' || props.tool === 'select'
+})
+
 const legendItems = Object.entries(CELL_KIND_META).map(([key, meta]) => ({
   key,
   ...meta,
 }))
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  const tagName = target.tagName
+  if (tagName === 'INPUT' || tagName === 'TEXTAREA' || tagName === 'SELECT') {
+    return true
+  }
+  return target.isContentEditable
+}
 
 function paintToolKind(tool: EditorTool): GridCellKind | null {
   switch (tool) {
@@ -97,6 +128,11 @@ function paintToolKind(tool: EditorTool): GridCellKind | null {
     default:
       return null
   }
+}
+
+/** 仅同步视口缩放与偏移（O(1) 平滑渲染，不触发全量图元重建） */
+function syncViewport(): void {
+  renderer?.setViewport(viewport.value)
 }
 
 function redraw(): void {
@@ -127,21 +163,37 @@ function fitToContainer(): void {
   if (!el) return
   const rect = el.getBoundingClientRect()
   viewport.value = computeFitViewport(rect.width || 800, rect.height || 540, props.rows, props.columns)
-  redraw()
+  syncViewport()
 }
 
-function zoomBy(delta: number): void {
-  const nextScale = Math.max(
-    MIN_SCALE,
-    Math.min(MAX_SCALE, Number((viewport.value.scale + delta).toFixed(2))),
+function zoomBy(delta: number, anchor?: { x: number; y: number }): void {
+  const el = containerRef.value
+  const rect = el?.getBoundingClientRect()
+  const width = rect?.width || 800
+  const height = rect?.height || 540
+  const anchorX = anchor ? anchor.x : width / 2
+  const anchorY = anchor ? anchor.y : height / 2
+  viewport.value = zoomViewportAroundPoint(
+    viewport.value,
+    viewport.value.scale + delta,
+    anchorX,
+    anchorY,
   )
-  viewport.value = { ...viewport.value, scale: nextScale }
-  redraw()
+  syncViewport()
 }
 
 function handleWheel(evt: WheelEvent): void {
   evt.preventDefault()
-  zoomBy(evt.deltaY < 0 ? 0.1 : -0.1)
+  const el = containerRef.value
+  if (!el) {
+    zoomBy(evt.deltaY < 0 ? 0.1 : -0.1)
+    return
+  }
+  const rect = el.getBoundingClientRect()
+  zoomBy(evt.deltaY < 0 ? 0.1 : -0.1, {
+    x: evt.clientX - rect.left,
+    y: evt.clientY - rect.top,
+  })
 }
 
 function worldPointFromEvent(evt: MouseEvent | DragEvent): { x: number; y: number } | null {
@@ -150,37 +202,203 @@ function worldPointFromEvent(evt: MouseEvent | DragEvent): { x: number; y: numbe
   return screenToWorld(evt.clientX, evt.clientY, el.getBoundingClientRect(), viewport.value)
 }
 
-function handlePointerDown(evt: MouseEvent): void {
-  // 中键或按住 Alt 键平移画布
-  if (evt.button === 1 || evt.altKey) {
-    isPanning = true
-    panStart = {
-      x: evt.clientX,
-      y: evt.clientY,
-      offsetX: viewport.value.offsetX,
-      offsetY: viewport.value.offsetY,
+function clearSuppressClickTimer(): void {
+  if (suppressClickTimer !== null) {
+    window.clearTimeout(suppressClickTimer)
+    suppressClickTimer = null
+  }
+}
+
+function scheduleClearSuppressClick(): void {
+  clearSuppressClickTimer()
+  suppressClickTimer = window.setTimeout(() => {
+    suppressNextDeviceClick = false
+    suppressClickTimer = null
+  }, 0)
+}
+
+function handleWindowMouseMove(evt: MouseEvent): void {
+  handlePanMove(evt)
+}
+
+function handleWindowMouseUp(): void {
+  handlePanEnd()
+}
+
+function attachWindowPanListeners(): void {
+  if (windowPanListening) return
+  window.addEventListener('mousemove', handleWindowMouseMove)
+  window.addEventListener('mouseup', handleWindowMouseUp)
+  windowPanListening = true
+}
+
+function detachWindowPanListeners(): void {
+  if (!windowPanListening) return
+  window.removeEventListener('mousemove', handleWindowMouseMove)
+  window.removeEventListener('mouseup', handleWindowMouseUp)
+  windowPanListening = false
+}
+
+function cancelPanState(): void {
+  directPanStart = null
+  pendingPan = null
+  lastHandledPanMoveEvent = null
+  isPanning.value = false
+  detachWindowPanListeners()
+}
+
+function startDirectPan(evt: MouseEvent): void {
+  evt.preventDefault()
+  clearSuppressClickTimer()
+  suppressNextDeviceClick = true
+  pendingPan = null
+  directPanStart = {
+    x: evt.clientX,
+    y: evt.clientY,
+    offsetX: viewport.value.offsetX,
+    offsetY: viewport.value.offsetY,
+  }
+  isPanning.value = true
+  attachWindowPanListeners()
+}
+
+function handlePanMove(evt: MouseEvent): void {
+  if (evt === lastHandledPanMoveEvent) return
+  lastHandledPanMoveEvent = evt
+
+  if (directPanStart) {
+    viewport.value = {
+      ...viewport.value,
+      offsetX: directPanStart.offsetX + (evt.clientX - directPanStart.x),
+      offsetY: directPanStart.offsetY + (evt.clientY - directPanStart.y),
     }
+    syncViewport()
+    return
+  }
+
+  if (!pendingPan) return
+  const dx = evt.clientX - pendingPan.startX
+  const dy = evt.clientY - pendingPan.startY
+  if (!pendingPan.moved && Math.hypot(dx, dy) > PAN_DRAG_THRESHOLD_PX) {
+    pendingPan.moved = true
+    isPanning.value = true
+    suppressNextDeviceClick = true
+  }
+  if (pendingPan.moved) {
+    viewport.value = {
+      ...viewport.value,
+      offsetX: pendingPan.offsetX + dx,
+      offsetY: pendingPan.offsetY + dy,
+    }
+    syncViewport()
+  }
+}
+
+function handlePanEnd(): void {
+  if (directPanStart) {
+    directPanStart = null
+    lastHandledPanMoveEvent = null
+    isPanning.value = false
+    detachWindowPanListeners()
+    scheduleClearSuppressClick()
+    return
+  }
+
+  if (!pendingPan) return
+  const state = pendingPan
+  pendingPan = null
+  lastHandledPanMoveEvent = null
+  detachWindowPanListeners()
+
+  if (state.moved) {
+    isPanning.value = false
+    scheduleClearSuppressClick()
+    return
+  }
+
+  if (!state.startedOnDevice) {
+    emit(
+      'select-cell',
+      state.startCell
+        ? { layer: props.layer, row: state.startCell.row, column: state.startCell.column }
+        : null,
+    )
+  }
+}
+
+function handleWindowKeyDown(evt: KeyboardEvent): void {
+  if (evt.code !== 'Space' && evt.key !== ' ') return
+  if (isEditableTarget(evt.target) || isEditableTarget(document.activeElement)) return
+  evt.preventDefault()
+  if (!isSpacePressed.value) {
+    isSpacePressed.value = true
+  }
+}
+
+function handleWindowKeyUp(evt: KeyboardEvent): void {
+  if (evt.code !== 'Space' && evt.key !== ' ') return
+  isSpacePressed.value = false
+}
+
+function handleWindowBlur(): void {
+  isSpacePressed.value = false
+  if (directPanStart || pendingPan || isPanning.value) {
+    cancelPanState()
+  }
+}
+
+function handlePointerDown(evt: MouseEvent): void {
+  clearSuppressClickTimer()
+  suppressNextDeviceClick = false
+
+  // 中键、Alt+拖拽、Space+左键或抓手工具：任意位置直接平移画布
+  const isDirectPanTrigger =
+    evt.button === 1 ||
+    evt.altKey ||
+    (evt.button === 0 &&
+      (isSpacePressed.value || (props.mode === 'editor' && props.tool === 'pan')))
+  if (isDirectPanTrigger) {
+    evt.stopPropagation()
+    startDirectPan(evt)
     return
   }
 
   if (evt.button !== 0) return
+
+  const isMonitorOrReadOnly = props.mode === 'monitor' || props.readOnly
+  const isEditorSelect = props.mode === 'editor' && !props.readOnly && props.tool === 'select'
+
+  // 建模器选择模式下起手点在设备上，交由 Konva 处理设备拖拽与选中
+  if (isEditorSelect && renderer?.hasDeviceAt(evt.clientX, evt.clientY)) {
+    return
+  }
+
+  if (isMonitorOrReadOnly || isEditorSelect) {
+    const startedOnDevice = isMonitorOrReadOnly
+      ? Boolean(renderer?.hasDeviceAt(evt.clientX, evt.clientY))
+      : false
+    const pt = startedOnDevice ? null : worldPointFromEvent(evt)
+    const cell = pt ? pixelToCell(pt.x, pt.y, props.rows, props.columns) : null
+    pendingPan = {
+      startX: evt.clientX,
+      startY: evt.clientY,
+      offsetX: viewport.value.offsetX,
+      offsetY: viewport.value.offsetY,
+      startedOnDevice,
+      startCell: cell,
+      moved: false,
+    }
+    attachWindowPanListeners()
+    return
+  }
+
   if (renderer?.hasDeviceAt(evt.clientX, evt.clientY)) return
   const pt = worldPointFromEvent(evt)
   if (!pt) return
   const cell = pixelToCell(pt.x, pt.y, props.rows, props.columns)
 
-  if (props.mode === 'monitor' || props.readOnly) {
-    emit('select-cell', cell ? { layer: props.layer, row: cell.row, column: cell.column } : null)
-    return
-  }
-
   isPointerDown = true
   lastPaintedKey = ''
-
-  if (props.tool === 'select') {
-    emit('select-cell', cell ? { layer: props.layer, row: cell.row, column: cell.column } : null)
-    return
-  }
 
   if (props.tool === 'connect') {
     const edge = pixelToEdge(pt.x, pt.y, props.rows, props.columns)
@@ -220,13 +438,8 @@ function applyBrushAt(row: number, column: number): void {
 }
 
 function handlePointerMove(evt: MouseEvent): void {
-  if (isPanning) {
-    viewport.value = {
-      ...viewport.value,
-      offsetX: panStart.offsetX + (evt.clientX - panStart.x),
-      offsetY: panStart.offsetY + (evt.clientY - panStart.y),
-    }
-    redraw()
+  if (directPanStart || pendingPan) {
+    handlePanMove(evt)
     return
   }
 
@@ -263,10 +476,7 @@ function handlePointerMove(evt: MouseEvent): void {
   applyBrushAt(cell.row, cell.column)
 }
 
-function handlePointerUp(): void {
-  if (isPanning) {
-    isPanning = false
-  }
+function finishEditorDraw(): void {
   if (props.tool === 'fill-rect' && fillPreviewRect.value) {
     emit('batch-fill', { ...fillPreviewRect.value })
     fillPreviewRect.value = null
@@ -275,6 +485,18 @@ function handlePointerUp(): void {
   isPointerDown = false
   connectAnchor = null
   lastPaintedKey = ''
+}
+
+function handlePointerUp(): void {
+  if (directPanStart || pendingPan) {
+    handlePanEnd()
+  }
+  finishEditorDraw()
+}
+
+function handleStageMouseLeave(): void {
+  // 拖拽平移交由 window 监听持续接管，移出画布边界不中断平移
+  finishEditorDraw()
 }
 
 const VALID_DEVICE_KINDS = new Set<DeviceKind>(['Shuttle', 'Conveyor', 'Lift'])
@@ -300,6 +522,10 @@ function supportsCanvas2d(): boolean {
 }
 
 onMounted(() => {
+  window.addEventListener('keydown', handleWindowKeyDown)
+  window.addEventListener('keyup', handleWindowKeyUp)
+  window.addEventListener('blur', handleWindowBlur)
+
   const el = containerRef.value
   if (!el) return
   const rect = el.getBoundingClientRect()
@@ -309,6 +535,7 @@ onMounted(() => {
     renderer = new WarehouseKonvaRenderer(el, rect.width || 800, rect.height || 540, {
       onSelectDevice: (deviceId) => emit('select-device', deviceId),
       onMoveDevice: (deviceId, row, column) => emit('move-device', { deviceId, row, column }),
+      shouldSuppressClick: () => suppressNextDeviceClick,
     })
     redraw()
   }
@@ -327,6 +554,7 @@ watch(
   () => [props.rows, props.columns],
   () => {
     fitToContainer()
+    redraw()
   },
 )
 
@@ -351,6 +579,11 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleWindowKeyDown)
+  window.removeEventListener('keyup', handleWindowKeyUp)
+  window.removeEventListener('blur', handleWindowBlur)
+  cancelPanState()
+  clearSuppressClickTimer()
   resizeObserver?.disconnect()
   renderer?.destroy()
   renderer = null
@@ -362,11 +595,15 @@ onBeforeUnmount(() => {
     <div
       ref="containerRef"
       class="canvas-stage"
+      :class="{
+        'is-panning': isPanning,
+        'is-pan-ready': !isPanning && isPanReady,
+      }"
       @wheel="handleWheel"
-      @mousedown="handlePointerDown"
+      @mousedown.capture="handlePointerDown"
       @mousemove="handlePointerMove"
       @mouseup="handlePointerUp"
-      @mouseleave="handlePointerUp"
+      @mouseleave="handleStageMouseLeave"
       @dragover.prevent
       @drop.prevent="handleDrop"
     />
@@ -408,6 +645,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="canvas-zoom-bar">
+      <span class="canvas-pan-hint">拖拽可平移</span>
       <el-button-group size="small">
         <el-button @click="zoomBy(-0.15)">-</el-button>
         <el-button data-testid="zoom-percent" @click="fitToContainer">{{ zoomPercent }}</el-button>
@@ -435,6 +673,14 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   cursor: crosshair;
+}
+
+.canvas-stage.is-pan-ready {
+  cursor: grab;
+}
+
+.canvas-stage.is-panning {
+  cursor: grabbing;
 }
 
 .canvas-legend {
@@ -513,5 +759,18 @@ onBeforeUnmount(() => {
   position: absolute;
   right: 12px;
   bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.canvas-pan-hint {
+  font-size: 12px;
+  color: #64748b;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 4px 8px;
+  pointer-events: none;
 }
 </style>

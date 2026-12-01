@@ -15,8 +15,9 @@ const emit = defineEmits<{
 
 const store = useLayoutStore()
 
-const tools: Array<{ key: EditorTool; label: string }> = [
+const tools: Array<{ key: EditorTool; label: string; hint?: string }> = [
   { key: 'select', label: '选择' },
+  { key: 'pan', label: '平移', hint: '拖拽移动画布（也支持空格+拖拽）' },
   { key: 'paint-location', label: '库位' },
   { key: 'paint-aisle', label: '过道' },
   { key: 'paint-charging', label: '充电桩' },
@@ -52,7 +53,8 @@ const publishDisabled = computed(
             v-for="t in tools"
             :key="t.key"
             :type="store.activeTool === t.key ? 'primary' : 'default'"
-            :disabled="!isAdmin && t.key !== 'select'"
+            :disabled="!isAdmin && t.key !== 'select' && t.key !== 'pan'"
+            :title="t.hint"
             @click="store.activeTool = t.key"
           >
             {{ t.label }}
