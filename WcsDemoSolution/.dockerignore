@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+**/logs/
+**/node_modules/
+**/dist/
+**/coverage/
+.vs/
+docs/
+tests/
+*.user
+*.suo

@@ -1,0 +1,89 @@
+services:
+  mysql:
+    image: mysql:8.0.36
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-wcs_root_demo_2026}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-wcsdemo}
+      MYSQL_USER: ${MYSQL_USER:-wcs}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-wcs_db_demo_2026}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./WcsDemoSolution/docker/mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+    networks:
+      - wcs_net
+
+  api:
+    build:
+      context: ./WcsDemoSolution
+      dockerfile: docker/api.Dockerfile
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: "8080"
+      Database__AutoMigrate: "true"
+      Identity__SeedDefaultAdmin: "true"
+      ConnectionStrings__WcsDatabase: "server=mysql;port=3306;database=${MYSQL_DATABASE:-wcsdemo};user=${MYSQL_USER:-wcs};password=${MYSQL_PASSWORD:-wcs_db_demo_2026}"
+      Jwt__SigningKey: "${JWT_SIGNING_KEY:-WcsDemo-Docker-Demo-Signing-Key-Change-In-Prod-2026!}"
+      SimulatorAuth__ApiKey: "${SIMULATOR_API_KEY:-wcsdemo-simulator-key-2026}"
+      Wcs__Enabled: "true"
+      Wcs__SimulatorHost: "simulator"
+    volumes:
+      - api_logs:/app/logs
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "dotnet", "WcsDemoWebApi.dll", "--healthcheck", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - wcs_net
+
+  simulator:
+    build:
+      context: ./WcsDemoSolution
+      dockerfile: docker/simulator.Dockerfile
+    restart: unless-stopped
+    environment:
+      Simulator__ListenAddress: "0.0.0.0"
+      Simulator__Layout__Type: "Api"
+      Simulator__Layout__EndpointUrl: "http://api:8080/api/v1/layouts/simulator"
+      Simulator__Layout__ApiKey: "${SIMULATOR_API_KEY:-wcsdemo-simulator-key-2026}"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - wcs_net
+
+  web:
+    build:
+      context: ./WcsDemoSolution
+      dockerfile: docker/web.Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - wcs_net
+
+volumes:
+  mysql_data:
+  api_logs:
+
+networks:
+  wcs_net:
+    driver: bridge
