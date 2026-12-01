@@ -34,10 +34,8 @@ public static class SimulatorServiceCollectionExtensions
                 throw new InvalidOperationException($"不支持的布局来源类型：{options.Layout.Type}");
             }
 
-            // 与 appsettings.json 的加载基准一致：dotnet run 时内容根为项目目录；
-            // 发布/直接运行 exe 时内容根默认即程序目录。
             var env = sp.GetRequiredService<IHostEnvironment>();
-            var path = Path.GetFullPath(options.Layout.FilePath, env.ContentRootPath);
+            var path = ResolveLayoutFilePath(options.Layout.FilePath, env.ContentRootPath, AppContext.BaseDirectory);
             return new FileLayoutSource(path);
         });
 
@@ -47,5 +45,21 @@ public static class SimulatorServiceCollectionExtensions
         services.AddHostedService<SimulatorHostedService>();
 
         return services;
+    }
+
+    /// <summary>
+    /// 解析布局文件路径：绝对路径原样使用；相对路径优先查内容根，若不存在则回退程序目录（兼容从仓库根运行模拟器）。
+    /// </summary>
+    public static string ResolveLayoutFilePath(string filePath, string contentRootPath, string baseDirectory)
+    {
+        if (Path.IsPathRooted(filePath))
+            return Path.GetFullPath(filePath);
+
+        var contentPath = Path.GetFullPath(filePath, contentRootPath);
+        if (File.Exists(contentPath))
+            return contentPath;
+
+        var basePath = Path.GetFullPath(filePath, baseDirectory);
+        return File.Exists(basePath) ? basePath : contentPath;
     }
 }
