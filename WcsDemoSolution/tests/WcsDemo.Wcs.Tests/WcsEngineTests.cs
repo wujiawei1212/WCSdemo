@@ -1789,9 +1789,20 @@ public sealed class WcsEngineTests
             }
         }
 
-        time.Advance(TimeSpan.FromSeconds(3));
-        fake.PostWakeup("tick-before-prior-report");
+        // 推进超过 SnapshotFlushIntervalSeconds (5s) 与 2s 初始恢复宽限期，验证定期刷库不会用未实报占位覆盖持久化载货快照
+        time.Advance(TimeSpan.FromSeconds(6));
+        fake.PostWakeup("tick-flush-before-prior-report");
         await Task.Delay(120);
+        fake.PostWakeup("tick-dispatch-after-flush");
+        await Task.Delay(120);
+
+        using (var snapCheckScope = sp.CreateScope())
+        {
+            var snapRepo = snapCheckScope.ServiceProvider.GetRequiredService<IDeviceStateSnapshotRepository>();
+            var persisted = await snapRepo.GetAsync("SHUTTLE-01");
+            Assert.NotNull(persisted);
+            Assert.True(persisted.IsLoaded);
+        }
 
         // 严禁在 SHUTTLE-01 未实报且持久化快照显示已载货时误派给 SHUTTLE-02
         Assert.DoesNotContain(fake.SentTasks, s => s.DeviceId == "SHUTTLE-02");
@@ -1838,5 +1849,76 @@ public sealed class WcsEngineTests
         Assert.Contains(fake.SentTasks, s => s.DeviceId == "SHUTTLE-01" && s.Command == DeviceCommands.Store);
 
         await engine.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task StopAsync_BeforeUnreportedShuttleReports_PreservesPersistedLoadedSnapshot()
+    {
+        var dbName = $"wcs-stop-preserve-snap-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedLayoutAsync(sp, twoShuttles: true);
+
+        using (var scope = sp.CreateScope())
+        {
+            var snapshots = scope.ServiceProvider.GetRequiredService<IDeviceStateSnapshotRepository>();
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+
+            var snap = new DeviceStateSnapshot("SHUTTLE-01", DeviceKind.Shuttle);
+            snap.Update(DeviceRunState.Idle, 85, 2, 1, 1, isLoaded: true, inHoist: false, hoistId: null);
+            await snapshots.UpsertAsync(snap);
+            await db.SaveChangesAsync();
+        }
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+        Assert.True(engine.GetHealthSnapshot().IsInitialized);
+
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(1, 2, 1), 88));
+        fake.PushDisconnected("SHUTTLE-01", "SIM_NOT_READY");
+        fake.PostWakeup("others-reported");
+
+        using (var checkScope = sp.CreateScope())
+        {
+            var ctrl = checkScope.ServiceProvider.GetRequiredService<IWcsControlService>();
+            var reportDeadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < reportDeadline)
+            {
+                var devs = await ctrl.ListDevicesAsync();
+                if (devs.Where(d => d.DeviceId != "SHUTTLE-01").All(d => d.IsConnected && d.State == DeviceRunState.Idle)
+                    && devs.Single(d => d.DeviceId == "SHUTTLE-01") is { IsConnected: false })
+                {
+                    break;
+                }
+                await Task.Delay(15);
+            }
+        }
+
+        // 在 SHUTTLE-01 从未实报状态前停机触发全量刷库，严禁覆盖其持久化载货快照
+        await engine.StopAsync(CancellationToken.None);
+
+        using (var verifyScope = sp.CreateScope())
+        {
+            var snapRepo = verifyScope.ServiceProvider.GetRequiredService<IDeviceStateSnapshotRepository>();
+            var shuttle1Snap = await snapRepo.GetAsync("SHUTTLE-01");
+            Assert.NotNull(shuttle1Snap);
+            Assert.True(shuttle1Snap.IsLoaded);
+            Assert.Equal(2, shuttle1Snap.Row);
+            Assert.Equal(1, shuttle1Snap.Column);
+            Assert.Equal(1, shuttle1Snap.Layer);
+
+            var shuttle2Snap = await snapRepo.GetAsync("SHUTTLE-02");
+            Assert.NotNull(shuttle2Snap);
+            Assert.Equal(DeviceRunState.Idle, shuttle2Snap.State);
+        }
     }
 }

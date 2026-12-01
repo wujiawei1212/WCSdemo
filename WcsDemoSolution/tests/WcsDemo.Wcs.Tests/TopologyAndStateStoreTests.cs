@@ -126,4 +126,47 @@ public sealed class TopologyAndStateStoreTests
         Assert.Equal(DeviceRunState.Offline, store.TryGet("SHUTTLE-01")!.State);
         Assert.Single(store.DrainDirtySnapshots());
     }
+
+    [Fact]
+    public void DeviceStateStore_NeverReportedDevice_DoesNotMarkDirtyOnDisconnectOrAppearInEverReportedSnapshots()
+    {
+        var topology = CreateSampleTopology();
+        var time = new TestTimeProvider();
+        var store = new DeviceStateStore(time);
+
+        store.ResetForLayout(topology);
+
+        // SHUTTLE-02 从未上报过状态，建连后立刻断线不得置脏，也不得出现在停机全量刷库集合中
+        store.MarkConnected("SHUTTLE-02");
+        var disconnected = store.MarkDisconnected("SHUTTLE-02");
+        Assert.NotNull(disconnected);
+        Assert.Equal(DeviceRunState.Offline, disconnected.State);
+        Assert.Empty(store.DrainDirtySnapshots());
+        Assert.Empty(store.TakeEverReportedSnapshots());
+
+        // SHUTTLE-01 实报载货后应进入停机全量刷库集合，且其后续断线仍会标脏并保留最后实报的载货态
+        store.ApplyStatusReport(new DeviceStatus(
+            "SHUTTLE-01",
+            DeviceType.Shuttle,
+            DeviceState.Idle,
+            new Position(2, 1, 1),
+            BatteryLevel: 85,
+            ChargingState: ChargingState.NotCharging,
+            IsLoaded: true,
+            InHoist: false,
+            HoistId: null));
+
+        var everReported = store.TakeEverReportedSnapshots();
+        var single = Assert.Single(everReported);
+        Assert.Equal("SHUTTLE-01", single.DeviceId);
+        Assert.True(single.IsLoaded);
+        Assert.Empty(store.DrainDirtySnapshots());
+
+        store.MarkDisconnected("SHUTTLE-01");
+        var dirtyAfterDisconnect = Assert.Single(store.DrainDirtySnapshots());
+        Assert.Equal("SHUTTLE-01", dirtyAfterDisconnect.DeviceId);
+        Assert.Equal(DeviceRunState.Offline, dirtyAfterDisconnect.State);
+        Assert.True(dirtyAfterDisconnect.IsLoaded);
+        Assert.Single(store.TakeEverReportedSnapshots(), s => s.DeviceId == "SHUTTLE-01");
+    }
 }

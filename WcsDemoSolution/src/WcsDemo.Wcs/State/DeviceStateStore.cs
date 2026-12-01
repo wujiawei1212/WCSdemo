@@ -50,6 +50,7 @@ public sealed class DeviceStateStore
                     Port = device.Port,
                     IsConnected = false,
                     HasReported = false,
+                    HasEverReported = false,
                     State = DeviceRunState.Offline,
                     BatteryLevel = device.InitialBattery,
                     ChargingState = DeviceChargingState.NotCharging,
@@ -58,7 +59,7 @@ public sealed class DeviceStateStore
                     InHoist = false,
                     HoistId = null,
                     UpdatedAt = now,
-                    // 仅实际状态上报与断线事件标记为脏，避免未上报设备的初始占位覆盖持久化快照
+                    // 仅曾实报过状态的设备及其后续断线事件标记为脏，避免未实报设备的初始占位覆盖持久化快照
                     IsDirty = false,
                 };
             }
@@ -89,7 +90,8 @@ public sealed class DeviceStateStore
             entry.HasReported = false;
             entry.State = DeviceRunState.Offline;
             entry.UpdatedAt = _timeProvider.GetUtcNow();
-            entry.IsDirty = true;
+            if (entry.HasEverReported)
+                entry.IsDirty = true;
             return entry.ToSnapshot();
         }
     }
@@ -114,6 +116,7 @@ public sealed class DeviceStateStore
             entry.Kind = MapDeviceKind(status.DeviceType);
             entry.IsConnected = true;
             entry.HasReported = true;
+            entry.HasEverReported = true;
             entry.State = MapRunState(status.State);
             entry.BatteryLevel = status.BatteryLevel;
             entry.ChargingState = MapChargingState(status.ChargingState);
@@ -169,6 +172,23 @@ public sealed class DeviceStateStore
         }
     }
 
+    /// <summary>返回全部曾实报过状态的设备快照并清除脏标记，避免停机全量刷库时用未实报占位覆盖持久化快照。</summary>
+    public IReadOnlyList<DeviceRuntimeState> TakeEverReportedSnapshots()
+    {
+        lock (_gate)
+        {
+            var list = new List<DeviceRuntimeState>();
+            foreach (var entry in _states.Values.OrderBy(s => s.DeviceId, StringComparer.OrdinalIgnoreCase))
+            {
+                if (!entry.HasEverReported)
+                    continue;
+                entry.IsDirty = false;
+                list.Add(entry.ToSnapshot());
+            }
+            return list;
+        }
+    }
+
     public static DeviceKind MapDeviceKind(DeviceType deviceType) => deviceType switch
     {
         DeviceType.Shuttle => DeviceKind.Shuttle,
@@ -202,6 +222,7 @@ public sealed class DeviceStateStore
         public int Port { get; set; }
         public bool IsConnected { get; set; }
         public bool HasReported { get; set; }
+        public bool HasEverReported { get; set; }
         public DeviceRunState State { get; set; }
         public double? BatteryLevel { get; set; }
         public DeviceChargingState ChargingState { get; set; }

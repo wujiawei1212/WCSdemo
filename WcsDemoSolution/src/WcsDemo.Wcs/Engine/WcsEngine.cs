@@ -1651,7 +1651,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             return;
 
         _lastSnapshotFlushAt = now;
-        var snapshotsToSave = forceAll ? _stateStore.ListAll() : _stateStore.DrainDirtySnapshots();
+        var snapshotsToSave = forceAll ? _stateStore.TakeEverReportedSnapshots() : _stateStore.DrainDirtySnapshots();
         if (snapshotsToSave.Count == 0)
             return;
 
