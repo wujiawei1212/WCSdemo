@@ -15,17 +15,18 @@
 | 5 | WCS 引擎 + 路径预约 + 设备驱动 + SignalR | ✅ 完成（2026年11月30日，main `5768a70`，测试 443 全绿） |
 | 6 | 前端脚手架 + 登录 + 仓库建模器画布（网格类型/联通绘制、特殊格、多提升机） | ✅ 完成（2026年11月30日，main `8abf6b3`，前端 65 + 后端 443 = 508 全绿） |
 | 7 | 前端业务页面 + 监控大屏 + 设备管理（移库单、清障时间线、载货/轿厢） | ✅ 完成（2026年11月30日，main `a0708cc`，前端 130 + 后端 443 = 573 全绿） |
-| 8 | 测试补齐 + Docker Compose + CI + README | ⬜ |
+| 8 | 测试补齐 + Docker Compose + CI + README | ✅ 完成（2026年12月01日，main `c9d3e51`，离线 590 全绿 + 4 MySQL 集成测试 = 594） |
 
-## 当前状态（2026年11月30日）
+## 当前状态（2026年12月01日）
 
-- 分支：`main`（阶段 7 已合并，`a0708cc`）
-- **阶段 7 已完成**（2026年11月30日，前端 `typecheck`/`lint`/`build` 0 错误、30 个测试文件 130 个 Vitest 用例全绿；后端零改动、443 个 xUnit 用例全绿；总计 **573 个测试全绿**），交付要点：
-  - **契约、API 层与通用工具**：引入 `echarts@^5.5.1`（兼容 Node 18.15.0）；`http.ts` 新增 `unwrapVoid` 适配 `clear-fault` / `query-status` 无 `data` 响应；新增 `wms.ts` / `wcs.ts` / `system.ts` 强类型 DTO 与 8 个模块化 API 客户端（`items` / `locations` / `inventory` / `orders` / `devices` / `tasks` / `settings` / `system`）；`formatters.ts` 统一枚举中文标签、坐标格式与 6 类空间预约资源键解析。
-  - **实时状态与 2D 画布监控增强**：加固 `useRealtime`（登出/401 重置单例、`reconnecting` 重复 `connect()` 守卫、`epoch` 并发保护与构造异常恢复）并新增 `useDeviceStore`（设备快照、空间预约、告警流、detached `effectScope(true)` 状态同步、`subscribedClient` 重绑与跨会话 `reset()`）；增强 `WarehouseCanvas` 监控模式（平滑 `Konva.Tween` 坐标过渡与 jsdom 安全降级、提升机当前层徽标、缓冲位同层暂存角标、低电量/等待超时告警光圈、`Exclusive` 预约边框，并偿还阶段 6 三项防御优化）。
-  - **11 个前端业务/监控/作业/系统视图与全量路由收口**：上线 `DashboardView`（KPI + ECharts 三图）、`LiveMonitorView`（复用 2D 画布、预约调试开关、同层缓冲位叠加、未发布布局 404 引导）、`InboundOrdersView`（含快捷新建物料）、`OutboundOrdersView`（整托分配/拣货、取消按钮对齐后端 `Created | Allocated` 领域规则）、`MoveOrdersView`（区分业务移库与清障/恢复）、`InventoryView`（容器/清障暂存/流水/库位启禁用/物料 CRUD）、`TasksView` + `TaskDetailDrawer`（父子清障/恢复聚合时间线与失败二次确认重发）、`DevicesView` + `ChargingPolicyDialog` + `SimulationSettingsDialog`（穿梭车电量/坐标/载货/在轿厢/清故障 + 充电策略与 13 项仿真参数弹窗）、`UsersView`、`RolesView`、`OperationLogsView`；删除 `PlaceholderView.vue` 与侧栏 `P7` 徽标，默认首页切换为 `/dashboard`。
-  - **测试**：后端 Contracts 30 + Domain 144 + Infrastructure 38 + Wms 69 + Wcs 35 + WebApi 26 + DeviceSimulator 101 = 443；前端 Vitest 30 个文件 = **130**；总计 **573 个用例全绿**，0 失败。
-- **下一步**：生成阶段 8（测试补齐 + Docker Compose + CI + README）实施计划；当前约定暂不开始编码
+- 分支：`main`（阶段 8 已合并，`c9d3e51`，全部 8 个规划阶段收官）
+- **阶段 8 已完成**（2026年12月01日，后端 `dotnet build` 0 警告 0 错误、460 通过 + 4 个真实 MySQL 集成测试离线跳过 + 0 失败；前端 `typecheck`/`lint`/`build` 0 错误、30 文件 130 个 Vitest 用例全绿；离线 **590 个用例全绿**，含 CI MySQL 共 **594 个用例**），交付要点：
+  - **数据库迁移与真实 MySQL 测试**：`MigrationTests` 升级为 `IMigrator.GenerateScript` Up/Down 脚本级断言与 `IMigrationsModelDiffer` 模型零漂移校验；修正 `TaskRepositoryTests` 先插父 `TransferTask`；新增 `DatabaseInitializer` 启动自动迁移（仅关系型数据库 + 指数退避重试）与 `Testcontainers.MySql` 4.17.0 + `WCS_TEST_MYSQL_CONNECTION` 双模式 `MySqlIntegrationTests`（自动迁移与 Identity 幂等性、事务回滚、外键/唯一索引约束）。
+  - **启动安全与容器健康探针**：新增 `RuntimeSecurityValidator`（非 Development/Testing 环境启动期 fail-fast 拒绝默认占位 JWT 密钥）与 `HealthCheckProbe`（`--healthcheck` 零外部依赖容器探针）；`appsettings.json` 补齐 `Database:AutoMigrate`。
+  - **WCS 恢复补强、模拟器收口与前端拆包**：`WcsEngine.DispatchQueuedTasksAsync` 对未实报原穿梭车回查 `DeviceStateSnapshot` 防止误派他车，`DeviceStateStore` 新增 `HasEverReported` + `TakeEverReportedSnapshots` 防止未实报设备在断线/停机刷库时覆盖持久化载货/在轿厢快照；新增真实 TCP 断线自动重连与跨 WCS 引擎重启恢复两项 E2E 测试；模拟器相对 `FilePath` 缺失时回退 `AppContext.BaseDirectory` 并补齐 `FileLayoutSource` 反序列化单测；前端 `EChartPanel` 按需引入 `echarts/core` 并配置 Vite `manualChunks` 拆分 6 个独立 vendor 包（入口 `index` 83.42 kB）。
+  - **Docker Compose、CI 与开源配套**：交付 `WcsDemoSolution/docker/` 下三服务多阶段 Dockerfile、`nginx.conf`（支持 `/api`、`/hubs` SignalR WebSocket 反代、`/health` 与 SPA 路由）、`mysql/init.sql`（不硬编码库名适配自定义 `MYSQL_DATABASE`）、`.dockerignore`，以及仓库根目录 `docker-compose.yml`（`MYSQL_PWD` 健康检查 + 环境变量注入）、`.env.example`、`.gitignore` `.env` 忽略规则与 `DockerDeploymentConfigTests`；交付 `.github/workflows/ci.yml`（后端 .NET 10 + MySQL 8.0.36 服务容器、前端 Node 18、Docker 校验与构建）、MIT `LICENSE` 与完整中文 `README.md`。
+  - **测试统计**：后端 Contracts 30 + Domain 144 + Infrastructure 40（+4 MySQL 集成）+ Wms 69 + Wcs 40 + WebApi 34 + DeviceSimulator 103 = **460 通过 / 464 总计**；前端 Vitest 30 文件 = **130 通过**；总计 **590 离线全绿 / 594 全量用例**，0 失败。
+- **下一步**：项目 8 阶段核心目标已全部达成；可推送 `main` 在 GitHub Actions CI 上实测 MySQL 8 集成测试与 Docker 镜像构建，或按 README 演进方向开启后续增强。
 - 阶段 2 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-24-wcs-wms-phase-2-device-simulator.md`
 - 阶段 2.5 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-25-wcs-wms-phase-2-5-simulator-extension.md`（已完成）
 - 阶段 3 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-25-wcs-wms-phase-3-domain-infrastructure.md`（已完成）
@@ -33,35 +34,25 @@
 - 阶段 5 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-30-wcs-wms-phase-5-wcs-engine-devices-signalr.md`（已完成）
 - 阶段 6 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-30-wcs-wms-phase-6-frontend-scaffold-auth-modeler.md`（已完成）
 - 阶段 7 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-30-wcs-wms-phase-7-frontend-business-monitor-devices.md`（已完成）
+- 阶段 8 计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-01-wcs-wms-phase-8-testing-docker-ci-readme.md`（已完成）
 
-## 待办 / 已延后的技术债
+## 待办 / 已延后的技术债（演进备忘）
 
 - **阶段 2.5 遗留**：
   - 无提升机布局跳过可达性校验（零提升机配置未定义）
-  - 帧/网格 JSON 经 `FileLayoutSource` 的端到端反序列化仅由端到端用例覆盖
-  - 从仓库根运行模拟器找不到 `layout.json`（既有相对路径配置）
 - **阶段 3 / 3.5 延后**：
   - EF Core 9.0.23 + Pomelo 9.0.0；Pomelo 支持 EF Core 10 后再升级（升级时同步重建迁移）
-  - 仓储单测使用 EF Core InMemory，尚无 MySQL 真实集成测试（阶段 8 Docker）
   - 未单列 `Hoists` 表（提升机由 `DeviceInstances` Kind=Lift + `GridCells` HoistAccess 表达，见阶段 3 裁决 2）；设计文档 4.x 的 Hoists 表描述以阶段 3 裁决 2 为准
-  - 迁移未在启动时自动执行（阶段 8 统一初始化）
-  - `MigrationTests.CreateScript_ContainsAllTables` 基于当前模型生成脚本，不校验迁移文件本身；后续补基于迁移的断言
-  - 仓储单测若干覆盖不足（TaskStep/TaskEvent 未插父任务）
 - **阶段 5 评估与延后**：
-  - 行版本/乐观锁：阶段 5 单调度循环串行读写 `TransferTasks`/`TaskSteps`，单体架构下暂无需引入 `RowVersion` 列（留待独立 Worker 多实例演进时补充）
-  - `ContainerStatus.InTransit`：保持以 `LocationStatus.Reserved` 阻止出库/移库/清障期间重复分配，不破坏阶段 4 回调契约，留作未来在途精细态扩展
+  - 行版本/乐观锁：单体单调度循环下暂无需 `RowVersion` 列（留待独立 Worker 多实例演进时补充）
+  - `ContainerStatus.InTransit`：保持以 `LocationStatus.Reserved` 阻止出库/移库/清障期间重复分配，留作未来在途精细态扩展
   - 同层多行订单共享前置阻挡时主任务间显式等待链、跨段联合缓冲位回溯留作后续增强
-  - 已重发（`Queued` 且含历史 `TaskSteps`）但尚未下发的任务若在 WCS 进程重启且原穿梭车尚未实报状态时落入首轮调度，当前未从 `DeviceStateSnapshot` 回填 `IsLoaded`/`InHoist`（可在阶段 8 补强）；以及 TCP 断线自动重连独立 E2E 用例归入阶段 8
-- **阶段 6 / 7 延后优化（阶段 8 顺带处理）**：
-  - 阶段 6 的 `useRealtime` 登出断连/竞态与 `WarehouseCanvas` 3 项防御修复已在阶段 7 全部偿还。
-  - 前端打包单 chunk > 500 kB（Element Plus 全量导入与 ECharts 整包引入），在阶段 8 生产构建配置 `manualChunks` 拆包优化。
-  - `LiveMonitorView` 同层多缓冲位展示当前按缓冲位排序取模分配（因 `LayoutBufferDto` 未携带后端数值主键 ID），若需精确按单缓冲位 ID 映射可在后续扩展布局 DTO。
-- **阶段 8**：
-  - 迁移脚本级测试（列类型/索引/FK 删除行为、Up/Down），当前 `GenerateCreateScript` 只来自模型
-  - `appsettings.json` 生产环境通过环境变量覆盖 `Jwt__SigningKey`、`SimulatorAuth__ApiKey` 与数据库连接串
-  - 关系型 MySQL 事务回滚实测与启动自动迁移验证
-  - TCP 断线重连与重发任务跨进程重启恢复的端到端测试补强
-- **注意**：阶段 2 裁决 7（车自行跨层）与裁决 8（充满后停在桩位）已被 2026年11月25日设计修订取代；阶段 4 与阶段 5 原待办（Identity 表、仿真参数 API、`ApiLayoutSource`、`CorrelationId` 统一关联、每设备独立 TCP 连接、`ITaskCompletionCallback` 接入与 `TaskEvents` 排序断言）均已偿还。
+- **阶段 7 延后**：
+  - `LiveMonitorView` 同层多缓冲位展示当前按缓冲位排序取模分配（因 `LayoutBufferDto` 未携带后端数值主键 ID），若需精确按单缓冲位 ID 映射可在后续扩展布局 DTO
+- **阶段 8 实测与可选微调**：
+  - 本机未安装 Docker CLI，4 个 `MySqlIntegrationTests` 与三服务 Docker 镜像构建由 GitHub Actions CI（`.github/workflows/ci.yml`）在推送后自动实测验证
+  - 其余低优先级微调项（`Program.cs` 迁移传入 `ApplicationStopping`、`MySqlIntegrationTests` 细化 `MySqlErrorCode` 断言、CI MySQL 过滤步断言非零通过）记录为可选演进项
+- **已偿还**：阶段 1–8 全部原定待办（迁移脚本 Up/Down 校验、`TaskRepositoryTests` 父任务、启动自动迁移、真实 MySQL 事务/约束集成测试、WCS 重发重启快照保护与断线重连 E2E、模拟器相对路径回退与 `FileLayoutSource` 反序列化单测、前端 ECharts 按需引入与 `manualChunks` 拆包、Docker Compose + Nginx 反代 + 环境变量覆盖与 CI/README）均已偿还。
 
 阶段 1 技术债 1–5 与 6 的文档漂移已偿还（6 的阶段 1 计划 `Encode` 示例未改）。
 
@@ -155,9 +146,17 @@
 3. **`Konva.Tween` jsdom 降级与同层缓冲位叠加**：`renderer.ts` 监控动画校验 `requestAnimationFrame` 并包裹 `try/catch` 回退，在重绘与 `destroy()` 清理全部旧 Tween；`LiveMonitorView` 通过 `ContainerViewDto.originalLocationId` 映射所属楼层，确保清障暂存角标严格隔离在对应楼层不跨层污染。
 4. **Element Plus 2.8 弹窗单测策略**：单测 `ElDialog` / `ElDrawer` + `ElSelect` 时使用 `attachTo: document.body` 并在 `afterEach` 统一 `unmount()` 与清理 DOM，规避 `stubs: { teleport: true }` 触发的 `ElSelect` 递归更新。
 
+## 关键裁决记录（阶段 8）
+
+1. **启动自动迁移与容器零依赖探针**：`DatabaseInitializer.MigrateAsync` 仅在 `db.Database.IsRelational()` 为真时执行带指数退避重试的 `MigrateAsync`，兼容 InMemory 测试与容器冷启动；`WcsDemoWebApi` 入口提前拦截 `--healthcheck` 探针，使 `aspnet:10.0` 容器无需安装 `curl`/`wget` 即可稳定探测 `/health`（空仓 `Degraded` 亦返回 HTTP 200）。
+2. **非开发环境 JWT 密钥 fail-fast 与部署默认值分离**：`RuntimeSecurityValidator` 在 `Program.cs` 启动期立即拒绝非 `Development`/`Testing` 环境使用 `appsettings.json` 的默认占位密钥；`docker-compose.yml` 通过 `${JWT_SIGNING_KEY:-...}` 注入独立于占位的 52 字节演示默认值，兼顾开箱即用与生产安全守卫。
+3. **真实 MySQL 双模式集成测试与依赖漏洞治理**：`Testcontainers.MySql` 升级至 `4.17.0`（配合 `new MySqlBuilder("mysql:8.0.36")`）消除 `4.3.0` 传递依赖 `SSH.NET` 的 `NU1903` 漏洞告警与 `CS0618` 过时告警；`MySqlTestFixture` 支持 `WCS_TEST_MYSQL_CONNECTION`（CI MySQL 8 服务容器）与本地 Docker 双模式，并在无环境时通过 `[MySqlIntegrationFact]` 显式跳过。
+4. **未实报设备快照防覆盖保护**：`DeviceStateStore` 新增 `HasEverReported` 标记与 `TakeEverReportedSnapshots()`，确保重启后尚未实报的穿梭车发生断线或再次停机全量刷库时不会用 `IsLoaded = false` 占位覆盖数据库中的持久化载货/在轿厢快照，从而使 `WcsEngine.DispatchQueuedTasksAsync` 的快照回查保护在经历定期刷库后持续有效。
+5. **通用 `init.sql` 与安全部署默认**：`docker/mysql/init.sql` 省略硬编码库名以兼容自定义 `MYSQL_DATABASE`；`docker-compose.yml` 置于仓库根目录，MySQL 健康检查改用 `MYSQL_PWD` 避免明文密码告警，根 `.gitignore` 忽略 `.env` 并保留 `!.env.example`。
+
 ## 新会话启动清单
 
-1. `CLAUDE.md`（自动加载，含项目定位、技术栈、约定）
-2. 设计文档：`WcsDemoSolution/docs/superpowers/specs/2026-11-23-wcs-wms-design.md`（方案事实来源；部署、CI 与测试补齐见 9、10、11）
-3. 本文件：确认当前阶段、待办与裁决
-4. 下一阶段计划文件（阶段 8 计划待生成）→ 生成后开始执行
+1. `CLAUDE.md`（自动加载，含项目定位、技术栈、约定与全阶段完成状态）
+2. 设计文档：`WcsDemoSolution/docs/superpowers/specs/2026-11-23-wcs-wms-design.md`（方案事实来源）
+3. 本文件：确认全部 8 阶段交付摘要、关键裁决与后续演进备忘
+4. `README.md`：项目架构、一键启动、演示脚本与演进方向

@@ -23,11 +23,11 @@
 
 修改任何代码前先读该文档，遵循其中的项目结构与依赖方向（Domain/Contracts 零依赖，依赖只指向内侧）。
 
-## 当前阶段（2026年11月30日）
+## 当前阶段（2026年12月01日）
 
-阶段 1（解决方案骨架 + 协议契约）、阶段 2（设备模拟器基础）、阶段 2.5（模拟器与协议扩展）、阶段 3（Domain + Infrastructure + 数据库迁移）、阶段 3.5（基础架构与模拟器缺陷修复）、阶段 4（WMS 模块 + REST API + 认证）、阶段 5（WCS 引擎 + 路径预约 + 设备驱动 + SignalR）、阶段 6（前端脚手架 + 登录 + 仓库建模器画布）与阶段 7（前端业务页面 + 监控大屏 + 设备管理）已完成，后端 443 + 前端 130 = **573 个测试全绿**。
-阶段 7 交付：`WcsDemoSolution/src/WcsDemo.Web` 补齐 ECharts 5.5 仪表盘与 8 个模块化 REST API 客户端（含 `http.ts` `unwrapVoid` 适配无 data 响应）、WMS/WCS/System 强类型 DTO 与通用格式化/预约资源键解析；加固 `useRealtime`（登出/401 重置单例、`reconnecting` 守卫与工厂异常恢复）并新增 `useDeviceStore`（实时设备快照、空间预约、告警流与跨会话清理）；增强复用 2D Konva `WarehouseCanvas` 监控模式（平滑坐标动画、提升机当前层徽标、缓冲位同层暂存角标、低电量/等待告警光圈、`Exclusive` 预约边框，并偿还阶段 6 三项防御优化）；上线全部 11 个前端页面（`DashboardView`、`LiveMonitorView`、`InboundOrdersView`、`OutboundOrdersView`、`MoveOrdersView`、`InventoryView`、`TasksView` + 清障/恢复时间线 `TaskDetailDrawer`、`DevicesView` + 充电策略与 13 项仿真参数弹窗、`UsersView`、`RolesView`、`OperationLogsView`），移除 `PlaceholderView` 与侧栏 `P7` 徽标并将默认首页切换为 `/dashboard`。
-下一步：生成阶段 8（测试补齐 + Docker Compose + CI + README）实施计划；当前约定暂不开始编码。
+全部 8 个规划阶段（阶段 1 解决方案骨架与协议契约、阶段 2/2.5 设备模拟器、阶段 3/3.5 Domain + Infrastructure + 数据库迁移、阶段 4 WMS + REST API + 认证、阶段 5 WCS 引擎 + 路径预约 + 设备驱动 + SignalR、阶段 6 前端脚手架 + 仓库建模器 2D 画布、阶段 7 前端全量业务页面 + 监控大屏 + 设备管理、阶段 8 测试补齐 + Docker Compose + CI + README）已**全部完成并合并至 `main`**，离线全量 **590 个测试全绿**（后端 460 + 前端 130，另含 4 个真实 MySQL 8 集成测试在 CI / 本地 Docker 环境下运行，总计 **594 个用例**）。
+阶段 8 交付：补齐 EF Core 迁移 Up/Down 脚本级校验、模型零漂移测试与 `TaskRepositoryTests` 父任务外键完整性；新增 `DatabaseInitializer` 启动自动迁移（仅关系型库 + 退避重试）、`RuntimeSecurityValidator` 生产占位 JWT 密钥 fail-fast 守卫与 `--healthcheck` 零外部依赖容器探针；引入 `Testcontainers.MySql` 4.17.0 + `WCS_TEST_MYSQL_CONNECTION` 双模式真实 MySQL 8 集成测试（自动迁移幂等性、事务回滚、外键/唯一索引约束）；补强 `WcsEngine` 重发任务重启快照保护与 `DeviceStateStore.HasEverReported` 防止断线/停机刷库覆盖持久化载货态，并新增真实 TCP 断线自动重连与跨 WCS 引擎重启恢复两项 E2E 测试；收口模拟器相对路径回退 `AppContext.BaseDirectory` 与 `FileLayoutSource` 端到端反序列化单测；前端 `EChartPanel` 按需引入 `echarts/core` 并配置 Vite `manualChunks` 独立 vendor 拆包；交付三服务多阶段 Dockerfile、`nginx.conf`（支持 `/api`、`/hubs` SignalR WebSocket 反代与 SPA 路由）、`mysql/init.sql`、仓库根 `docker-compose.yml` + `.env.example` + `.gitignore` `.env` 忽略规则及部署契约单测；交付 `.github/workflows/ci.yml`（.NET 10 + MySQL 8 服务容器、前端 Node 18、Docker 编排校验与构建）、MIT `LICENSE` 与完整中文 `README.md`。
+后续方向：按需推送 `main` 触发 GitHub Actions CI 实测 MySQL 集成测试与 Docker 镜像构建；或推进演进路线（独立 Worker + Redis Stream、多设备并行调度、Three.js 3D 可视化、真实 PLC 驱动插件）。
 
 **进度、延后技术债与关键裁决见 `WcsDemoSolution/docs/progress.md`（每个阶段收尾时更新）。**
 
