@@ -20,6 +20,9 @@ public sealed class WmsGridGraph
     private readonly Dictionary<GridCoord, long> _locationIdByCoord;
     private readonly Dictionary<GridCoord, long> _bufferIdByCoord;
     private readonly Dictionary<int, List<GridCoord>> _hoistAccessByLayer;
+    private readonly Dictionary<int, List<GridCoord>> _conveyorByLayer;
+    private readonly List<GridCoord> _allConveyors;
+    private readonly HashSet<GridCoord> _conveyorSet;
 
     private WmsGridGraph(
         int rows,
@@ -28,7 +31,10 @@ public sealed class WmsGridGraph
         Dictionary<GridCoord, GridCell> cells,
         Dictionary<GridCoord, long> locationIdByCoord,
         Dictionary<GridCoord, long> bufferIdByCoord,
-        Dictionary<int, List<GridCoord>> hoistAccessByLayer)
+        Dictionary<int, List<GridCoord>> hoistAccessByLayer,
+        Dictionary<int, List<GridCoord>> conveyorByLayer,
+        List<GridCoord> allConveyors,
+        HashSet<GridCoord> conveyorSet)
     {
         Rows = rows;
         Columns = columns;
@@ -37,6 +43,9 @@ public sealed class WmsGridGraph
         _locationIdByCoord = locationIdByCoord;
         _bufferIdByCoord = bufferIdByCoord;
         _hoistAccessByLayer = hoistAccessByLayer;
+        _conveyorByLayer = conveyorByLayer;
+        _allConveyors = allConveyors;
+        _conveyorSet = conveyorSet;
     }
 
     public int Rows { get; }
@@ -62,10 +71,25 @@ public sealed class WmsGridGraph
         var bufMap = buffers.ToDictionary(b => new GridCoord(b.Layer, b.Row, b.Column), b => b.Id);
         var hoistMap = cellMap.Values
             .Where(c => c.Kind == GridCellKind.HoistAccess)
+            .OrderBy(c => c.Layer)
+            .ThenBy(c => c.Row)
+            .ThenBy(c => c.Column)
             .GroupBy(c => c.Layer)
             .ToDictionary(
                 g => g.Key,
                 g => g.Select(c => new GridCoord(c.Layer, c.Row, c.Column)).ToList());
+
+        var allConveyors = cellMap.Values
+            .Where(c => c.Kind == GridCellKind.Conveyor)
+            .OrderBy(c => c.Layer)
+            .ThenBy(c => c.Row)
+            .ThenBy(c => c.Column)
+            .Select(c => new GridCoord(c.Layer, c.Row, c.Column))
+            .ToList();
+        var conveyorByLayer = allConveyors
+            .GroupBy(c => c.Layer)
+            .ToDictionary(g => g.Key, g => g.ToList());
+        var conveyorSet = allConveyors.ToHashSet();
 
         return new WmsGridGraph(
             warehouse.Rows,
@@ -74,11 +98,24 @@ public sealed class WmsGridGraph
             cellMap,
             locMap,
             bufMap,
-            hoistMap);
+            hoistMap,
+            conveyorByLayer,
+            allConveyors,
+            conveyorSet);
     }
 
     public IReadOnlyList<GridCoord> GetHoistAccessCoords(int layer) =>
         _hoistAccessByLayer.TryGetValue(layer, out var list) ? list : [];
+
+    /// <summary>获取指定层的输送线格坐标列表。</summary>
+    public IReadOnlyList<GridCoord> GetConveyorCoords(int layer) =>
+        _conveyorByLayer.TryGetValue(layer, out var list) ? list : [];
+
+    /// <summary>获取全仓所有输送线格坐标列表。</summary>
+    public IReadOnlyList<GridCoord> GetAllConveyorCoords() => _allConveyors;
+
+    /// <summary>判断指定坐标是否为输送线格。</summary>
+    public bool IsConveyorCell(GridCoord coord) => _conveyorSet.Contains(coord);
 
     public bool TryGetLocationId(GridCoord coord, out long locationId) =>
         _locationIdByCoord.TryGetValue(coord, out locationId);
@@ -144,6 +181,53 @@ public sealed class WmsGridGraph
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// 空车视角跨层 BFS（经 HoistAccess 跨层跳跃）：返回从 <paramref name="starts"/> 出发可到达的全部网格坐标集合。
+    /// </summary>
+    public HashSet<GridCoord> GetEmptyShuttleReachableAcrossLayers(IReadOnlyList<GridCoord> starts)
+    {
+        var visited = new HashSet<GridCoord>();
+        if (starts.Count == 0)
+            return visited;
+
+        var queue = new Queue<GridCoord>();
+        foreach (var start in starts)
+        {
+            if (_cells.ContainsKey(start) && visited.Add(start))
+                queue.Enqueue(start);
+        }
+
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            foreach (var next in GetNeighbors(current))
+            {
+                if (visited.Add(next))
+                    queue.Enqueue(next);
+            }
+
+            if (_cells.TryGetValue(current, out var currentCell)
+                && currentCell.Kind == GridCellKind.HoistAccess)
+            {
+                for (var layer = 1; layer <= Layers; layer++)
+                {
+                    if (layer == current.Layer)
+                        continue;
+
+                    var liftTarget = new GridCoord(layer, current.Row, current.Column);
+                    if (_cells.TryGetValue(liftTarget, out var targetCell)
+                        && targetCell.Kind == GridCellKind.HoistAccess
+                        && visited.Add(liftTarget))
+                    {
+                        queue.Enqueue(liftTarget);
+                    }
+                }
+            }
+        }
+
+        return visited;
     }
 
     /// <summary>

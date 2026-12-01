@@ -191,7 +191,10 @@ public sealed class OutboundService(
                 sourceLocations.Add(sourceLoc);
             }
 
-            var plans = await reachability.PlanBatchForInboundOrOutboundAsync(sourceLocations, null, innerCt);
+            var plans = await reachability.PlanBatchForInboundOrOutboundAsync(
+                sourceLocations,
+                extraBlockedLocationIds: null,
+                cancellationToken: innerCt);
 
             var conveyorCode = await OrderServiceHelper.ResolveConveyorCodeAsync(layouts, innerCt);
 

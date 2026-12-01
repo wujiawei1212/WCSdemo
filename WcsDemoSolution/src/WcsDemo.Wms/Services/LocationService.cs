@@ -3,6 +3,7 @@ using WcsDemo.Domain.System;
 using WcsDemo.Domain.System.Repositories;
 using WcsDemo.Domain.Wms;
 using WcsDemo.Domain.Wms.Repositories;
+using WcsDemo.Wms.Grid;
 
 namespace WcsDemo.Wms.Services;
 
@@ -29,6 +30,7 @@ public interface ILocationService
     Task<Location?> AllocateForInboundAsync(
         long itemId,
         IReadOnlySet<long>? excludedLocationIds = null,
+        GridCoord? sourceConveyorCoord = null,
         CancellationToken ct = default);
 }
 
@@ -91,6 +93,7 @@ public sealed class LocationService(
     public Task<Location?> AllocateForInboundAsync(
         long itemId,
         IReadOnlySet<long>? excludedLocationIds = null,
+        GridCoord? sourceConveyorCoord = null,
         CancellationToken ct = default) =>
-        allocationStrategy.AllocateAsync(itemId, excludedLocationIds, ct);
+        allocationStrategy.AllocateAsync(itemId, excludedLocationIds, sourceConveyorCoord, ct);
 }

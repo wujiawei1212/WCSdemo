@@ -59,7 +59,10 @@ public sealed class LayoutsAndSettingsApiTests
             cells.Add(new LayoutCellDraft(layer, 2, 3, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West));
             cells.Add(new LayoutCellDraft(layer, 2, 4, GridCellKind.Location, GridDirection.North | GridDirection.South | GridDirection.West));
 
-            cells.Add(new LayoutCellDraft(layer, 3, 1, GridCellKind.Aisle, GridDirection.North | GridDirection.East));
+            cells.Add(new LayoutCellDraft(
+                layer, 3, 1,
+                layer == 1 ? GridCellKind.Conveyor : GridCellKind.Aisle,
+                GridDirection.North | GridDirection.East));
             cells.Add(new LayoutCellDraft(layer, 3, 2, GridCellKind.Aisle, GridDirection.North | GridDirection.East | GridDirection.West));
             cells.Add(new LayoutCellDraft(layer, 3, 3, GridCellKind.Buffer, GridDirection.North | GridDirection.East | GridDirection.West));
             cells.Add(new LayoutCellDraft(layer, 3, 4, GridCellKind.Buffer, GridDirection.North | GridDirection.West));
@@ -68,7 +71,7 @@ public sealed class LayoutsAndSettingsApiTests
         var devices = new List<LayoutDeviceDraft>
         {
             new("SHUTTLE-01", DeviceKind.Shuttle, 5101, 1, 2, 1, 85),
-            new("CONVEYOR-01", DeviceKind.Conveyor, 5201, 1, 1, 1, null),
+            new("CONVEYOR-01", DeviceKind.Conveyor, 5201, 3, 1, 1, null),
             new("LIFT-01", DeviceKind.Lift, 5301, 1, 1, 1, null),
             new("LIFT-02", DeviceKind.Lift, 5302, 1, 4, 1, null),
         };

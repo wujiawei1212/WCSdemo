@@ -1,6 +1,7 @@
 using WcsDemo.Domain.Common;
 using WcsDemo.Domain.Layout;
 using WcsDemo.Domain.Wms;
+using WcsDemo.Wms.Grid;
 using WcsDemo.Wms.Services;
 using WcsDemo.Wms.Tests.TestDoubles;
 
@@ -394,6 +395,309 @@ public sealed class ReachabilityServiceTests
     [Fact]
     public void LocationCode_Format_FollowsStandardPattern()
     {
-        Assert.Equal("R1-C05-L03", WcsDemo.Wms.Grid.LocationCode.Format(1, 5, 3));
+        Assert.Equal("R1-C05-L03", LocationCode.Format(1, 5, 3));
+    }
+
+    /// <summary>
+    /// 构造 3×4×1 无提升机边界输送线布局：
+    /// Row 1: (1,1)Aisle - (1,2)Aisle - (1,3)ChargingStation - (1,4)Aisle（不连 Row 2）
+    /// Row 2: (2,1)Location 仅南连 (3,1)，向东串联 (2,2)-(2,3)-(2,4)
+    /// Row 3: (3,1)Conveyor - (3,2)Aisle - (3,3)Aisle - (3,4)Buffer
+    /// </summary>
+    private static async Task<long> SeedSingleLayerConveyorWithoutLiftAsync(InMemoryWmsTestContext ctx)
+    {
+        var warehouse = new Warehouse("单层无提升机仓", 3, 4, 1);
+        await ctx.Layouts.AddWarehouseAsync(warehouse);
+        await ctx.Db.SaveChangesAsync();
+
+        var version = new LayoutVersion(warehouse.Id, 1, """{"version":1}""");
+        await ctx.Layouts.AddVersionAsync(version);
+        await ctx.Db.SaveChangesAsync();
+        warehouse.SetCurrentVersion(1);
+
+        var cells = new List<GridCell>
+        {
+            new(version.Id, 1, 1, 1, GridCellKind.Aisle, GridDirection.East),
+            new(version.Id, 1, 1, 2, GridCellKind.Aisle, GridDirection.East | GridDirection.West),
+            new(version.Id, 1, 1, 3, GridCellKind.ChargingStation, GridDirection.East | GridDirection.West),
+            new(version.Id, 1, 1, 4, GridCellKind.Aisle, GridDirection.South | GridDirection.West),
+
+            new(version.Id, 1, 2, 1, GridCellKind.Location, GridDirection.South | GridDirection.East),
+            new(version.Id, 1, 2, 2, GridCellKind.Location, GridDirection.East | GridDirection.West),
+            new(version.Id, 1, 2, 3, GridCellKind.Location, GridDirection.East | GridDirection.West),
+            new(version.Id, 1, 2, 4, GridCellKind.Location, GridDirection.North | GridDirection.West),
+
+            new(version.Id, 1, 3, 1, GridCellKind.Conveyor, GridDirection.North | GridDirection.East),
+            new(version.Id, 1, 3, 2, GridCellKind.Aisle, GridDirection.East | GridDirection.West),
+            new(version.Id, 1, 3, 3, GridCellKind.Aisle, GridDirection.East | GridDirection.West),
+            new(version.Id, 1, 3, 4, GridCellKind.Buffer, GridDirection.West),
+        };
+        // 将 (2,4) 与 (1,4) 断开，使 Row 2 严格形成单口盲巷 (3,1)->(2,1)->(2,2)->(2,3)->(2,4)
+        cells[3].Update(GridCellKind.Aisle, GridDirection.West);
+        cells[7].Update(GridCellKind.Location, GridDirection.West);
+
+        var locations = new List<Location>();
+        for (var col = 1; col <= 4; col++)
+            locations.Add(new Location($"R2-C{col:D2}-L01", 2, col, 1));
+
+        await ctx.Layouts.AddGridCellsAsync(cells);
+        await ctx.Layouts.AddChargingStationsAsync([new ChargingStation(version.Id, "CHG-L1-R1-C3", 1, 1, 3)]);
+        await ctx.Layouts.AddBufferPositionsAsync([new BufferPosition(version.Id, "BUF-L1-R3-C4", 1, 3, 4, 1)]);
+        await ctx.Layouts.AddDeviceInstancesAsync(
+        [
+            new DeviceInstance(version.Id, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 3, 2, 1, 90),
+            new DeviceInstance(version.Id, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 3, 1, 1),
+        ]);
+        await ctx.Locations.AddRangeAsync(locations);
+        await ctx.Db.SaveChangesAsync();
+        return version.Id;
+    }
+
+    /// <summary>
+    /// 构造 3×4×2 跨层输送线瓶颈布局：
+    /// 第 1 层：输送线 (3,1) 到达提升机井道口 (1,1) 必经 (2,1) 库位；缓冲位在 (3,4)，可通过 (3,1)-(3,2)-(3,3)-(3,4) 到达；
+    /// 第 2 层：井道口 (1,1) 到达 (2,2) 必经 (2,1) 库位；缓冲位在 (1,4)，可通过 (1,1)-(1,2)-(1,3)-(1,4) 到达。
+    /// </summary>
+    private static async Task<long> SeedCrossLayerConveyorBottleneckLayoutAsync(
+        InMemoryWmsTestContext ctx,
+        bool includeHoistAccess = true)
+    {
+        var warehouse = new Warehouse("跨层输送线仓", 3, 4, 2);
+        await ctx.Layouts.AddWarehouseAsync(warehouse);
+        await ctx.Db.SaveChangesAsync();
+
+        var version = new LayoutVersion(warehouse.Id, 1, """{"version":1}""");
+        await ctx.Layouts.AddVersionAsync(version);
+        await ctx.Db.SaveChangesAsync();
+        warehouse.SetCurrentVersion(1);
+
+        var hoistKind = includeHoistAccess ? GridCellKind.HoistAccess : GridCellKind.Aisle;
+        var cells = new List<GridCell>
+        {
+            // Layer 1：Row 1 仅通过 (1,1)-(2,1)-(3,1) 与 Row 3 连通
+            new(version.Id, 1, 1, 1, hoistKind, GridDirection.East | GridDirection.South),
+            new(version.Id, 1, 1, 2, GridCellKind.Aisle, GridDirection.East | GridDirection.West),
+            new(version.Id, 1, 1, 3, GridCellKind.ChargingStation, GridDirection.East | GridDirection.West),
+            new(version.Id, 1, 1, 4, GridCellKind.Aisle, GridDirection.West),
+
+            new(version.Id, 1, 2, 1, GridCellKind.Location, GridDirection.North | GridDirection.South | GridDirection.East),
+            new(version.Id, 1, 2, 2, GridCellKind.Location, GridDirection.East | GridDirection.West),
+            new(version.Id, 1, 2, 3, GridCellKind.Location, GridDirection.East | GridDirection.West),
+            new(version.Id, 1, 2, 4, GridCellKind.Location, GridDirection.West),
+
+            new(version.Id, 1, 3, 1, GridCellKind.Conveyor, GridDirection.North | GridDirection.East),
+            new(version.Id, 1, 3, 2, GridCellKind.Aisle, GridDirection.East | GridDirection.West),
+            new(version.Id, 1, 3, 3, GridCellKind.Aisle, GridDirection.East | GridDirection.West),
+            new(version.Id, 1, 3, 4, GridCellKind.Buffer, GridDirection.West),
+
+            // Layer 2：井道口 (1,1) -> (2,1) -> (2,2)，缓冲位在 (1,4)
+            new(version.Id, 2, 1, 1, hoistKind, GridDirection.East | GridDirection.South),
+            new(version.Id, 2, 1, 2, GridCellKind.Aisle, GridDirection.East | GridDirection.West),
+            new(version.Id, 2, 1, 3, GridCellKind.ChargingStation, GridDirection.East | GridDirection.West),
+            new(version.Id, 2, 1, 4, GridCellKind.Buffer, GridDirection.West),
+
+            new(version.Id, 2, 2, 1, GridCellKind.Location, GridDirection.North | GridDirection.East),
+            new(version.Id, 2, 2, 2, GridCellKind.Location, GridDirection.East | GridDirection.West),
+            new(version.Id, 2, 2, 3, GridCellKind.Location, GridDirection.East | GridDirection.West),
+            new(version.Id, 2, 2, 4, GridCellKind.Location, GridDirection.West),
+
+            new(version.Id, 2, 3, 1, GridCellKind.Aisle, GridDirection.East),
+            new(version.Id, 2, 3, 2, GridCellKind.Aisle, GridDirection.East | GridDirection.West),
+            new(version.Id, 2, 3, 3, GridCellKind.Aisle, GridDirection.East | GridDirection.West),
+            new(version.Id, 2, 3, 4, GridCellKind.Aisle, GridDirection.West),
+        };
+
+        var locations = new List<Location>();
+        for (var layer = 1; layer <= 2; layer++)
+        {
+            for (var col = 1; col <= 4; col++)
+                locations.Add(new Location($"R2-C{col:D2}-L{layer:D2}", 2, col, layer));
+        }
+
+        await ctx.Layouts.AddGridCellsAsync(cells);
+        await ctx.Layouts.AddChargingStationsAsync(
+        [
+            new ChargingStation(version.Id, "CHG-L1-R1-C3", 1, 1, 3),
+            new ChargingStation(version.Id, "CHG-L2-R1-C3", 2, 1, 3),
+        ]);
+        await ctx.Layouts.AddBufferPositionsAsync(
+        [
+            new BufferPosition(version.Id, "BUF-L1-R3-C4", 1, 3, 4, 1),
+            new BufferPosition(version.Id, "BUF-L2-R1-C4", 2, 1, 4, 1),
+        ]);
+
+        var devices = new List<DeviceInstance>
+        {
+            new(version.Id, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 3, 2, 1, 90),
+            new(version.Id, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 3, 1, 1),
+        };
+        if (includeHoistAccess)
+            devices.Add(new DeviceInstance(version.Id, "LIFT-01", DeviceKind.Lift, 5301, 1, 1, 1));
+
+        await ctx.Layouts.AddDeviceInstancesAsync(devices);
+        await ctx.Locations.AddRangeAsync(locations);
+        await ctx.Db.SaveChangesAsync();
+        return version.Id;
+    }
+
+    [Fact]
+    public async Task WmsGridGraph_ConveyorHelpers_ReturnExpectedCoordsAndMembership()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        var versionId = await SeedCrossLayerConveyorBottleneckLayoutAsync(ctx);
+        var warehouse = (await ctx.Layouts.GetDefaultWarehouseAsync())!;
+        var cells = await ctx.Layouts.ListGridCellsAsync(versionId);
+        var buffers = await ctx.Layouts.ListBufferPositionsAsync(versionId);
+        var locs = await ctx.Locations.ListAllAsync();
+
+        var graph = WmsGridGraph.Build(warehouse, cells, locs, buffers);
+
+        var layer1Conveyors = graph.GetConveyorCoords(1);
+        Assert.Equal([new GridCoord(1, 3, 1)], layer1Conveyors);
+        Assert.Empty(graph.GetConveyorCoords(2));
+        Assert.Equal([new GridCoord(1, 3, 1)], graph.GetAllConveyorCoords());
+        Assert.True(graph.IsConveyorCell(new GridCoord(1, 3, 1)));
+        Assert.False(graph.IsConveyorCell(new GridCoord(1, 1, 1)));
+    }
+
+    [Fact]
+    public async Task Inbound_SameLayerConveyorWithoutLift_PlansClearanceFromConveyor()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        var versionId = await SeedSingleLayerConveyorWithoutLiftAsync(ctx);
+        var loc21 = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+        var loc22 = (await ctx.Locations.GetByCodeAsync("R2-C02-L01"))!;
+        var convCoord = new GridCoord(1, 3, 1);
+        var svc = CreateService(ctx);
+
+        // 无阻挡时直达
+        Assert.True(await svc.IsLocationDirectlyReachableForInboundAsync(loc22, convCoord));
+        var directPlan = await svc.PlanForInboundOrOutboundAsync(loc22, conveyorCoord: convCoord);
+        Assert.True(directPlan.IsDirectlyReachable);
+        Assert.Empty(directPlan.ClearanceSteps);
+
+        // (2,1) 有货阻挡后，从输送线 (3,1) 出发完成清障，无需任何提升机井道口
+        var (_, c21) = await SeedOccupiedAsync(ctx, loc21, "CTN-L1-21");
+        var buf = (await ctx.Layouts.ListBufferPositionsAsync(versionId)).Single();
+
+        Assert.False(await svc.IsLocationDirectlyReachableForInboundAsync(loc22, convCoord));
+        var clearancePlan = await svc.PlanForInboundOrOutboundAsync(loc22, conveyorCoord: convCoord);
+        Assert.False(clearancePlan.IsDirectlyReachable);
+        var step = Assert.Single(clearancePlan.ClearanceSteps);
+        Assert.Equal(c21.Id, step.ContainerId);
+        Assert.Equal(loc21.Id, step.SourceLocationId);
+        Assert.Equal(buf.Id, step.TargetBufferId);
+        Assert.Equal(1, step.Layer);
+    }
+
+    [Fact]
+    public async Task Inbound_CrossLayerConveyor_PlansClearanceOnBothLayers()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        var versionId = await SeedCrossLayerConveyorBottleneckLayoutAsync(ctx);
+        var l1Loc21 = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+        var l2Loc21 = (await ctx.Locations.GetByCodeAsync("R2-C01-L02"))!;
+        var l2Loc22 = (await ctx.Locations.GetByCodeAsync("R2-C02-L02"))!;
+
+        var (item, cL1) = await SeedOccupiedAsync(ctx, l1Loc21, "CTN-L1-BLK");
+        var (_, cL2) = await SeedOccupiedAsync(ctx, l2Loc21, "CTN-L2-BLK", item);
+
+        var buffers = await ctx.Layouts.ListBufferPositionsAsync(versionId);
+        var l1Buf = buffers.Single(b => b.Layer == 1);
+        var l2Buf = buffers.Single(b => b.Layer == 2);
+        var convCoord = new GridCoord(1, 3, 1);
+        var svc = CreateService(ctx);
+
+        Assert.False(await svc.IsLocationDirectlyReachableForInboundAsync(l2Loc22, convCoord));
+
+        var plan = await svc.PlanForInboundOrOutboundAsync(l2Loc22, conveyorCoord: convCoord);
+
+        Assert.False(plan.IsDirectlyReachable);
+        Assert.Equal(2, plan.ClearanceSteps.Count);
+        Assert.Equal(1, plan.ClearanceSteps[0].Layer);
+        Assert.Equal(cL1.Id, plan.ClearanceSteps[0].ContainerId);
+        Assert.Equal(l1Buf.Id, plan.ClearanceSteps[0].TargetBufferId);
+        Assert.Equal(2, plan.ClearanceSteps[1].Layer);
+        Assert.Equal(cL2.Id, plan.ClearanceSteps[1].ContainerId);
+        Assert.Equal(l2Buf.Id, plan.ClearanceSteps[1].TargetBufferId);
+    }
+
+    [Fact]
+    public async Task Inbound_CrossLayerConveyor_DirectReachableRequiresBothSegmentsClear()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await SeedCrossLayerConveyorBottleneckLayoutAsync(ctx);
+        var l1Loc21 = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+        var l2Loc22 = (await ctx.Locations.GetByCodeAsync("R2-C02-L02"))!;
+        var convCoord = new GridCoord(1, 3, 1);
+        var svc = CreateService(ctx);
+
+        // 两段均畅通 → 直达
+        Assert.True(await svc.IsLocationDirectlyReachableForInboundAsync(l2Loc22, convCoord));
+
+        // 仅阻挡第 1 层输送线至井道口路径，第 2 层完全畅通 → 必须返回 false
+        await SeedOccupiedAsync(ctx, l1Loc21, "CTN-L1-ONLY");
+        Assert.False(await svc.IsLocationDirectlyReachableForInboundAsync(l2Loc22, convCoord));
+    }
+
+    [Fact]
+    public async Task Inbound_CrossLayerConveyor_MissingHoistAccess_ThrowsDomainException()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await SeedCrossLayerConveyorBottleneckLayoutAsync(ctx, includeHoistAccess: false);
+        var l2Loc22 = (await ctx.Locations.GetByCodeAsync("R2-C02-L02"))!;
+        var convCoord = new GridCoord(1, 3, 1);
+        var svc = CreateService(ctx);
+
+        Assert.False(await svc.IsLocationDirectlyReachableForInboundAsync(l2Loc22, convCoord));
+        var ex = await Assert.ThrowsAsync<DomainException>(() =>
+            svc.PlanForInboundOrOutboundAsync(l2Loc22, conveyorCoord: convCoord));
+        Assert.Contains("跨层出入库缺少提升机井道口", ex.Message);
+    }
+
+    [Fact]
+    public async Task Inbound_BatchPlanning_SupportsPerTargetConveyorCoords()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await SeedCrossLayerConveyorBottleneckLayoutAsync(ctx);
+        var l1Loc21 = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+        var l2Loc22 = (await ctx.Locations.GetByCodeAsync("R2-C02-L02"))!;
+        var convCoord = new GridCoord(1, 3, 1);
+        var svc = CreateService(ctx);
+
+        // 先规划 l2Loc22（畅通），再规划 l1Loc21（畅通）；按目标逐一传入输送线坐标
+        var plans = await svc.PlanBatchForInboundOrOutboundAsync(
+            [l2Loc22, l1Loc21],
+            conveyorCoords: [convCoord, convCoord]);
+
+        Assert.Equal(2, plans.Count);
+        Assert.True(plans[0].IsDirectlyReachable);
+        Assert.True(plans[1].IsDirectlyReachable);
+    }
+
+    [Fact]
+    public async Task LocationAllocationStrategy_WithSourceConveyor_PrefersSameLayerCloserAndChecksReachability()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await SeedCrossLayerConveyorBottleneckLayoutAsync(ctx);
+        var item = new Item("SKU-CONV", "输送线入库物料");
+        await ctx.Items.AddAsync(item);
+        await ctx.Db.SaveChangesAsync();
+
+        var reachability = CreateService(ctx);
+        var strategy = new DefaultLocationAllocationStrategy(ctx.Locations, ctx.Containers, reachability);
+        var locationService = new LocationService(ctx.Locations, strategy, ctx.OperationLogs, ctx.UnitOfWork);
+        var convCoord = new GridCoord(1, 3, 1);
+
+        // 无同 SKU 时，从 (1,3,1) 输送线入库应优先同层且距离最近的 R2-C01-L01
+        var first = await locationService.AllocateForInboundAsync(item.Id, sourceConveyorCoord: convCoord);
+        Assert.NotNull(first);
+        Assert.Equal("R2-C01-L01", first!.Code);
+
+        // 占用 R2-C01-L01 后，整层与跨层都受其阻挡但可清障回退；验证透传 sourceConveyorCoord 不报错并返回下一候选
+        await SeedOccupiedAsync(ctx, first, "CTN-OCC", item);
+        var second = await strategy.AllocateAsync(item.Id, sourceConveyorCoord: convCoord);
+        Assert.NotNull(second);
+        Assert.Equal("R2-C02-L01", second!.Code);
     }
 }

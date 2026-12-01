@@ -1,10 +1,11 @@
 using WcsDemo.Domain.Common;
 using WcsDemo.Domain.Wms;
 using WcsDemo.Domain.Wms.Repositories;
+using WcsDemo.Wms.Grid;
 
 namespace WcsDemo.Wms.Services;
 
-/// <summary>默认入库库位分配策略：同 SKU 邻近优先 + 排/列/层顺序 + 直达优先、清障兜底。</summary>
+/// <summary>默认入库库位分配策略：同 SKU 邻近优先 + 输送线同层就近 + 排/列/层顺序 + 直达优先、清障兜底。</summary>
 public sealed class DefaultLocationAllocationStrategy(
     ILocationRepository locations,
     IContainerRepository containers,
@@ -13,6 +14,7 @@ public sealed class DefaultLocationAllocationStrategy(
     public async Task<Location?> AllocateAsync(
         long itemId,
         IReadOnlySet<long>? excludedLocationIds = null,
+        GridCoord? sourceConveyorCoord = null,
         CancellationToken cancellationToken = default)
     {
         var freeLocations = await locations.ListByStatusAsync(LocationStatus.Free, cancellationToken);
@@ -26,7 +28,8 @@ public sealed class DefaultLocationAllocationStrategy(
         var referenceLocations = await LoadSameSkuReferenceLocationsAsync(itemId, cancellationToken);
 
         var orderedCandidates = candidates
-            .OrderBy(c => ComputeMinDistance(c, referenceLocations))
+            .OrderBy(c => ComputePriorityDistance(c, referenceLocations, sourceConveyorCoord))
+            .ThenBy(c => ComputeConveyorDistance(c, sourceConveyorCoord))
             .ThenBy(c => c.Row)
             .ThenBy(c => c.Column)
             .ThenBy(c => c.Layer)
@@ -35,8 +38,13 @@ public sealed class DefaultLocationAllocationStrategy(
         // 第一轮：优先返回首个直接载货可达的空库位
         foreach (var candidate in orderedCandidates)
         {
-            if (await reachabilityService.IsLocationDirectlyReachableForInboundAsync(candidate, cancellationToken))
+            if (await reachabilityService.IsLocationDirectlyReachableForInboundAsync(
+                    candidate,
+                    sourceConveyorCoord,
+                    cancellationToken))
+            {
                 return candidate;
+            }
         }
 
         // 第二轮：若无直达空位，回退到首个可完成清障规划的空库位
@@ -47,7 +55,8 @@ public sealed class DefaultLocationAllocationStrategy(
                 await reachabilityService.PlanForInboundOrOutboundAsync(
                     candidate,
                     extraBlockedLocationIds: null,
-                    cancellationToken);
+                    conveyorCoord: sourceConveyorCoord,
+                    ct: cancellationToken);
                 return candidate;
             }
             catch (DomainException)
@@ -74,6 +83,27 @@ public sealed class DefaultLocationAllocationStrategy(
             return [];
 
         return await locations.ListByIdsAsync(refLocationIds, cancellationToken);
+    }
+
+    private static int ComputePriorityDistance(
+        Location candidate,
+        IReadOnlyList<Location> references,
+        GridCoord? sourceConveyorCoord)
+    {
+        if (references.Count > 0)
+            return ComputeMinDistance(candidate, references);
+
+        return ComputeConveyorDistance(candidate, sourceConveyorCoord);
+    }
+
+    private static int ComputeConveyorDistance(Location candidate, GridCoord? sourceConveyorCoord)
+    {
+        if (sourceConveyorCoord is not GridCoord conveyor)
+            return 0;
+
+        return Math.Abs(candidate.Layer - conveyor.Layer) * 100
+            + Math.Abs(candidate.Row - conveyor.Row)
+            + Math.Abs(candidate.Column - conveyor.Column);
     }
 
     private static int ComputeMinDistance(Location candidate, IReadOnlyList<Location> references)

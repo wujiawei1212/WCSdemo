@@ -51,6 +51,7 @@ public static class WmsLayoutValidator
         var normalizedBuffers = ValidateAndNormalizeBuffers(draft, cellMap);
         var normalizedDevices = ValidateAndNormalizeDevices(draft);
         ValidateHoistAccess(draft, cellMap, normalizedDevices);
+        ValidateConveyors(draft, cellMap, normalizedDevices);
 
         var orderedCells = cellMap.Values
             .OrderBy(c => c.Layer)
@@ -139,6 +140,9 @@ public static class WmsLayoutValidator
         }
     }
 
+    private static bool IsBoundaryCell(LayoutDraft draft, int row, int column) =>
+        row == 1 || row == draft.Rows || column == 1 || column == draft.Columns;
+
     private static void ValidateSpecialCells(
         LayoutDraft draft,
         IReadOnlyDictionary<GridCoord, LayoutCellDraft> cellMap)
@@ -147,13 +151,31 @@ public static class WmsLayoutValidator
         {
             var stationCount = cellMap.Values.Count(c =>
                 c.Layer == layer && c.Kind == GridCellKind.ChargingStation);
-            if (stationCount != 1)
-                throw new DomainException($"第 {layer} 层必须恰好有 1 个充电桩，实际 {stationCount} 个");
+            if (stationCount < 1)
+                throw new DomainException($"第 {layer} 层至少需要 1 个充电桩，实际 0 个");
         }
 
         foreach (var cell in cellMap.Values)
         {
-            if (cell.Kind is GridCellKind.ChargingStation or GridCellKind.Buffer or GridCellKind.HoistAccess
+            if (cell.Kind == GridCellKind.Conveyor)
+            {
+                if (cell.Layer != 1)
+                {
+                    throw new DomainException(
+                        $"输送线格必须位于第一层：L{cell.Layer}-R{cell.Row}-C{cell.Column}");
+                }
+
+                if (!IsBoundaryCell(draft, cell.Row, cell.Column))
+                {
+                    throw new DomainException(
+                        $"输送线格必须位于第一层网格边界：L{cell.Layer}-R{cell.Row}-C{cell.Column}");
+                }
+            }
+
+            if (cell.Kind is GridCellKind.ChargingStation
+                or GridCellKind.Buffer
+                or GridCellKind.HoistAccess
+                or GridCellKind.Conveyor
                 && cell.Connectivity == GridDirection.None)
             {
                 throw new DomainException(
@@ -176,7 +198,11 @@ public static class WmsLayoutValidator
         if (draft.ChargingStations is null || draft.ChargingStations.Count == 0)
         {
             return stationCells
-                .Select(c => new LayoutChargingStationDraft($"CHG-L{c.Layer}", c.Layer, c.Row, c.Column))
+                .Select(c => new LayoutChargingStationDraft(
+                    $"CHG-L{c.Layer}-R{c.Row}-C{c.Column}",
+                    c.Layer,
+                    c.Row,
+                    c.Column))
                 .ToList();
         }
 
@@ -212,7 +238,11 @@ public static class WmsLayoutValidator
         if (result.Count != stationCells.Count)
             throw new DomainException($"充电桩数量与网格中的充电桩格数量不一致（网格 {stationCells.Count}，配置 {result.Count}）");
 
-        return result.OrderBy(s => s.Layer).ToList();
+        return result
+            .OrderBy(s => s.Layer)
+            .ThenBy(s => s.Row)
+            .ThenBy(s => s.Column)
+            .ToList();
     }
 
     private static List<LayoutBufferDraft> ValidateAndNormalizeBuffers(
@@ -368,13 +398,62 @@ public static class WmsLayoutValidator
         }
     }
 
+    private static void ValidateConveyors(
+        LayoutDraft draft,
+        IReadOnlyDictionary<GridCoord, LayoutCellDraft> cellMap,
+        IReadOnlyList<LayoutDeviceDraft> devices)
+    {
+        var conveyors = devices.Where(d => d.Kind == DeviceKind.Conveyor).ToList();
+        var conveyorCoords = new HashSet<GridCoord>();
+
+        foreach (var conveyor in conveyors)
+        {
+            if (conveyor.Layer != 1)
+            {
+                throw new DomainException(
+                    $"输送线设备 {conveyor.DeviceId} 必须位于第一层：L{conveyor.Layer}-R{conveyor.Row}-C{conveyor.Column}");
+            }
+
+            if (!IsBoundaryCell(draft, conveyor.Row, conveyor.Column))
+            {
+                throw new DomainException(
+                    $"输送线设备 {conveyor.DeviceId} 必须位于第一层网格边界：L{conveyor.Layer}-R{conveyor.Row}-C{conveyor.Column}");
+            }
+
+            var coord = new GridCoord(conveyor.Layer, conveyor.Row, conveyor.Column);
+            if (!conveyorCoords.Add(coord))
+            {
+                throw new DomainException(
+                    $"输送线设备 {conveyor.DeviceId} 与其他输送线占用同一坐标 L{conveyor.Layer}-R{conveyor.Row}-C{conveyor.Column}");
+            }
+
+            if (!cellMap.TryGetValue(coord, out var cell) || cell.Kind != GridCellKind.Conveyor)
+            {
+                throw new DomainException(
+                    $"输送线设备 {conveyor.DeviceId} 所在格 L{conveyor.Layer}-R{conveyor.Row}-C{conveyor.Column} 必须为输送线格（Conveyor）");
+            }
+        }
+
+        foreach (var cell in cellMap.Values.Where(c => c.Kind == GridCellKind.Conveyor))
+        {
+            var coord = new GridCoord(cell.Layer, cell.Row, cell.Column);
+            if (!conveyorCoords.Contains(coord))
+            {
+                throw new DomainException(
+                    $"输送线格 L{cell.Layer}-R{cell.Row}-C{cell.Column} 无对应输送线设备");
+            }
+        }
+    }
+
     private static void ValidateReachability(
         string warehouseName,
         LayoutDraft draft,
         IReadOnlyList<LayoutCellDraft> orderedCells,
         IReadOnlyList<LayoutDeviceDraft> devices)
     {
-        if (devices.All(d => d.Kind != DeviceKind.Lift))
+        var hasConveyors = devices.Any(d => d.Kind == DeviceKind.Conveyor);
+        var hasLifts = devices.Any(d => d.Kind == DeviceKind.Lift);
+        if (!hasConveyors && !hasLifts)
             return;
 
         var tempWarehouse = new Warehouse(warehouseName, draft.Rows, draft.Columns, draft.Layers);
@@ -387,6 +466,23 @@ public static class WmsLayoutValidator
             tempCells,
             Array.Empty<Location>(),
             Array.Empty<BufferPosition>());
+
+        if (hasConveyors)
+        {
+            var conveyorStarts = graph.GetConveyorCoords(1);
+            var reachable = graph.GetEmptyShuttleReachableAcrossLayers(conveyorStarts);
+            foreach (var locCell in orderedCells.Where(c => c.Kind == GridCellKind.Location))
+            {
+                var target = new GridCoord(locCell.Layer, locCell.Row, locCell.Column);
+                if (!reachable.Contains(target))
+                {
+                    throw new DomainException(
+                        $"库位不可达：L{locCell.Layer}-R{locCell.Row}-C{locCell.Column}");
+                }
+            }
+
+            return;
+        }
 
         for (var layer = 1; layer <= draft.Layers; layer++)
         {

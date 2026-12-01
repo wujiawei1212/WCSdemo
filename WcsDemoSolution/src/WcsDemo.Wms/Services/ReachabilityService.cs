@@ -24,16 +24,19 @@ public interface IReachabilityService
 {
     Task<bool> IsLocationDirectlyReachableForInboundAsync(
         Location target,
+        GridCoord? conveyorCoord = null,
         CancellationToken ct = default);
 
     Task<ReachabilityPlanResult> PlanForInboundOrOutboundAsync(
         Location target,
         IReadOnlySet<long>? extraBlockedLocationIds = null,
+        GridCoord? conveyorCoord = null,
         CancellationToken ct = default);
 
     Task<IReadOnlyList<ReachabilityPlanResult>> PlanBatchForInboundOrOutboundAsync(
         IReadOnlyList<Location> targets,
         IReadOnlySet<long>? extraBlockedLocationIds = null,
+        IReadOnlyList<GridCoord?>? conveyorCoords = null,
         CancellationToken cancellationToken = default);
 
     Task<ReachabilityPlanResult> PlanForMoveAsync(
@@ -65,38 +68,36 @@ public sealed class ReachabilityService(
 
     public async Task<bool> IsLocationDirectlyReachableForInboundAsync(
         Location target,
+        GridCoord? conveyorCoord = null,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(target);
 
         var state = await LoadPlanningStateAsync(extraBlockedLocationIds: null, ct);
-        var starts = state.Graph.GetHoistAccessCoords(target.Layer);
-        var targetCoord = ToCoord(target);
-        var blockers = state.Graph.FindMinBlockerChain(
-            starts,
-            targetCoord,
-            state.BlockedLocationIds,
-            state.BlockedBufferIds);
-
-        return blockers is { Count: 0 };
+        return IsDirectlyReachableForConveyorAndLocation(state, conveyorCoord, target);
     }
 
     public async Task<ReachabilityPlanResult> PlanForInboundOrOutboundAsync(
         Location target,
         IReadOnlySet<long>? extraBlockedLocationIds = null,
+        GridCoord? conveyorCoord = null,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(target);
-        var results = await PlanBatchForInboundOrOutboundAsync([target], extraBlockedLocationIds, ct);
+        IReadOnlyList<GridCoord?>? conveyorCoords = conveyorCoord.HasValue ? [conveyorCoord.Value] : null;
+        var results = await PlanBatchForInboundOrOutboundAsync([target], extraBlockedLocationIds, conveyorCoords, ct);
         return results[0];
     }
 
     public async Task<IReadOnlyList<ReachabilityPlanResult>> PlanBatchForInboundOrOutboundAsync(
         IReadOnlyList<Location> targets,
         IReadOnlySet<long>? extraBlockedLocationIds = null,
+        IReadOnlyList<GridCoord?>? conveyorCoords = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(targets);
+        if (conveyorCoords is not null && conveyorCoords.Count != targets.Count)
+            throw new ArgumentException("输送线坐标列表长度必须与目标库位列表长度一致", nameof(conveyorCoords));
         if (targets.Count == 0)
             return [];
 
@@ -107,21 +108,13 @@ public sealed class ReachabilityService(
         var state = await LoadPlanningStateAsync(extraBlockedLocationIds, cancellationToken);
         var results = new List<ReachabilityPlanResult>(targets.Count);
 
-        foreach (var target in targets)
+        for (var i = 0; i < targets.Count; i++)
         {
-            var starts = state.Graph.GetHoistAccessCoords(target.Layer);
+            var target = targets[i];
+            var conveyorCoord = conveyorCoords is not null ? conveyorCoords[i] : null;
             var steps = new List<ClearanceStepPlan>();
 
-            PlanSegmentOrThrow(
-                state,
-                starts,
-                starts,
-                ToCoord(target),
-                target.Layer,
-                target.Code,
-                unreachablePrefix: "目标库位",
-                excludedPathLocationIds: null,
-                steps);
+            PlanForConveyorAndLocation(state, conveyorCoord, target, steps);
 
             state.BlockedLocationIds.Add(target.Id);
             if (target.Status == LocationStatus.Free)
@@ -149,13 +142,16 @@ public sealed class ReachabilityService(
         var state = await LoadPlanningStateAsync(extraBlockedLocationIds: null, ct);
         var steps = new List<ClearanceStepPlan>();
         var sourceHoistStarts = state.Graph.GetHoistAccessCoords(source.Layer);
+        var sourceEntryStarts = source.Layer == target.Layer && sourceHoistStarts.Count == 0
+            ? state.Graph.GetConveyorCoords(source.Layer)
+            : sourceHoistStarts;
         var sourceCoord = ToCoord(source);
 
-        // 第一段：从源层提升机入口到达源库位（源库位自身不计为阻挡）
+        // 第一段：从源层入口（提升机井道口或同层无提升机时的输送线）到达源库位（源库位自身不计为阻挡）
         PlanSegmentOrThrow(
             state,
-            sourceHoistStarts,
-            sourceHoistStarts,
+            sourceEntryStarts,
+            sourceEntryStarts,
             sourceCoord,
             source.Layer,
             source.Code,
@@ -187,7 +183,7 @@ public sealed class ReachabilityService(
             PlanSegmentOrThrow(
                 state,
                 [sourceCoord],
-                sourceHoistStarts,
+                sourceEntryStarts,
                 targetCoord,
                 target.Layer,
                 target.Code,
@@ -308,6 +304,235 @@ public sealed class ReachabilityService(
             blockedBufferIds,
             buffersById,
             buffersByLayer);
+    }
+
+    private static bool IsDirectlyReachableForConveyorAndLocation(
+        PlanningState state,
+        GridCoord? conveyorCoord,
+        Location target)
+    {
+        var targetCoord = ToCoord(target);
+        if (conveyorCoord is GridCoord conv)
+        {
+            if (conv.Layer == target.Layer)
+            {
+                var blockers = state.Graph.FindMinBlockerChain(
+                    [conv],
+                    targetCoord,
+                    state.BlockedLocationIds,
+                    state.BlockedBufferIds);
+                return blockers is { Count: 0 };
+            }
+
+            return IsDirectlyReachableCrossLayer(state, [conv], conv.Layer, target);
+        }
+
+        var sameLayerConveyors = state.Graph.GetConveyorCoords(target.Layer);
+        if (sameLayerConveyors.Count > 0)
+        {
+            var blockers = state.Graph.FindMinBlockerChain(
+                sameLayerConveyors,
+                targetCoord,
+                state.BlockedLocationIds,
+                state.BlockedBufferIds);
+            return blockers is { Count: 0 };
+        }
+
+        var allConveyors = state.Graph.GetAllConveyorCoords();
+        if (allConveyors.Count > 0)
+            return IsDirectlyReachableCrossLayer(state, allConveyors, allConveyors[0].Layer, target);
+
+        // 历史测试布局不含输送线格时，回退至同层提升机井道口
+        var fallbackStarts = state.Graph.GetHoistAccessCoords(target.Layer);
+        var fallbackBlockers = state.Graph.FindMinBlockerChain(
+            fallbackStarts,
+            targetCoord,
+            state.BlockedLocationIds,
+            state.BlockedBufferIds);
+        return fallbackBlockers is { Count: 0 };
+    }
+
+    private static bool IsDirectlyReachableCrossLayer(
+        PlanningState state,
+        IReadOnlyList<GridCoord> conveyorStarts,
+        int conveyorLayer,
+        Location target)
+    {
+        var convHoists = state.Graph.GetHoistAccessCoords(conveyorLayer);
+        var targetHoists = state.Graph.GetHoistAccessCoords(target.Layer);
+        if (convHoists.Count == 0 || targetHoists.Count == 0)
+            return false;
+
+        var seg1Clear = false;
+        foreach (var hoist in convHoists)
+        {
+            var chain = state.Graph.FindMinBlockerChain(
+                conveyorStarts,
+                hoist,
+                state.BlockedLocationIds,
+                state.BlockedBufferIds);
+            if (chain is { Count: 0 })
+            {
+                seg1Clear = true;
+                break;
+            }
+        }
+
+        if (!seg1Clear)
+            return false;
+
+        var seg2 = state.Graph.FindMinBlockerChain(
+            targetHoists,
+            ToCoord(target),
+            state.BlockedLocationIds,
+            state.BlockedBufferIds);
+        return seg2 is { Count: 0 };
+    }
+
+    private static void PlanForConveyorAndLocation(
+        PlanningState state,
+        GridCoord? conveyorCoord,
+        Location target,
+        List<ClearanceStepPlan> steps)
+    {
+        var targetCoord = ToCoord(target);
+        if (conveyorCoord is GridCoord conv)
+        {
+            if (conv.Layer == target.Layer)
+            {
+                var anchors = MergeAnchors([conv], state.Graph.GetHoistAccessCoords(target.Layer));
+                PlanSegmentOrThrow(
+                    state,
+                    [conv],
+                    anchors,
+                    targetCoord,
+                    target.Layer,
+                    target.Code,
+                    unreachablePrefix: "目标库位",
+                    excludedPathLocationIds: null,
+                    steps);
+                return;
+            }
+
+            PlanCrossLayerConveyorToTarget(state, [conv], conv.Layer, target, steps);
+            return;
+        }
+
+        var sameLayerConveyors = state.Graph.GetConveyorCoords(target.Layer);
+        if (sameLayerConveyors.Count > 0)
+        {
+            var anchors = MergeAnchors(sameLayerConveyors, state.Graph.GetHoistAccessCoords(target.Layer));
+            PlanSegmentOrThrow(
+                state,
+                sameLayerConveyors,
+                anchors,
+                targetCoord,
+                target.Layer,
+                target.Code,
+                unreachablePrefix: "目标库位",
+                excludedPathLocationIds: null,
+                steps);
+            return;
+        }
+
+        var allConveyors = state.Graph.GetAllConveyorCoords();
+        if (allConveyors.Count > 0)
+        {
+            PlanCrossLayerConveyorToTarget(state, allConveyors, allConveyors[0].Layer, target, steps);
+            return;
+        }
+
+        // 历史测试布局不含输送线格时，回退至同层提升机井道口
+        var fallbackStarts = state.Graph.GetHoistAccessCoords(target.Layer);
+        PlanSegmentOrThrow(
+            state,
+            fallbackStarts,
+            fallbackStarts,
+            targetCoord,
+            target.Layer,
+            target.Code,
+            unreachablePrefix: "目标库位",
+            excludedPathLocationIds: null,
+            steps);
+    }
+
+    private static void PlanCrossLayerConveyorToTarget(
+        PlanningState state,
+        IReadOnlyList<GridCoord> conveyorStarts,
+        int conveyorLayer,
+        Location target,
+        List<ClearanceStepPlan> steps)
+    {
+        var convHoists = state.Graph.GetHoistAccessCoords(conveyorLayer);
+        var targetHoists = state.Graph.GetHoistAccessCoords(target.Layer);
+        if (convHoists.Count == 0 || targetHoists.Count == 0)
+            throw new DomainException("跨层出入库缺少提升机井道口");
+
+        var bestHoist = convHoists[0];
+        var bestCount = int.MaxValue;
+        foreach (var hoist in convHoists)
+        {
+            var chain = state.Graph.FindMinBlockerChain(
+                conveyorStarts,
+                hoist,
+                state.BlockedLocationIds,
+                state.BlockedBufferIds);
+            if (chain is not null && chain.Count < bestCount)
+            {
+                bestCount = chain.Count;
+                bestHoist = hoist;
+            }
+        }
+
+        var convAnchors = MergeAnchors(conveyorStarts, convHoists);
+        var hoistCode = $"L{bestHoist.Layer}-R{bestHoist.Row}-C{bestHoist.Column}";
+        PlanSegmentOrThrow(
+            state,
+            conveyorStarts,
+            convAnchors,
+            bestHoist,
+            conveyorLayer,
+            hoistCode,
+            unreachablePrefix: "提升机井道口",
+            excludedPathLocationIds: null,
+            steps);
+
+        PlanSegmentOrThrow(
+            state,
+            targetHoists,
+            targetHoists,
+            ToCoord(target),
+            target.Layer,
+            target.Code,
+            unreachablePrefix: "目标库位",
+            excludedPathLocationIds: null,
+            steps);
+    }
+
+    private static IReadOnlyList<GridCoord> MergeAnchors(
+        IReadOnlyList<GridCoord> primary,
+        IReadOnlyList<GridCoord> secondary)
+    {
+        if (secondary.Count == 0)
+            return primary;
+        if (primary.Count == 0)
+            return secondary;
+
+        var merged = new List<GridCoord>(primary.Count + secondary.Count);
+        var seen = new HashSet<GridCoord>();
+        foreach (var coord in primary)
+        {
+            if (seen.Add(coord))
+                merged.Add(coord);
+        }
+
+        foreach (var coord in secondary)
+        {
+            if (seen.Add(coord))
+                merged.Add(coord);
+        }
+
+        return merged;
     }
 
     private static void PlanSegmentOrThrow(

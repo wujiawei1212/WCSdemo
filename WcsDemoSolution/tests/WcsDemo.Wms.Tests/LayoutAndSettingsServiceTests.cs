@@ -47,7 +47,10 @@ public sealed class LayoutAndSettingsServiceTests
             cells.Add(new LayoutCellDraft(layer, 2, 3, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West));
             cells.Add(new LayoutCellDraft(layer, 2, 4, GridCellKind.Location, GridDirection.North | GridDirection.South | GridDirection.West));
 
-            cells.Add(new LayoutCellDraft(layer, 3, 1, GridCellKind.Aisle, GridDirection.North | GridDirection.East));
+            cells.Add(new LayoutCellDraft(
+                layer, 3, 1,
+                layer == 1 ? GridCellKind.Conveyor : GridCellKind.Aisle,
+                GridDirection.North | GridDirection.East));
             cells.Add(new LayoutCellDraft(layer, 3, 2, GridCellKind.Aisle, GridDirection.North | GridDirection.East | GridDirection.West));
             cells.Add(new LayoutCellDraft(layer, 3, 3, includeRow3Buffers ? GridCellKind.Buffer : GridCellKind.Aisle, GridDirection.North | GridDirection.East | GridDirection.West));
             cells.Add(new LayoutCellDraft(layer, 3, 4, includeRow3Buffers ? GridCellKind.Buffer : GridCellKind.Aisle, GridDirection.North | GridDirection.West));
@@ -56,7 +59,7 @@ public sealed class LayoutAndSettingsServiceTests
         var devices = new List<LayoutDeviceDraft>
         {
             new("SHUTTLE-01", DeviceKind.Shuttle, 5101, 1, 2, 1, 85),
-            new("CONVEYOR-01", DeviceKind.Conveyor, 5201, 1, 1, 1, null),
+            new("CONVEYOR-01", DeviceKind.Conveyor, 5201, 3, 1, 1, null),
             new("LIFT-01", DeviceKind.Lift, 5301, 1, 1, 1, null),
             new("LIFT-02", DeviceKind.Lift, 5302, 1, 4, 1, null),
         };
@@ -81,8 +84,8 @@ public sealed class LayoutAndSettingsServiceTests
         Assert.Equal(24, published.Cells.Count);
         Assert.Equal(4, published.Devices.Count);
         Assert.Equal(2, published.ChargingStations.Count);
-        Assert.Contains(published.ChargingStations, s => s.Code == "CHG-L1" && s.Row == 1 && s.Column == 3);
-        Assert.Contains(published.ChargingStations, s => s.Code == "CHG-L2" && s.Row == 1 && s.Column == 3);
+        Assert.Contains(published.ChargingStations, s => s.Code == "CHG-L1-R1-C3" && s.Row == 1 && s.Column == 3);
+        Assert.Contains(published.ChargingStations, s => s.Code == "CHG-L2-R1-C3" && s.Row == 1 && s.Column == 3);
         Assert.Equal(4, published.Buffers.Count);
         Assert.Contains(published.Buffers, b => b.Code == "BUF-L1-R3-C3" && b.Capacity == 1);
 

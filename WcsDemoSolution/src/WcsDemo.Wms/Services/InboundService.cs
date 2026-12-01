@@ -167,7 +167,7 @@ public sealed class InboundService(
 
             foreach (var line in order.Lines)
             {
-                var targetLoc = await locationService.AllocateForInboundAsync(line.ItemId, chosenLocationIds, innerCt)
+                var targetLoc = await locationService.AllocateForInboundAsync(line.ItemId, chosenLocationIds, ct: innerCt)
                     ?? throw new DomainException($"入库单 {order.OrderNo} 可用空闲库位不足");
 
                 chosenLocationIds.Add(targetLoc.Id);
@@ -175,7 +175,10 @@ public sealed class InboundService(
             }
 
             var targetLocations = lineAllocations.Select(x => x.TargetLocation).ToList();
-            var plans = await reachability.PlanBatchForInboundOrOutboundAsync(targetLocations, chosenLocationIds, innerCt);
+            var plans = await reachability.PlanBatchForInboundOrOutboundAsync(
+                targetLocations,
+                chosenLocationIds,
+                cancellationToken: innerCt);
 
             var conveyorCode = await OrderServiceHelper.ResolveConveyorCodeAsync(layouts, innerCt);
 
