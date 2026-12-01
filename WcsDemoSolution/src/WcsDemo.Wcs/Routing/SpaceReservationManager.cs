@@ -3,8 +3,8 @@ using WcsDemo.Wcs.Topology;
 namespace WcsDemo.Wcs.Routing;
 
 /// <summary>
-/// 线程安全的内存空间预约管理器：管理 6 类空间资源、当前格 + 前方 2 格滑动窗口、
-/// 相向冲突禁止与提升机跨层原子预留。
+/// 线程安全的内存空间预约管理器：管理 7 类空间资源（含精确多充电桩与输送线口独占锁）、
+/// 当前格 + 前方 2 格滑动窗口、相向冲突禁止与提升机跨层原子预留。
 /// </summary>
 public sealed class SpaceReservationManager
 {
@@ -61,12 +61,7 @@ public sealed class SpaceReservationManager
                     : (i > 0 ? WcsGridTopology.GetDirection(remainingPath[i - 1], coord) : StepDirection.None);
 
                 // 充电桩若正在被他车充电占用，其他车不可进入该格
-                var stationKey = new ReservationResourceKey(
-                    ReservationResourceType.ChargingStation,
-                    coord.Layer,
-                    coord.Row,
-                    coord.Column,
-                    null);
+                var stationKey = ReservationResourceKey.ChargingStation(coord);
                 if (_reservations.TryGetValue(stationKey, out var stationHolder)
                     && !string.Equals(stationHolder.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
                 {
@@ -323,46 +318,49 @@ public sealed class SpaceReservationManager
         }
     }
 
-    public bool TryAcquireChargingStation(string shuttleId, long? taskId, GridCoord stationCoord, out string? conflictResourceKey)
+    /// <summary>按精确充电桩坐标 (Layer, Row, Column) 获取独占预约。</summary>
+    public bool TryAcquireChargingStation(string deviceId, long? taskId, GridCoord stationCoord, out string? conflictKey)
     {
-        conflictResourceKey = null;
-        var key = new ReservationResourceKey(
-            ReservationResourceType.ChargingStation,
-            stationCoord.Layer,
-            stationCoord.Row,
-            stationCoord.Column,
-            null);
+        conflictKey = null;
+        var key = ReservationResourceKey.ChargingStation(stationCoord);
 
         lock (_gate)
         {
-            // 按 Layer 唯一索引查找充电桩占用
-            var existing = _reservations.Values.FirstOrDefault(e =>
-                e.Resource.Type == ReservationResourceType.ChargingStation
-                && e.Resource.Layer == stationCoord.Layer);
-
-            if (existing is not null && !string.Equals(existing.DeviceId, shuttleId, StringComparison.OrdinalIgnoreCase))
+            if (_reservations.TryGetValue(key, out var existing)
+                && !string.Equals(existing.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
             {
-                conflictResourceKey = existing.Resource.ToKeyString();
+                conflictKey = key.ToKeyString();
                 return false;
             }
 
-            if (existing is not null)
-                _reservations.Remove(existing.Resource);
-
             _reservations[key] = new ReservationEntry(
-                key, shuttleId, taskId, ReservationKind.Exclusive, StepDirection.None, _timeProvider.GetUtcNow());
+                key, deviceId, taskId, ReservationKind.Exclusive, StepDirection.None, _timeProvider.GetUtcNow());
             return true;
         }
     }
 
-    public void ReleaseChargingStation(string shuttleId, int layer)
+    /// <summary>释放指定设备在精确充电桩坐标上的独占预约。</summary>
+    public void ReleaseChargingStation(string deviceId, GridCoord stationCoord)
+    {
+        var key = ReservationResourceKey.ChargingStation(stationCoord);
+        lock (_gate)
+        {
+            if (_reservations.TryGetValue(key, out var entry)
+                && string.Equals(entry.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
+            {
+                _reservations.Remove(key);
+            }
+        }
+    }
+
+    /// <summary>释放指定设备持有的全部充电桩独占预约。</summary>
+    public void ReleaseChargingStationsForDevice(string deviceId)
     {
         lock (_gate)
         {
             var keys = _reservations.Values
                 .Where(e => e.Resource.Type == ReservationResourceType.ChargingStation
-                    && e.Resource.Layer == layer
-                    && string.Equals(e.DeviceId, shuttleId, StringComparison.OrdinalIgnoreCase))
+                    && string.Equals(e.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
                 .Select(e => e.Resource)
                 .ToList();
             foreach (var key in keys)
@@ -370,15 +368,109 @@ public sealed class SpaceReservationManager
         }
     }
 
-    public bool IsChargingStationOccupiedByOther(int layer, string excludeDeviceId)
+    /// <summary>检查精确充电桩坐标是否正被其他设备占用。</summary>
+    public bool IsChargingStationOccupiedByOther(GridCoord stationCoord, string excludeDeviceId)
     {
+        var key = ReservationResourceKey.ChargingStation(stationCoord);
         lock (_gate)
         {
-            return _reservations.Values.Any(e =>
-                e.Resource.Type == ReservationResourceType.ChargingStation
-                && e.Resource.Layer == layer
-                && !string.Equals(e.DeviceId, excludeDeviceId, StringComparison.OrdinalIgnoreCase));
+            return _reservations.TryGetValue(key, out var entry)
+                && !string.Equals(entry.DeviceId, excludeDeviceId, StringComparison.OrdinalIgnoreCase);
         }
+    }
+
+    /// <summary>获取指定输送线口的独占锁（同一任务可重入，不同任务互斥）。</summary>
+    public bool TryAcquireConveyorPort(string conveyorId, string ownerDeviceId, long taskId, out string? conflictKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(conveyorId);
+        conflictKey = null;
+        var key = ReservationResourceKey.ConveyorPort(conveyorId);
+        var now = _timeProvider.GetUtcNow();
+
+        lock (_gate)
+        {
+            if (_reservations.TryGetValue(key, out var existing))
+            {
+                if (existing.TaskId == taskId)
+                {
+                    _reservations[key] = existing with
+                    {
+                        DeviceId = ownerDeviceId,
+                        AcquiredAt = now,
+                    };
+                    return true;
+                }
+
+                conflictKey = key.ToKeyString();
+                return false;
+            }
+
+            _reservations[key] = new ReservationEntry(
+                key, ownerDeviceId, taskId, ReservationKind.Exclusive, StepDirection.None, now);
+            return true;
+        }
+    }
+
+    /// <summary>释放指定输送线口独占锁；指定 expectedTaskId 时仅归属匹配才释放。</summary>
+    public void ReleaseConveyorPort(string conveyorId, long? expectedTaskId = null)
+    {
+        if (string.IsNullOrWhiteSpace(conveyorId))
+            return;
+
+        var key = ReservationResourceKey.ConveyorPort(conveyorId);
+        lock (_gate)
+        {
+            if (!_reservations.TryGetValue(key, out var entry))
+                return;
+
+            if (expectedTaskId.HasValue && entry.TaskId != expectedTaskId.Value)
+                return;
+
+            _reservations.Remove(key);
+        }
+    }
+
+    /// <summary>检查指定输送线口是否正被占用（可排除指定任务本身）。</summary>
+    public bool IsConveyorPortOccupied(string conveyorId, long? excludeTaskId = null)
+    {
+        if (string.IsNullOrWhiteSpace(conveyorId))
+            return false;
+
+        var key = ReservationResourceKey.ConveyorPort(conveyorId);
+        lock (_gate)
+        {
+            if (!_reservations.TryGetValue(key, out var entry))
+                return false;
+
+            if (excludeTaskId.HasValue && entry.TaskId == excludeTaskId.Value)
+                return false;
+
+            return true;
+        }
+    }
+
+    /// <summary>获取当前被占用的输送线接驳格坐标集合（可排除指定任务自身占用的输送线口）。</summary>
+    public HashSet<GridCoord> GetOccupiedConveyorCoords(WcsGridTopology topology, long? excludeTaskId = null)
+    {
+        ArgumentNullException.ThrowIfNull(topology);
+        var result = new HashSet<GridCoord>();
+        lock (_gate)
+        {
+            foreach (var entry in _reservations.Values)
+            {
+                if (entry.Resource.Type != ReservationResourceType.ConveyorPort)
+                    continue;
+                if (excludeTaskId.HasValue && entry.TaskId == excludeTaskId.Value)
+                    continue;
+                if (!string.IsNullOrWhiteSpace(entry.Resource.HoistId)
+                    && topology.TryGetConveyorCoord(entry.Resource.HoistId, out var coord))
+                {
+                    result.Add(coord);
+                }
+            }
+        }
+
+        return result;
     }
 
     public HashSet<GridCoord> GetOccupiedChargingStationCoords(string excludeDeviceId)

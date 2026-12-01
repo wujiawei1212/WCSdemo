@@ -332,8 +332,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                     var onNonChargeTask = _activeTasks.Values.Any(c =>
                         c.TaskType != TransferTaskType.Charge
                         && string.Equals(c.AssignedShuttleId, runtime.DeviceId, StringComparison.OrdinalIgnoreCase));
-                    var station = topology?.GetChargingStation(coord.Layer);
-                    var atStation = station is not null && station.Row == coord.Row && station.Column == coord.Column;
+                    var atStation = topology?.IsChargingStation(coord) == true;
 
                     if (!onNonChargeTask
                         && atStation
@@ -343,10 +342,10 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                         _reservations.TryAcquireChargingStation(runtime.DeviceId, null, coord, out _);
                     }
                     else if (runtime.ChargingState == DeviceChargingState.NotCharging
-                             && station is not null
+                             && topology is not null
                              && !atStation)
                     {
-                        _reservations.ReleaseChargingStation(runtime.DeviceId, coord.Layer);
+                        _reservations.ReleaseChargingStationsForDevice(runtime.DeviceId);
                     }
                 }
                 else
@@ -1223,9 +1222,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
                 if (task.Type == TransferTaskType.LeaveCharger)
                 {
-                    var st = _stateStore.TryGet(shuttleId);
-                    if (st?.Position is GridCoord pos)
-                        _reservations.ReleaseChargingStation(shuttleId, pos.Layer);
+                    _reservations.ReleaseChargingStationsForDevice(shuttleId);
                 }
 
                 task.Start();
@@ -1268,13 +1265,25 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             .Select(t => t.OrderNo!)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        var reservedChargeTargetCoords = new HashSet<GridCoord>();
+        foreach (var task in queuedAndExec)
+        {
+            if (task.Status is TransferTaskStatus.Queued or TransferTaskStatus.Executing
+                && task.Type == TransferTaskType.Charge
+                && !string.IsNullOrWhiteSpace(task.TargetCode)
+                && topology.TryResolveCode(task.TargetCode, out var targetCoord))
+            {
+                reservedChargeTargetCoords.Add(targetCoord);
+            }
+        }
+
         var busyShuttles = _activeTasks.Values
             .Select(c => c.AssignedShuttleId)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var (globalPolicy, perDevice) = await LoadPoliciesAsync(scope.ServiceProvider, ct);
         var actions = _batteryScheduler.EvaluateShuttles(
-            topology, globalPolicy, perDevice, busyShuttles, activeChargeShuttles);
+            topology, globalPolicy, perDevice, busyShuttles, activeChargeShuttles, reservedChargeTargetCoords);
 
         var createdAnyTask = false;
         var utcNow = _timeProvider.GetUtcNow().UtcDateTime;

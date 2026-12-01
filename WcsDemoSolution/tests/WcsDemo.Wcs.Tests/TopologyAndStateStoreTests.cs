@@ -84,6 +84,73 @@ public sealed class TopologyAndStateStoreTests
     }
 
     [Fact]
+    public void Build_SupportsMultipleChargingStationsConveyorsAndFromCoordStandby()
+    {
+        var warehouse = new Warehouse("多桩与输送线测试仓", 3, 5, 1);
+        var version = new LayoutVersion(1, 1, "{}");
+        var cells = new List<GridCell>
+        {
+            new(1, 1, 1, 1, GridCellKind.Buffer, GridDirection.East | GridDirection.South),
+            new(1, 1, 1, 2, GridCellKind.ChargingStation, GridDirection.East | GridDirection.South | GridDirection.West),
+            new(1, 1, 1, 3, GridCellKind.Aisle, GridDirection.East | GridDirection.South | GridDirection.West),
+            new(1, 1, 1, 4, GridCellKind.ChargingStation, GridDirection.East | GridDirection.South | GridDirection.West),
+            new(1, 1, 1, 5, GridCellKind.Buffer, GridDirection.South | GridDirection.West),
+
+            new(1, 1, 2, 1, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South),
+            new(1, 1, 2, 2, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West),
+            new(1, 1, 2, 3, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West),
+            new(1, 1, 2, 4, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West),
+            new(1, 1, 2, 5, GridCellKind.Location, GridDirection.North | GridDirection.South | GridDirection.West),
+
+            new(1, 1, 3, 1, GridCellKind.Conveyor, GridDirection.North | GridDirection.East),
+            new(1, 1, 3, 2, GridCellKind.Aisle, GridDirection.North | GridDirection.East | GridDirection.West),
+            new(1, 1, 3, 3, GridCellKind.Aisle, GridDirection.North | GridDirection.East | GridDirection.West),
+            new(1, 1, 3, 4, GridCellKind.Aisle, GridDirection.North | GridDirection.East | GridDirection.West),
+            new(1, 1, 3, 5, GridCellKind.Conveyor, GridDirection.North | GridDirection.West),
+        };
+
+        var devices = new List<DeviceInstance>
+        {
+            new(1, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 3, 1, 1),
+            new(1, "CONVEYOR-02", DeviceKind.Conveyor, 5202, 3, 5, 1),
+        };
+        var stations = new List<ChargingStation>
+        {
+            new(1, "CHG-L1-A", 1, 1, 2),
+            new(1, "CHG-L1-B", 1, 1, 4),
+        };
+        var buffers = new List<BufferPosition>
+        {
+            new(1, "BUF-R1C1-L01", 1, 1, 1, 1),
+            new(1, "BUF-R1C5-L01", 1, 1, 5, 1),
+        };
+
+        var topology = WcsGridTopology.Build(warehouse, version, cells, devices, stations, buffers);
+
+        var layer1Stations = topology.GetChargingStations(1);
+        Assert.Equal(2, layer1Stations.Count);
+        Assert.Equal("CHG-L1-A", topology.TryGetChargingStationAt(new GridCoord(1, 1, 2))?.Code);
+        Assert.Equal("CHG-L1-B", topology.TryGetChargingStationAt(new GridCoord(1, 1, 4))?.Code);
+        Assert.Null(topology.TryGetChargingStationAt(new GridCoord(1, 1, 3)));
+        Assert.True(topology.IsChargingStation(new GridCoord(1, 1, 2)));
+        Assert.True(topology.IsChargingStation(new GridCoord(1, 1, 4)));
+        Assert.False(topology.IsChargingStation(new GridCoord(1, 1, 3)));
+
+        Assert.True(topology.TryGetConveyorCoord("conveyor-01", out var conv1Coord));
+        Assert.Equal(new GridCoord(1, 3, 1), conv1Coord);
+        Assert.True(topology.TryResolveCode("conveyor-02", out var conv2Coord));
+        Assert.Equal(new GridCoord(1, 3, 5), conv2Coord);
+        Assert.Equal("CONVEYOR-01", topology.TryGetConveyorAt(new GridCoord(1, 3, 1))?.DeviceId);
+        Assert.Null(topology.TryGetConveyorAt(new GridCoord(1, 1, 1)));
+
+        var standbyNearB = topology.FindStandbyCells(1, new GridCoord(1, 1, 4));
+        Assert.Equal(new GridCoord(1, 1, 5), standbyNearB[0]);
+        Assert.Equal(new GridCoord(1, 1, 1), standbyNearB[1]);
+        Assert.DoesNotContain(new GridCoord(1, 3, 1), standbyNearB);
+        Assert.DoesNotContain(new GridCoord(1, 3, 5), standbyNearB);
+    }
+
+    [Fact]
     public void DeviceStateStore_TracksReportsAndDrainsDirtySnapshots()
     {
         var topology = CreateSampleTopology();

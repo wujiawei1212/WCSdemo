@@ -73,10 +73,13 @@ public sealed class BatteryChargeScheduler
         ChargingPolicy globalPolicy,
         IReadOnlyDictionary<string, ChargingPolicy> perDevicePolicies,
         IReadOnlySet<string> busyShuttleIds,
-        IReadOnlySet<string> activeChargeShuttleIds)
+        IReadOnlySet<string> activeChargeShuttleIds,
+        IReadOnlySet<GridCoord>? reservedChargeTargetCoords = null)
     {
         ArgumentNullException.ThrowIfNull(topology);
         var actions = new List<BatteryAction>();
+        var claimedStationsThisTick = new HashSet<GridCoord>();
+        var claimedStandbyThisTick = new HashSet<GridCoord>();
 
         foreach (var shuttle in topology.GetShuttles())
         {
@@ -91,21 +94,22 @@ public sealed class BatteryChargeScheduler
                 continue;
 
             var pos = state.Position.Value;
-            var station = topology.GetChargingStation(pos.Layer);
-            var atStation = station is not null && station.Row == pos.Row && station.Column == pos.Column;
+            var currentStation = topology.TryGetChargingStationAt(pos);
+            var atStation = currentStation is not null;
             var policy = ResolvePolicy(shuttle.DeviceId, globalPolicy, perDevicePolicies);
             var priority = ToTaskPriority(policy.ChargeTaskPriority);
 
-            // 1. 停靠在充电桩且已充满 -> 生成离桩移动任务至待命格
+            // 1. 停靠在充电桩且已充满 -> 生成离桩移动任务至距离当前桩最近的待命格
             if (atStation && state.State == DeviceRunState.Idle && state.ChargingState == DeviceChargingState.FullyCharged)
             {
-                var standbyCoord = SelectAvailableStandbyCoord(topology, pos.Layer, shuttle.DeviceId);
+                var standbyCoord = SelectAvailableStandbyCoord(topology, pos, shuttle.DeviceId, claimedStandbyThisTick);
                 if (standbyCoord.HasValue)
                 {
+                    claimedStandbyThisTick.Add(standbyCoord.Value);
                     var standbyCode = WcsGridTopology.FormatLocationCode(
                         standbyCoord.Value.Row, standbyCoord.Value.Column, standbyCoord.Value.Layer);
                     actions.Add(new CreateLeaveChargerTaskAction(
-                        shuttle.DeviceId, priority, station!.Code, standbyCode));
+                        shuttle.DeviceId, priority, currentStation!.Code, standbyCode));
                 }
                 else
                 {
@@ -115,29 +119,72 @@ public sealed class BatteryChargeScheduler
                 continue;
             }
 
-            // 2. 空闲且不在充电桩上且电量低于阈值 -> 自动生成 Charge 任务
+            // 2. 空闲且不在充电桩上且电量低于阈值 -> 选择同层最近且未被占用/预约的空闲充电桩
             if (!atStation
                 && state.State == DeviceRunState.Idle
                 && state.BatteryLevel is double level
-                && level < policy.LowBatteryThreshold
-                && station is not null
-                && !_reservations.IsChargingStationOccupiedByOther(pos.Layer, shuttle.DeviceId))
+                && level < policy.LowBatteryThreshold)
             {
-                var sourceCode = WcsGridTopology.FormatLocationCode(pos.Row, pos.Column, pos.Layer);
-                actions.Add(new CreateChargeTaskAction(
-                    shuttle.DeviceId, priority, sourceCode, station.Code));
+                var targetStation = SelectAvailableChargingStation(
+                    topology, pos, shuttle.DeviceId, reservedChargeTargetCoords, claimedStationsThisTick);
+                if (targetStation is not null)
+                {
+                    var targetCoord = new GridCoord(targetStation.Layer, targetStation.Row, targetStation.Column);
+                    claimedStationsThisTick.Add(targetCoord);
+                    var sourceCode = WcsGridTopology.FormatLocationCode(pos.Row, pos.Column, pos.Layer);
+                    actions.Add(new CreateChargeTaskAction(
+                        shuttle.DeviceId, priority, sourceCode, targetStation.Code));
+                }
             }
         }
 
         return actions;
     }
 
-    private GridCoord? SelectAvailableStandbyCoord(WcsGridTopology topology, int layer, string shuttleId)
+    private ChargingStation? SelectAvailableChargingStation(
+        WcsGridTopology topology,
+        GridCoord shuttlePos,
+        string shuttleId,
+        IReadOnlySet<GridCoord>? reservedChargeTargetCoords,
+        HashSet<GridCoord> claimedStationsThisTick)
+    {
+        ChargingStation? best = null;
+        var bestDistance = int.MaxValue;
+
+        foreach (var station in topology.GetChargingStations(shuttlePos.Layer))
+        {
+            var coord = new GridCoord(station.Layer, station.Row, station.Column);
+            if (_reservations.IsChargingStationOccupiedByOther(coord, shuttleId))
+                continue;
+            if (reservedChargeTargetCoords is not null && reservedChargeTargetCoords.Contains(coord))
+                continue;
+            if (claimedStationsThisTick.Contains(coord))
+                continue;
+
+            var distance = Math.Abs(coord.Row - shuttlePos.Row) + Math.Abs(coord.Column - shuttlePos.Column);
+            if (best is null
+                || distance < bestDistance
+                || (distance == bestDistance
+                    && string.Compare(station.Code, best.Code, StringComparison.Ordinal) < 0))
+            {
+                best = station;
+                bestDistance = distance;
+            }
+        }
+
+        return best;
+    }
+
+    private GridCoord? SelectAvailableStandbyCoord(
+        WcsGridTopology topology,
+        GridCoord fromCoord,
+        string shuttleId,
+        HashSet<GridCoord> claimedStandbyThisTick)
     {
         var occupiedByOthers = _reservations.GetOccupiedCellsByOthers(shuttleId);
-        foreach (var candidate in topology.FindStandbyCells(layer))
+        foreach (var candidate in topology.FindStandbyCells(fromCoord.Layer, fromCoord))
         {
-            if (!occupiedByOthers.Contains(candidate))
+            if (!occupiedByOthers.Contains(candidate) && !claimedStandbyThisTick.Contains(candidate))
                 return candidate;
         }
         return null;

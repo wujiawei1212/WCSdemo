@@ -38,7 +38,10 @@ public sealed partial class WcsGridTopology
     private readonly Dictionary<string, GridCoord> _codeToCoord;
     private readonly Dictionary<(string HoistId, int Layer), GridCoord> _hoistAccessByHoistLayer;
     private readonly Dictionary<GridCoord, string> _coordToHoistId;
-    private readonly Dictionary<int, ChargingStation> _chargingStationByLayer;
+    private readonly Dictionary<int, List<ChargingStation>> _chargingStationsByLayer;
+    private readonly Dictionary<GridCoord, ChargingStation> _chargingStationByCoord;
+    private readonly Dictionary<string, GridCoord> _conveyorIdToCoord;
+    private readonly Dictionary<GridCoord, DeviceInstance> _coordToConveyor;
     private readonly Dictionary<int, List<BufferPosition>> _buffersByLayer;
     private readonly IReadOnlyList<DeviceInstance> _devices;
 
@@ -52,7 +55,10 @@ public sealed partial class WcsGridTopology
         Dictionary<string, GridCoord> codeToCoord,
         Dictionary<(string HoistId, int Layer), GridCoord> hoistAccessByHoistLayer,
         Dictionary<GridCoord, string> coordToHoistId,
-        Dictionary<int, ChargingStation> chargingStationByLayer,
+        Dictionary<int, List<ChargingStation>> chargingStationsByLayer,
+        Dictionary<GridCoord, ChargingStation> chargingStationByCoord,
+        Dictionary<string, GridCoord> conveyorIdToCoord,
+        Dictionary<GridCoord, DeviceInstance> coordToConveyor,
         Dictionary<int, List<BufferPosition>> buffersByLayer,
         IReadOnlyList<DeviceInstance> devices)
     {
@@ -65,7 +71,10 @@ public sealed partial class WcsGridTopology
         _codeToCoord = codeToCoord;
         _hoistAccessByHoistLayer = hoistAccessByHoistLayer;
         _coordToHoistId = coordToHoistId;
-        _chargingStationByLayer = chargingStationByLayer;
+        _chargingStationsByLayer = chargingStationsByLayer;
+        _chargingStationByCoord = chargingStationByCoord;
+        _conveyorIdToCoord = conveyorIdToCoord;
+        _coordToConveyor = coordToConveyor;
         _buffersByLayer = buffersByLayer;
         _devices = devices;
     }
@@ -107,24 +116,60 @@ public sealed partial class WcsGridTopology
                 codeMap[FormatLocationCode(cell.Row, cell.Column, cell.Layer)] = new GridCoord(cell.Layer, cell.Row, cell.Column);
         }
 
-        var stationByLayer = new Dictionary<int, ChargingStation>();
-        foreach (var station in stationList)
+        var stationsByLayer = new Dictionary<int, List<ChargingStation>>();
+        var stationByCoord = new Dictionary<GridCoord, ChargingStation>();
+        foreach (var station in stationList
+            .OrderBy(s => s.Layer)
+            .ThenBy(s => s.Row)
+            .ThenBy(s => s.Column)
+            .ThenBy(s => s.Code, StringComparer.Ordinal))
         {
             var coord = new GridCoord(station.Layer, station.Row, station.Column);
-            stationByLayer[station.Layer] = station;
+            if (!stationByCoord.TryAdd(coord, station))
+                continue;
+
+            if (!stationsByLayer.TryGetValue(station.Layer, out var list))
+            {
+                list = [];
+                stationsByLayer[station.Layer] = list;
+            }
+            list.Add(station);
             codeMap[station.Code] = coord;
         }
 
-        // 若未单独提供 ChargingStations 记录，则从 GridCell 兜底构建
-        foreach (var cell in cellMap.Values.Where(c => c.Kind == GridCellKind.ChargingStation))
+        // 若未单独提供全部 ChargingStations 记录，则从 GridCell 兜底补齐同层各充电桩
+        foreach (var cell in cellMap.Values
+            .Where(c => c.Kind == GridCellKind.ChargingStation)
+            .OrderBy(c => c.Layer)
+            .ThenBy(c => c.Row)
+            .ThenBy(c => c.Column))
         {
-            if (!stationByLayer.ContainsKey(cell.Layer))
+            var coord = new GridCoord(cell.Layer, cell.Row, cell.Column);
+            if (!stationByCoord.ContainsKey(coord))
             {
-                var fallbackCode = $"CHG-L{cell.Layer:D2}";
+                var fallbackCode = $"CHG-L{cell.Layer}-R{cell.Row}-C{cell.Column}";
                 var fallback = new ChargingStation(version.Id, fallbackCode, cell.Layer, cell.Row, cell.Column);
-                stationByLayer[cell.Layer] = fallback;
-                codeMap[fallbackCode] = new GridCoord(cell.Layer, cell.Row, cell.Column);
+                stationByCoord[coord] = fallback;
+                if (!stationsByLayer.TryGetValue(cell.Layer, out var list))
+                {
+                    list = [];
+                    stationsByLayer[cell.Layer] = list;
+                }
+                list.Add(fallback);
+                codeMap[fallbackCode] = coord;
             }
+        }
+
+        foreach (var list in stationsByLayer.Values)
+        {
+            list.Sort((a, b) =>
+            {
+                var rowCmp = a.Row.CompareTo(b.Row);
+                if (rowCmp != 0) return rowCmp;
+                var colCmp = a.Column.CompareTo(b.Column);
+                if (colCmp != 0) return colCmp;
+                return string.Compare(a.Code, b.Code, StringComparison.Ordinal);
+            });
         }
 
         var buffersByLayer = new Dictionary<int, List<BufferPosition>>();
@@ -138,6 +183,19 @@ public sealed partial class WcsGridTopology
                 buffersByLayer[buffer.Layer] = list;
             }
             list.Add(buffer);
+        }
+
+        var conveyorIdToCoord = new Dictionary<string, GridCoord>(StringComparer.OrdinalIgnoreCase);
+        var coordToConveyor = new Dictionary<GridCoord, DeviceInstance>();
+        foreach (var conveyor in deviceList.Where(d => d.Kind == DeviceKind.Conveyor))
+        {
+            var coord = new GridCoord(conveyor.Layer, conveyor.Row, conveyor.Column);
+            if (!cellMap.ContainsKey(coord))
+                continue;
+
+            conveyorIdToCoord[conveyor.DeviceId] = coord;
+            coordToConveyor[coord] = conveyor;
+            codeMap[conveyor.DeviceId] = coord;
         }
 
         var hoistAccessMap = new Dictionary<(string HoistId, int Layer), GridCoord>();
@@ -166,7 +224,10 @@ public sealed partial class WcsGridTopology
             codeMap,
             hoistAccessMap,
             coordToHoistId,
-            stationByLayer,
+            stationsByLayer,
+            stationByCoord,
+            conveyorIdToCoord,
+            coordToConveyor,
             buffersByLayer,
             deviceList);
     }
@@ -259,8 +320,28 @@ public sealed partial class WcsGridTopology
     public IReadOnlyList<string> GetHoistIds() =>
         _devices.Where(d => d.Kind == DeviceKind.Lift).Select(d => d.DeviceId).ToArray();
 
-    public ChargingStation? GetChargingStation(int layer) =>
-        _chargingStationByLayer.TryGetValue(layer, out var station) ? station : null;
+    public IReadOnlyList<ChargingStation> GetChargingStations(int layer) =>
+        _chargingStationsByLayer.TryGetValue(layer, out var stations) ? stations : [];
+
+    public ChargingStation? TryGetChargingStationAt(GridCoord coord) =>
+        _chargingStationByCoord.TryGetValue(coord, out var station) ? station : null;
+
+    public bool IsChargingStation(GridCoord coord) =>
+        _chargingStationByCoord.ContainsKey(coord);
+
+    public bool TryGetConveyorCoord(string deviceId, out GridCoord coord)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+        {
+            coord = default;
+            return false;
+        }
+
+        return _conveyorIdToCoord.TryGetValue(deviceId.Trim(), out coord);
+    }
+
+    public DeviceInstance? TryGetConveyorAt(GridCoord coord) =>
+        _coordToConveyor.TryGetValue(coord, out var conveyor) ? conveyor : null;
 
     public IReadOnlyList<BufferPosition> GetBuffersOnLayer(int layer) =>
         _buffersByLayer.TryGetValue(layer, out var list) ? list : [];
@@ -276,13 +357,17 @@ public sealed partial class WcsGridTopology
     public IReadOnlyList<DeviceInstance> GetConveyors() =>
         _devices.Where(d => d.Kind == DeviceKind.Conveyor).ToArray();
 
-    /// <summary>选择本层适合充电完成后离桩停靠的待命格（优先缓冲位，其次过道格）。</summary>
-    public IReadOnlyList<GridCoord> FindStandbyCells(int layer)
+    /// <summary>选择本层适合充电完成后离桩停靠的待命格（优先缓冲位，其次过道格；可按参考坐标由近及远排序）。</summary>
+    public IReadOnlyList<GridCoord> FindStandbyCells(int layer, GridCoord? fromCoord = null)
     {
-        var station = GetChargingStation(layer);
-        var stationCoord = station is null
-            ? (GridCoord?)null
-            : new GridCoord(station.Layer, station.Row, station.Column);
+        var anchorCoord = fromCoord;
+        if (anchorCoord is null
+            && _chargingStationsByLayer.TryGetValue(layer, out var stations)
+            && stations.Count > 0)
+        {
+            var first = stations[0];
+            anchorCoord = new GridCoord(first.Layer, first.Row, first.Column);
+        }
 
         var layerCells = _cells.Values.Where(c => c.Layer == layer).ToList();
 
@@ -294,9 +379,9 @@ public sealed partial class WcsGridTopology
             .Where(c => c.Kind == GridCellKind.Aisle)
             .Select(c => new GridCoord(c.Layer, c.Row, c.Column));
 
-        int Distance(GridCoord c) => stationCoord is null
+        int Distance(GridCoord c) => anchorCoord is null
             ? 0
-            : Math.Abs(c.Row - stationCoord.Value.Row) + Math.Abs(c.Column - stationCoord.Value.Column);
+            : Math.Abs(c.Row - anchorCoord.Value.Row) + Math.Abs(c.Column - anchorCoord.Value.Column);
 
         return buffers
             .OrderBy(Distance)
