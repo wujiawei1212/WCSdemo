@@ -169,6 +169,52 @@ describe('WarehouseKonvaRenderer', () => {
     renderer.destroy()
   })
 
+  it('monitor 模式下设备 mousedown 不阻断冒泡以允许从设备节点起手拖拽平移', () => {
+    const renderer = new WarehouseKonvaRenderer(host, 800, 600, {
+      onSelectDevice: vi.fn(),
+      onMoveDevice: vi.fn(),
+    })
+    renderer.render(createBaseState({ mode: 'monitor' }))
+
+    const deviceLayer = renderer.getStage().getLayers()[2]
+    const deviceGroup = deviceLayer.getChildren()[0] as Konva.Group
+
+    const nativeDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    const stopPropagationSpy = vi.spyOn(nativeDown, 'stopPropagation')
+    const konvaEvt = { evt: nativeDown, cancelBubble: false }
+
+    deviceGroup.fire('mousedown', konvaEvt)
+    expect(stopPropagationSpy).not.toHaveBeenCalled()
+    expect(konvaEvt.cancelBubble).toBe(false)
+
+    renderer.destroy()
+  })
+
+  it('shouldSuppressClick 返回 true 时阻止设备 click 触发 onSelectDevice', () => {
+    const onSelectDevice = vi.fn()
+    let suppress = true
+    const renderer = new WarehouseKonvaRenderer(host, 800, 600, {
+      onSelectDevice,
+      onMoveDevice: vi.fn(),
+      shouldSuppressClick: () => suppress,
+    })
+    renderer.render(createBaseState({ mode: 'monitor' }))
+
+    const deviceLayer = renderer.getStage().getLayers()[2]
+    const deviceGroup = deviceLayer.getChildren()[0] as Konva.Group
+
+    const suppressedClick = new MouseEvent('click', { bubbles: true, cancelable: true })
+    deviceGroup.fire('click', { evt: suppressedClick })
+    expect(onSelectDevice).not.toHaveBeenCalled()
+
+    suppress = false
+    const allowedClick = new MouseEvent('click', { bubbles: true, cancelable: true })
+    deviceGroup.fire('click', { evt: allowedClick })
+    expect(onSelectDevice).toHaveBeenCalledWith('SHUTTLE-01')
+
+    renderer.destroy()
+  })
+
   it('拖拽设备到其他格触发 onMoveDevice；同格或越界拖拽不触发并回弹到格子中心', () => {
     const onMoveDevice = vi.fn()
     const renderer = new WarehouseKonvaRenderer(host, 800, 600, {

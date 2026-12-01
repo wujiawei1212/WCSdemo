@@ -6,6 +6,7 @@ export const GRID_PADDING = 44
 export const EDGE_HIT_THRESHOLD = 12
 export const MIN_SCALE = 0.35
 export const MAX_SCALE = 2.2
+export const PAN_DRAG_THRESHOLD_PX = 4
 
 export interface GridPoint {
   row: number
@@ -115,5 +116,28 @@ export function screenToWorld(
   return {
     x: (clientX - containerRect.left - viewport.offsetX) / viewport.scale,
     y: (clientY - containerRect.top - viewport.offsetY) / viewport.scale,
+  }
+}
+
+/** 围绕容器内某锚点坐标缩放，保持锚点对应的世界坐标不动。 */
+export function zoomViewportAroundPoint(
+  viewport: CanvasViewport,
+  targetScale: number,
+  anchorX: number,
+  anchorY: number,
+): CanvasViewport {
+  const clampedScale = Math.max(
+    MIN_SCALE,
+    Math.min(MAX_SCALE, Number(targetScale.toFixed(2))),
+  )
+  if (clampedScale === viewport.scale) {
+    return viewport
+  }
+  const worldX = (anchorX - viewport.offsetX) / viewport.scale
+  const worldY = (anchorY - viewport.offsetY) / viewport.scale
+  return {
+    scale: clampedScale,
+    offsetX: anchorX - worldX * clampedScale,
+    offsetY: anchorY - worldY * clampedScale,
   }
 }

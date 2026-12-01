@@ -23,6 +23,7 @@ const RESERVATION_STYLE: Record<
 export interface RendererCallbacks {
   onSelectDevice: (deviceId: string) => void
   onMoveDevice: (deviceId: string, row: number, column: number) => void
+  shouldSuppressClick?: () => boolean
 }
 
 /** 2D Konva 仓库画布渲染器（四图层：网格、监控叠加、设备、框选预览） */
@@ -575,6 +576,7 @@ export class WarehouseKonvaRenderer {
       )
 
       group.on('mousedown touchstart', (evt) => {
+        if (!canDrag) return
         evt.cancelBubble = true
         evt.evt?.stopPropagation?.()
       })
@@ -582,6 +584,7 @@ export class WarehouseKonvaRenderer {
       group.on('click tap', (evt) => {
         evt.cancelBubble = true
         evt.evt?.stopPropagation?.()
+        if (this.callbacks.shouldSuppressClick?.()) return
         this.callbacks.onSelectDevice(dev.deviceId)
       })
 

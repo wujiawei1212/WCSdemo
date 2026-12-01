@@ -2,11 +2,15 @@ import { describe, it, expect } from 'vitest'
 import {
   CELL_SIZE,
   GRID_PADDING,
+  MIN_SCALE,
+  MAX_SCALE,
+  PAN_DRAG_THRESHOLD_PX,
   cellRect,
   pixelToCell,
   pixelToEdge,
   computeFitViewport,
   screenToWorld,
+  zoomViewportAroundPoint,
 } from '@/components/warehouse-canvas/geometry'
 import { GRID_DIR } from '@/utils/connectivityCodec'
 
@@ -61,5 +65,40 @@ describe('warehouse-canvas 几何坐标与命中计算', () => {
       { scale: 2, offsetX: 20, offsetY: 10 },
     )
     expect(world).toEqual({ x: 90, y: 75 })
+  })
+
+  it('PAN_DRAG_THRESHOLD_PX 应不小于 3 像素以避免点击抖动误判拖拽', () => {
+    expect(PAN_DRAG_THRESHOLD_PX).toBeGreaterThanOrEqual(3)
+    expect(PAN_DRAG_THRESHOLD_PX).toBe(4)
+  })
+
+  it('zoomViewportAroundPoint 围绕锚点缩放时保持锚点世界坐标不变并钳位缩放范围', () => {
+    const initial = { scale: 1, offsetX: 40, offsetY: 30 }
+    const anchorX = 240
+    const anchorY = 180
+    const worldBefore = screenToWorld(anchorX, anchorY, { left: 0, top: 0 }, initial)
+
+    const zoomedIn = zoomViewportAroundPoint(initial, 1.5, anchorX, anchorY)
+    expect(zoomedIn.scale).toBe(1.5)
+    const worldAfter = screenToWorld(anchorX, anchorY, { left: 0, top: 0 }, zoomedIn)
+    expect(worldAfter.x).toBeCloseTo(worldBefore.x, 6)
+    expect(worldAfter.y).toBeCloseTo(worldBefore.y, 6)
+
+    // 超出上下界时钳位至 [MIN_SCALE, MAX_SCALE]
+    const clampedMax = zoomViewportAroundPoint(initial, MAX_SCALE + 5, anchorX, anchorY)
+    expect(clampedMax.scale).toBe(MAX_SCALE)
+    const worldAtMax = screenToWorld(anchorX, anchorY, { left: 0, top: 0 }, clampedMax)
+    expect(worldAtMax.x).toBeCloseTo(worldBefore.x, 6)
+    expect(worldAtMax.y).toBeCloseTo(worldBefore.y, 6)
+
+    const clampedMin = zoomViewportAroundPoint(initial, 0.01, anchorX, anchorY)
+    expect(clampedMin.scale).toBe(MIN_SCALE)
+    const worldAtMin = screenToWorld(anchorX, anchorY, { left: 0, top: 0 }, clampedMin)
+    expect(worldAtMin.x).toBeCloseTo(worldBefore.x, 6)
+    expect(worldAtMin.y).toBeCloseTo(worldBefore.y, 6)
+
+    // 目标缩放与当前一致时直接原样返回视口
+    const unchanged = zoomViewportAroundPoint(initial, 1, anchorX, anchorY)
+    expect(unchanged).toBe(initial)
   })
 })
