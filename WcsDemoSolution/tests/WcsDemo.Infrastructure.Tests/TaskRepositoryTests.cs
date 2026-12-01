@@ -83,12 +83,17 @@ public class TaskRepositoryTests
     public async Task TaskSteps_ListByTask_OrdersBySegment()
     {
         using var db = TestDbContexts.InMemory();
-        var repository = new TaskStepRepository(db);
-        await repository.AddAsync(new TaskStep(1, "SHUTTLE-01", "MoveTo", "{}", 2, null, null, null, null, null, null, null));
-        await repository.AddAsync(new TaskStep(1, "SHUTTLE-01", "MoveTo", "{}", 1, null, null, null, null, null, null, null));
+        var taskRepo = new TransferTaskRepository(db);
+        var parent = new TransferTask("TASK-STEPS-1", TransferTaskType.Move, 50, "R2-C01-L01", "R2-C02-L01");
+        await taskRepo.AddAsync(parent);
         await db.SaveChangesAsync();
 
-        var result = await repository.ListByTaskAsync(1);
+        var repository = new TaskStepRepository(db);
+        await repository.AddAsync(new TaskStep(parent.Id, "SHUTTLE-01", "MoveTo", "{}", 2, null, null, null, null, null, null, null));
+        await repository.AddAsync(new TaskStep(parent.Id, "SHUTTLE-01", "MoveTo", "{}", 1, null, null, null, null, null, null, null));
+        await db.SaveChangesAsync();
+
+        var result = await repository.ListByTaskAsync(parent.Id);
 
         Assert.Equal(new[] { 1, 2 }, result.Select(x => x.SegmentIndex));
     }
@@ -97,8 +102,13 @@ public class TaskRepositoryTests
     public async Task TaskSteps_GetByIdAsync_ReturnsMatchingStep()
     {
         using var db = TestDbContexts.InMemory();
+        var taskRepo = new TransferTaskRepository(db);
+        var parent = new TransferTask("TASK-STEP-GET", TransferTaskType.Move, 50, "R2-C01-L01", "R2-C02-L01");
+        await taskRepo.AddAsync(parent);
+        await db.SaveChangesAsync();
+
         var repository = new TaskStepRepository(db);
-        var step = new TaskStep(1, "SHUTTLE-01", "MoveTo", "{}", 1, null, null, null, null, null, null, null);
+        var step = new TaskStep(parent.Id, "SHUTTLE-01", "MoveTo", "{}", 1, null, null, null, null, null, null, null);
         await repository.AddAsync(step);
         await db.SaveChangesAsync();
 
@@ -106,6 +116,7 @@ public class TaskRepositoryTests
 
         Assert.NotNull(loaded);
         Assert.Equal(step.Id, loaded.Id);
+        Assert.Equal(parent.Id, loaded.TransferTaskId);
         Assert.Equal("SHUTTLE-01", loaded.DeviceId);
     }
 
@@ -113,18 +124,23 @@ public class TaskRepositoryTests
     public async Task TaskEvents_ListByTask_OrdersByOccurredAt()
     {
         using var db = TestDbContexts.InMemory();
+        var taskRepo = new TransferTaskRepository(db);
+        var parent = new TransferTask("TASK-EVENTS-1", TransferTaskType.Move, 50, "R2-C01-L01", "R2-C02-L01");
+        await taskRepo.AddAsync(parent);
+        await db.SaveChangesAsync();
+
         var repository = new TaskEventRepository(db);
-        var first = new TaskEvent(1, TaskEventType.ReservationWait, "等待预约");
+        var first = new TaskEvent(parent.Id, TaskEventType.ReservationWait, "等待预约");
         await repository.AddAsync(first);
         await Task.Delay(15);
-        var second = new TaskEvent(1, TaskEventType.Reroute, "改道");
+        var second = new TaskEvent(parent.Id, TaskEventType.Reroute, "改道");
         await repository.AddAsync(second);
         await Task.Delay(15);
-        var third = new TaskEvent(1, TaskEventType.Fault, "故障");
+        var third = new TaskEvent(parent.Id, TaskEventType.Fault, "故障");
         await repository.AddAsync(third);
         await db.SaveChangesAsync();
 
-        var result = await repository.ListByTaskAsync(1);
+        var result = await repository.ListByTaskAsync(parent.Id);
 
         Assert.Equal(3, result.Count);
         Assert.Equal(new[] { first.Id, second.Id, third.Id }, result.Select(x => x.Id));
