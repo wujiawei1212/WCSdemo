@@ -54,6 +54,8 @@ public sealed class DockerDeploymentConfigTests
         Assert.Contains("proxy_set_header Upgrade $http_upgrade;", nginx);
         Assert.Contains("proxy_set_header Connection $connection_upgrade;", nginx);
         Assert.Contains("proxy_buffering off;", nginx);
+        Assert.Contains("location = /health", nginx);
+        Assert.Contains("proxy_pass http://api:8080/health;", nginx);
         Assert.Contains("try_files $uri $uri/ /index.html;", nginx);
     }
 
@@ -63,6 +65,7 @@ public sealed class DockerDeploymentConfigTests
         var compose = File.ReadAllText(Path.Combine(FindRepoRoot(), "docker-compose.yml"));
 
         Assert.Contains("image: mysql:8.0.36", compose);
+        Assert.Contains("""MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping""", compose);
         Assert.Contains("Database__AutoMigrate: \"true\"", compose);
         Assert.Contains("ConnectionStrings__WcsDatabase:", compose);
         Assert.Contains("Jwt__SigningKey:", compose);
@@ -74,5 +77,37 @@ public sealed class DockerDeploymentConfigTests
         Assert.Contains("Simulator__Layout__ApiKey:", compose);
         Assert.Contains("${WEB_PORT:-8080}:80", compose);
         Assert.DoesNotContain(RuntimeSecurityValidator.DefaultPlaceholderSigningKey, compose);
+    }
+
+    [Fact]
+    public void MysqlInitEnvTemplateAndGitIgnore_FollowSafeDeploymentDefaults()
+    {
+        var root = FindRepoRoot();
+
+        var initSql = File.ReadAllText(Path.Combine(root, "WcsDemoSolution/docker/mysql/init.sql"));
+        Assert.Contains("ALTER DATABASE CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;", initSql);
+        Assert.DoesNotContain("`wcsdemo`", initSql);
+
+        var compose = File.ReadAllText(Path.Combine(root, "docker-compose.yml"));
+        var envKeys = File.ReadAllLines(Path.Combine(root, ".env.example"))
+            .Select(line => line.Trim())
+            .Where(line => line.Length > 0 && !line.StartsWith('#') && line.Contains('='))
+            .Select(line => line[..line.IndexOf('=')].Trim())
+            .ToArray();
+
+        Assert.NotEmpty(envKeys);
+        foreach (var key in envKeys)
+        {
+            Assert.True(
+                compose.Contains($"${{{key}:-", StringComparison.Ordinal)
+                || compose.Contains($"${{{key}}}", StringComparison.Ordinal),
+                $".env.example 中的环境变量 {key} 未在 docker-compose.yml 中引用");
+        }
+
+        var gitIgnoreLines = File.ReadAllLines(Path.Combine(root, ".gitignore"))
+            .Select(line => line.Trim())
+            .ToArray();
+        Assert.Contains(".env", gitIgnoreLines);
+        Assert.Contains("!.env.example", gitIgnoreLines);
     }
 }

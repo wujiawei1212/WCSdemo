@@ -362,3 +362,7 @@ MigrationBackup/
 # Superpowers worktrees & SDD workspace
 .worktrees/
 .superpowers/
+
+# Docker Compose 本地敏感环境变量（仅提交模板）
+.env
+!.env.example
