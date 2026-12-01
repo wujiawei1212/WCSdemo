@@ -24,7 +24,7 @@ public sealed class OrchestratorAndBatteryTests
         store.ResetForLayout(topology);
         store.ApplyStatusReport(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
         store.ApplyStatusReport(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 4, 2), 85));
-        store.ApplyStatusReport(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        store.ApplyStatusReport(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
         store.ApplyStatusReport(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
         store.ApplyStatusReport(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 2)));
 
@@ -47,9 +47,11 @@ public sealed class OrchestratorAndBatteryTests
             topology, task, "SHUTTLE-02", new HashSet<GridCoord>());
 
         Assert.NotNull(stages);
-        Assert.Contains(stages, s => s is ConveyorTransferStage { FromSegment: 1, ToSegment: 6 });
-        Assert.Contains(stages, s => s is LiftMoveStage { TargetLayer: 2 });
-        Assert.Contains(stages, s => s is ShuttleForkStage { IsFetch: true });
+        Assert.Contains(stages, s => s is ConveyorTransferStage { FromSegment: 1, ToSegment: 6, IsInbound: true });
+        Assert.DoesNotContain(stages, s => s is LiftMoveStage);
+        Assert.Contains(stages, s => s is HoistTransferStage { SourceLayer: 2, TargetLayer: 1 });
+        Assert.Contains(stages, s => s is ShuttleForkStage { IsFetch: true, ConveyorId: "CONVEYOR-01" });
+        Assert.Contains(stages, s => s is HoistTransferStage { SourceLayer: 1, TargetLayer: 2 });
         Assert.Contains(stages, s => s is ShuttleForkStage { IsFetch: false, Target: { Layer: 2, Row: 2, Column: 3 } });
     }
 
@@ -137,8 +139,11 @@ public sealed class OrchestratorAndBatteryTests
         Assert.NotNull(stages);
         Assert.Contains(stages, s => s is HoistTransferStage { SourceLayer: 1, TargetLayer: 2 });
         Assert.Contains(stages, s => s is ShuttleForkStage { IsFetch: true, Target: { Layer: 2, Row: 2, Column: 1 } });
-        Assert.Contains(stages, s => s is LiftMoveStage { TargetLayer: 1 });
-        Assert.IsType<ConveyorTransferStage>(stages[^1]);
+        Assert.Contains(stages, s => s is HoistTransferStage { SourceLayer: 2, TargetLayer: 1 });
+        Assert.Contains(stages, s => s is ShuttleForkStage { IsFetch: false, Target: { Layer: 1, Row: 3, Column: 1 }, ConveyorId: "CONVEYOR-01" });
+        Assert.DoesNotContain(stages, s => s is LiftMoveStage);
+        var lastStage = Assert.IsType<ConveyorTransferStage>(stages[^1]);
+        Assert.False(lastStage.IsInbound);
     }
 
     [Fact]
@@ -174,7 +179,7 @@ public sealed class OrchestratorAndBatteryTests
             topology, task, "SHUTTLE-01", blockedCargo);
 
         Assert.NotNull(stages);
-        Assert.Contains(stages, s => s is LiftMoveStage { HoistId: "LIFT-01", TargetLayer: 1 });
-        Assert.DoesNotContain(stages, s => s is LiftMoveStage { HoistId: "LIFT-02" });
+        Assert.Contains(stages, s => s is HoistTransferStage { HoistId: "LIFT-01", SourceLayer: 2, TargetLayer: 1 });
+        Assert.DoesNotContain(stages, s => s is HoistTransferStage { HoistId: "LIFT-02" });
     }
 }

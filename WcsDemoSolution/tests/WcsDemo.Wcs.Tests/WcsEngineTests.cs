@@ -199,7 +199,7 @@ public sealed class WcsEngineTests
             cells.Add(new GridCell(version.Id, layer, 2, 2, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West));
             cells.Add(new GridCell(version.Id, layer, 2, 3, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West));
             cells.Add(new GridCell(version.Id, layer, 2, 4, GridCellKind.Location, GridDirection.North | GridDirection.South | GridDirection.West));
-            cells.Add(new GridCell(version.Id, layer, 3, 1, GridCellKind.Aisle, GridDirection.North | GridDirection.East));
+            cells.Add(new GridCell(version.Id, layer, 3, 1, layer == 1 ? GridCellKind.Conveyor : GridCellKind.Aisle, GridDirection.North | GridDirection.East));
             cells.Add(new GridCell(version.Id, layer, 3, 2, GridCellKind.Aisle, GridDirection.North | GridDirection.East | GridDirection.West));
             cells.Add(new GridCell(version.Id, layer, 3, 3, GridCellKind.Buffer, GridDirection.North | GridDirection.East | GridDirection.West));
             cells.Add(new GridCell(version.Id, layer, 3, 4, GridCellKind.Aisle, GridDirection.North | GridDirection.West));
@@ -223,7 +223,7 @@ public sealed class WcsEngineTests
         var devices = new List<DeviceInstance>
         {
             new(version.Id, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 2, 1, 1, 80),
-            new(version.Id, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 1, 1, 1),
+            new(version.Id, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 3, 1, 1),
             new(version.Id, "LIFT-01", DeviceKind.Lift, 5301, 1, 1, 1),
             new(version.Id, "LIFT-02", DeviceKind.Lift, 5302, 1, 4, 1),
         };
@@ -265,7 +265,7 @@ public sealed class WcsEngineTests
         var engineTask = engine.StartAsync(runCts.Token);
 
         // 上报全部设备上线初始状态
-        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
         fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(1, 1, 1), 85));
@@ -353,7 +353,7 @@ public sealed class WcsEngineTests
         var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
         await engine.StartAsync(CancellationToken.None);
 
-        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
         fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
@@ -411,7 +411,7 @@ public sealed class WcsEngineTests
         var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
         await engine.StartAsync(CancellationToken.None);
 
-        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
         fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(1, 1, 1), 85));
@@ -498,7 +498,7 @@ public sealed class WcsEngineTests
         await engine.StartAsync(CancellationToken.None);
 
         // SHUTTLE-01 重启后实报已在 (2,1,1) 且已载货，应跳过 Fetch 直接移动放货
-        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
         fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85, IsLoaded: true));
@@ -582,7 +582,7 @@ public sealed class WcsEngineTests
         await engine.StartAsync(CancellationToken.None);
 
         // LIFT-01 初始停在 2 层，LIFT-02 停在 1 层，SHUTTLE-01 在 1 层 (2,1,1) -> 需先呼叫 LIFT-01 到 1 层
-        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 2)));
         fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 2)));
         fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
@@ -789,7 +789,7 @@ public sealed class WcsEngineTests
         var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
         await engine.StartAsync(CancellationToken.None);
 
-        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 2)));
         fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
@@ -881,7 +881,7 @@ public sealed class WcsEngineTests
         var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
         await engine.StartAsync(CancellationToken.None);
 
-        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 2)));
         fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
@@ -1016,7 +1016,7 @@ public sealed class WcsEngineTests
         var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
         await engine.StartAsync(CancellationToken.None);
 
-        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
         fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
@@ -1037,14 +1037,44 @@ public sealed class WcsEngineTests
         Assert.Equal("CONVEYOR-01", first.DeviceId);
         Assert.Equal(DeviceCommands.Transfer, first.Command);
 
-        // 完成首条输送线指令后，第二条入库单才能继续派发 CONVEYOR-01
+        // 完成首条输送线指令后，首单尚未被穿梭车取走货物，仍持有 ConveyorPort 独占锁，第二单不得重复下发 CONVEYOR-01
         fake.PushAccepted(first.DeviceId, first.CorrelationId);
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1), IsLoaded: true));
         fake.PushCompleted(first.DeviceId, first.CorrelationId);
 
+        // 驱动首单穿梭车前往输送线格 (3,1,1) 并完成 Fetch，释放 ConveyorPort(CONVEYOR-01) 后第二单才能派发
+        var handled = 1;
+        var fetchedFirst = false;
         deadline = DateTime.UtcNow.AddSeconds(5);
         while (DateTime.UtcNow < deadline && fake.SentTasks.Count(s => s.DeviceId == "CONVEYOR-01" && s.Command == DeviceCommands.Transfer) < 2)
-            await Task.Delay(20);
+        {
+            while (handled < fake.SentTasks.Count)
+            {
+                var (devId, corr, cmd, args) = fake.SentTasks[handled++];
+                if (devId == "CONVEYOR-01")
+                    continue;
 
+                if (!fetchedFirst)
+                {
+                    Assert.Equal(1, fake.SentTasks.Count(s => s.DeviceId == "CONVEYOR-01" && s.Command == DeviceCommands.Transfer));
+                }
+
+                fake.PushAccepted(devId, corr);
+                var json = System.Text.Json.JsonSerializer.SerializeToElement(args);
+                var row = json.TryGetProperty("row", out var r) ? r.GetInt32() : 3;
+                var col = json.TryGetProperty("column", out var c) ? c.GetInt32() : 1;
+                if (cmd == DeviceCommands.Fetch)
+                {
+                    fetchedFirst = true;
+                    fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1), IsLoaded: false));
+                }
+                fake.PushStatus(new DeviceStatus(devId, DeviceType.Shuttle, DeviceState.Idle, new Position(row, col, 1), 84, IsLoaded: fetchedFirst));
+                fake.PushCompleted(devId, corr);
+            }
+            await Task.Delay(20);
+        }
+
+        Assert.True(fetchedFirst);
         Assert.Equal(2, fake.SentTasks.Count(s => s.DeviceId == "CONVEYOR-01" && s.Command == DeviceCommands.Transfer));
         await engine.StopAsync(CancellationToken.None);
     }
@@ -1072,7 +1102,7 @@ public sealed class WcsEngineTests
         await engine.StartAsync(CancellationToken.None);
 
         // 仅非穿梭车先上报，SHUTTLE-01 尚未上报且未超 2 秒，应保留恢复等待而不放行新任务
-        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
         fake.PostWakeup("partial-report");
@@ -1093,7 +1123,7 @@ public sealed class WcsEngineTests
     }
 
     [Fact]
-    public async Task LiftMoveStage_WaitsWhenHoistCabinIsHeldByAnotherShuttle()
+    public async Task CrossLayerInbound_WaitsWhenHoistCabinIsHeldByAnotherShuttle()
     {
         var dbName = $"wcs-cabin-wait-{Guid.NewGuid():N}";
         var time = new TestTimeProvider();
@@ -1114,6 +1144,12 @@ public sealed class WcsEngineTests
             var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
 
             var item = await items.CreateAsync("SKU-CW1", "轿厢互斥物料", "1x1");
+            // 禁用 1 层其余库位，确保入库单自动分配到 2 层库位从而触发跨层乘梯，同时保持 1 层通道可通行
+            foreach (var col in new[] { 2, 3, 4 })
+            {
+                var l1 = (await locations.GetByCodeAsync($"R2-C{col:D2}-L01"))!;
+                l1.Disable();
+            }
             var loc1 = (await locations.GetByCodeAsync("R2-C01-L01"))!;
             var loc2 = (await locations.GetByCodeAsync("R2-C01-L02"))!;
             loc1.Occupy();
@@ -1128,28 +1164,30 @@ public sealed class WcsEngineTests
         var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
         await engine.StartAsync(CancellationToken.None);
 
-        // 让 LIFT-02 处于故障态，确保入库任务也会选用 LIFT-01；LIFT-01 停在 1 层且井道口 1 层空闲
-        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        // 让 LIFT-02 处于故障态，确保跨层入库也选用 LIFT-01
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Fault, new Position(1, 4, 1)));
         fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
-        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(1, 2, 1), 85));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(3, 2, 1), 85));
         fake.PostWakeup("start-move");
 
-        // 推进 SHUTTLE-01 直到 EnterHoist 下发并保持在途（此时 HoistCabin(LIFT-01) 被 SHUTTLE-01 持有，而 HoistShaft 与 1 层井道口空闲）
+        // 推进 SHUTTLE-01 进入 LIFT-01 轿厢并停在 Lift MoveTo 在途态（此时 Cell(1,1,1) 已释放而 HoistCabin(LIFT-01) 被 SHUTTLE-01 持有）
         var handled = 0;
         var pos1 = new Position(2, 1, 1);
         var loaded1 = false;
-        (string DeviceId, string CorrelationId, string Command, object Args)? enterCmd = null;
+        var inHoist1 = false;
+        string? hoist1 = null;
+        (string DeviceId, string CorrelationId, string Command, object Args)? liftMoveCmd = null;
         var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (DateTime.UtcNow < deadline && enterCmd is null)
+        while (DateTime.UtcNow < deadline && liftMoveCmd is null)
         {
             while (handled < fake.SentTasks.Count)
             {
                 var sent = fake.SentTasks[handled++];
-                if (sent.Command == DeviceCommands.EnterHoist)
+                if (sent.DeviceId == "LIFT-01" && sent.Command == DeviceCommands.MoveTo)
                 {
-                    enterCmd = sent;
+                    liftMoveCmd = sent;
                     break;
                 }
 
@@ -1159,15 +1197,22 @@ public sealed class WcsEngineTests
                     loaded1 = true;
                 else if (sent.Command == DeviceCommands.MoveTo)
                     pos1 = new Position(json.GetProperty("row").GetInt32(), json.GetProperty("column").GetInt32(), 1);
+                else if (sent.Command == DeviceCommands.EnterHoist)
+                {
+                    inHoist1 = true;
+                    hoist1 = "LIFT-01";
+                }
 
-                fake.PushStatus(new DeviceStatus(sent.DeviceId, DeviceType.Shuttle, DeviceState.Idle, pos1, 84, IsLoaded: loaded1));
+                fake.PushStatus(new DeviceStatus(sent.DeviceId, DeviceType.Shuttle, DeviceState.Idle, pos1, 84, IsLoaded: loaded1, InHoist: inHoist1, HoistId: hoist1));
                 fake.PushCompleted(sent.DeviceId, sent.CorrelationId);
             }
             await Task.Delay(20);
         }
-        Assert.NotNull(enterCmd);
+        Assert.NotNull(liftMoveCmd);
+        // 保持 LIFT-01 空闲上报，使其在 HoistTransferStage 命中的是 HoistCabin(LIFT-01) 互斥等待
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
 
-        // 创建入库任务（目标 1 层空闲库位），驱动输送线完成后将进入 LiftMoveStage(LIFT-01, layer 1)
+        // 创建 2 层跨层入库任务，驱动 SHUTTLE-02 在 1 层输送线取货并抵达 LIFT-01 井道口，验证其等待 HoistCabin(LIFT-01)
         using (var scope = sp.CreateScope())
         {
             var items = scope.ServiceProvider.GetRequiredService<IItemService>();
@@ -1180,38 +1225,49 @@ public sealed class WcsEngineTests
         }
         fake.PostWakeup("start-inbound");
 
-        deadline = DateTime.UtcNow.AddSeconds(5);
-        while (DateTime.UtcNow < deadline
-            && !fake.SentTasks.Skip(handled).Any(s => s.DeviceId == "CONVEYOR-01" && s.Command == DeviceCommands.Transfer))
-        {
-            await Task.Delay(20);
-        }
-
-        var conveyorCmd = fake.SentTasks.Skip(handled).Single(s => s.DeviceId == "CONVEYOR-01" && s.Command == DeviceCommands.Transfer);
-        handled = fake.SentTasks.Count;
-        fake.PushAccepted(conveyorCmd.DeviceId, conveyorCmd.CorrelationId);
-        fake.PushCompleted(conveyorCmd.DeviceId, conveyorCmd.CorrelationId);
-
-        // 等待 LiftMoveStage 触发对 HoistCabin(LIFT-01) 的等待通知，且不应向 LIFT-01 下发 MoveTo
+        var pos2 = new Position(3, 2, 1);
+        var loaded2 = false;
         deadline = DateTime.UtcNow.AddSeconds(5);
         while (DateTime.UtcNow < deadline
             && !notifier.WaitingEvents.Any(w => w.TaskId == inboundTaskId && w.ResourceKey == "HoistCabin(LIFT-01)"))
         {
+            while (handled < fake.SentTasks.Count)
+            {
+                var (devId, corr, cmd, args) = fake.SentTasks[handled++];
+                fake.PushAccepted(devId, corr);
+                var json = System.Text.Json.JsonSerializer.SerializeToElement(args);
+                if (devId == "CONVEYOR-01")
+                {
+                    fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1), IsLoaded: true));
+                }
+                else if (devId == "SHUTTLE-02")
+                {
+                    if (cmd == DeviceCommands.MoveTo)
+                        pos2 = new Position(json.GetProperty("row").GetInt32(), json.GetProperty("column").GetInt32(), 1);
+                    else if (cmd == DeviceCommands.Fetch)
+                    {
+                        loaded2 = true;
+                        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1), IsLoaded: false));
+                    }
+                    fake.PushStatus(new DeviceStatus(devId, DeviceType.Shuttle, DeviceState.Idle, pos2, 84, IsLoaded: loaded2));
+                }
+                fake.PushCompleted(devId, corr);
+            }
             await Task.Delay(20);
         }
 
         Assert.Contains(notifier.WaitingEvents, w => w.TaskId == inboundTaskId && w.ResourceKey == "HoistCabin(LIFT-01)");
         Assert.DoesNotContain(fake.SentTasks.Skip(handled), s => s.DeviceId == "LIFT-01");
 
-        // 放行 SHUTTLE-01 完成跨层并释放 HoistCabin，之后入库任务应继续完成
-        fake.PushAccepted(enterCmd.Value.DeviceId, enterCmd.Value.CorrelationId);
-        var inHoist1 = true;
-        string? hoist1 = "LIFT-01";
-        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(1, 1, 1), 84, IsLoaded: true, InHoist: true, HoistId: hoist1));
-        fake.PushCompleted(enterCmd.Value.DeviceId, enterCmd.Value.CorrelationId);
+        // 放行 LIFT-01 完成 SHUTTLE-01 跨层并释放 HoistCabin，之后入库任务应继续乘梯上 2 层并完成
+        fake.PushAccepted(liftMoveCmd.Value.DeviceId, liftMoveCmd.Value.CorrelationId);
+        pos1 = new Position(1, 1, 2);
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 2)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, pos1, 84, IsLoaded: loaded1, InHoist: true, HoistId: hoist1));
+        fake.PushCompleted(liftMoveCmd.Value.DeviceId, liftMoveCmd.Value.CorrelationId);
 
-        var pos2 = new Position(1, 2, 1);
-        var loaded2 = false;
+        var inHoist2 = false;
+        string? hoist2 = null;
         deadline = DateTime.UtcNow.AddSeconds(5);
         while (DateTime.UtcNow < deadline
             && (notifier.CompletedEvents.All(e => e.TaskId != moveTaskId)
@@ -1231,6 +1287,11 @@ public sealed class WcsEngineTests
                         pos1 = new Position(1, 1, layer);
                         fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, pos1, 84, IsLoaded: loaded1, InHoist: true, HoistId: hoist1));
                     }
+                    if (inHoist2)
+                    {
+                        pos2 = new Position(1, 1, layer);
+                        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, pos2, 84, IsLoaded: loaded2, InHoist: true, HoistId: hoist2));
+                    }
                 }
                 else if (devId == "SHUTTLE-01")
                 {
@@ -1241,24 +1302,31 @@ public sealed class WcsEngineTests
                         pos1 = new Position(json.GetProperty("row").GetInt32(), json.GetProperty("column").GetInt32(), pos1.Layer);
                     }
                     else if (cmd == DeviceCommands.MoveTo)
-                    {
                         pos1 = new Position(json.GetProperty("row").GetInt32(), json.GetProperty("column").GetInt32(), pos1.Layer);
-                    }
                     else if (cmd == DeviceCommands.Store)
-                    {
                         loaded1 = false;
-                    }
                     fake.PushStatus(new DeviceStatus(devId, DeviceType.Shuttle, DeviceState.Idle, pos1, 84, IsLoaded: loaded1, InHoist: inHoist1, HoistId: hoist1));
                 }
                 else if (devId == "SHUTTLE-02")
                 {
-                    if (cmd == DeviceCommands.MoveTo)
+                    if (cmd == DeviceCommands.EnterHoist)
+                    {
+                        inHoist2 = true;
+                        hoist2 = "LIFT-01";
+                    }
+                    else if (cmd == DeviceCommands.ExitHoist)
+                    {
+                        inHoist2 = false;
+                        hoist2 = null;
+                        pos2 = new Position(json.GetProperty("row").GetInt32(), json.GetProperty("column").GetInt32(), pos2.Layer);
+                    }
+                    else if (cmd == DeviceCommands.MoveTo)
                         pos2 = new Position(json.GetProperty("row").GetInt32(), json.GetProperty("column").GetInt32(), pos2.Layer);
                     else if (cmd == DeviceCommands.Fetch)
                         loaded2 = true;
                     else if (cmd == DeviceCommands.Store)
                         loaded2 = false;
-                    fake.PushStatus(new DeviceStatus(devId, DeviceType.Shuttle, DeviceState.Idle, pos2, 84, IsLoaded: loaded2));
+                    fake.PushStatus(new DeviceStatus(devId, DeviceType.Shuttle, DeviceState.Idle, pos2, 84, IsLoaded: loaded2, InHoist: inHoist2, HoistId: hoist2));
                 }
                 fake.PushCompleted(devId, corr);
             }
@@ -1306,7 +1374,7 @@ public sealed class WcsEngineTests
         await engine.StartAsync(CancellationToken.None);
 
         // SHUTTLE-01 近在 1 层取货后乘 LIFT-01 升至 2 层；SHUTTLE-02 在 1 层空闲备用
-        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 2)));
         fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
@@ -1508,7 +1576,7 @@ public sealed class WcsEngineTests
 
         // 模拟 SHUTTLE-01 尚未上线（断开），其余设备均已连接并上报，且时间已超过 2 秒恢复等待窗
         fake.PushDisconnected("SHUTTLE-01", "booting");
-        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
         fake.PostWakeup("others-reported");
@@ -1608,7 +1676,7 @@ public sealed class WcsEngineTests
         var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
         await engine.StartAsync(CancellationToken.None);
 
-        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
         fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
@@ -1766,7 +1834,7 @@ public sealed class WcsEngineTests
         Assert.True(engine.GetHealthSnapshot().IsInitialized);
 
         // 先让其他设备与 SHUTTLE-02 上报，故意让 SHUTTLE-01 保持尚未实报状态，并推进超过 2 秒绕过初始恢复宽限期
-        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
         fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(1, 2, 1), 88));
@@ -1880,7 +1948,7 @@ public sealed class WcsEngineTests
             await Task.Delay(10);
         Assert.True(engine.GetHealthSnapshot().IsInitialized);
 
-        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
         fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(1, 2, 1), 88));

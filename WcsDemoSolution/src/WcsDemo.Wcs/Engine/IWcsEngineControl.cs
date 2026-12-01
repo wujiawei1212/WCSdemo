@@ -18,5 +18,11 @@ public interface IWcsEngineControl
 
     Task RequestLayoutReloadAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>将出库人工确认搬离请求入队至 WCS 单循环执行；引擎未启用时返回 false。</summary>
+    Task<bool> ConfirmConveyorPickupAsync(
+        long taskId,
+        string? operatorName = null,
+        CancellationToken cancellationToken = default);
+
     WcsHealthSnapshot GetHealthSnapshot();
 }

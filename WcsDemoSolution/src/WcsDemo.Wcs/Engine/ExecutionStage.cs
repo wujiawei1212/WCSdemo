@@ -11,7 +11,8 @@ public sealed record ConveyorTransferStage(
     string ConveyorId,
     int FromSegment,
     int ToSegment,
-    GridCoord? VisualCoord) : ExecutionStage;
+    GridCoord? VisualCoord,
+    bool IsInbound = true) : ExecutionStage;
 
 /// <summary>提升机空载或独立移动至目标层阶段。</summary>
 public sealed record LiftMoveStage(
@@ -31,7 +32,8 @@ public sealed record ShuttleForkStage(
     string ShuttleId,
     GridCoord Target,
     bool IsFetch,
-    bool TargetIsBuffer) : ExecutionStage;
+    bool TargetIsBuffer,
+    string? ConveyorId = null) : ExecutionStage;
 
 /// <summary>穿梭车乘提升机跨层阶段：进轿厢 → 提升机移动 → 出轿厢至目标层井道口。</summary>
 public sealed record HoistTransferStage(
@@ -141,4 +143,10 @@ public sealed class TaskExecutionContext
     public DateTimeOffset? LastWaitNotifyAt { get; set; }
 
     public int RerouteCount { get; set; }
+
+    /// <summary>当前任务持有的输送线口独占锁对应的设备编号。</summary>
+    public string? HeldConveyorId { get; set; }
+
+    /// <summary>最近一次已完成的任务步骤主键（用于状态推进事件上报）。</summary>
+    public long? LastCompletedStepId { get; set; }
 }

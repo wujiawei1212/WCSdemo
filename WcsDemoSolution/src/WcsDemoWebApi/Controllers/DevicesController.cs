@@ -60,4 +60,17 @@ public sealed class DevicesController(IWcsControlService wcsControl) : Controlle
         await wcsControl.QueryStatusAsync(deviceId, cancellationToken);
         return Ok(ApiResponse<object?>.Ok(null, $"已向设备 {deviceId} 发送状态查询"));
     }
+
+    /// <summary>按输送线设备编号人工确认出库货物已搬离（操作员及以上）。</summary>
+    [HttpPost("{deviceId}/confirm-pickup")]
+    [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
+    public async Task<ActionResult<ApiResponse<TasksController.TransferTaskResponse>>> ConfirmPickup(
+        string deviceId,
+        CancellationToken cancellationToken)
+    {
+        var task = await wcsControl.ConfirmConveyorPickupAsync(deviceId, User.Identity?.Name, cancellationToken);
+        return Ok(ApiResponse<TasksController.TransferTaskResponse>.Ok(
+            TasksController.ToTaskResponse(task),
+            $"已确认出库口 {deviceId} 货物搬离，任务 {task.TaskNo} 已完成"));
+    }
 }

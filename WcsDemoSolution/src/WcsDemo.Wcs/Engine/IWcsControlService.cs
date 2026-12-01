@@ -48,4 +48,16 @@ public interface IWcsControlService
         long taskId,
         string? operatorName = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>按搬运任务主键确认出库货物已从输送线搬离。</summary>
+    Task<TransferTask> ConfirmTaskPickupAsync(
+        long taskId,
+        string? operatorName = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>按输送线设备编号确认当前等待搬离的出库任务已完成取货。</summary>
+    Task<TransferTask> ConfirmConveyorPickupAsync(
+        string deviceId,
+        string? operatorName = null,
+        CancellationToken cancellationToken = default);
 }

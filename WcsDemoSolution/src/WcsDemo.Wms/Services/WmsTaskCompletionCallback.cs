@@ -117,6 +117,10 @@ public sealed class WmsTaskCompletionCallback(
         {
             task.Complete();
         }
+        else if (task.Status == TransferTaskStatus.WaitingPickup)
+        {
+            task.ConfirmPickup();
+        }
         else if (task.Status != TransferTaskStatus.Completed)
         {
             throw new DomainException($"任务 {task.TaskNo} 当前状态 {task.Status} 不能执行完成回调");

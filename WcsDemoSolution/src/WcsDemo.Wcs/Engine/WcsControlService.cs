@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using WcsDemo.Domain.Common;
 using WcsDemo.Domain.System;
 using WcsDemo.Domain.System.Repositories;
@@ -11,7 +12,7 @@ using WcsDemo.Wcs.State;
 
 namespace WcsDemo.Wcs.Engine;
 
-/// <summary>面向 WebApi 的设备控制、空间预约查看与失败任务重发服务。</summary>
+/// <summary>面向 WebApi 的设备控制、空间预约查看、出库人工确认搬离与失败任务重发服务。</summary>
 public sealed class WcsControlService(
     DeviceStateStore stateStore,
     SpaceReservationManager reservations,
@@ -22,6 +23,10 @@ public sealed class WcsControlService(
     IMoveOrderRepository moveOrders,
     ILocationRepository locations,
     IOperationLogRepository operationLogs,
+    ITaskCompletionCallback taskCompletionCallback,
+    IWcsMonitorNotifier notifier,
+    TimeProvider timeProvider,
+    IServiceScopeFactory scopeFactory,
     IUnitOfWork unitOfWork) : IWcsControlService
 {
     public Task<IReadOnlyList<DeviceViewDto>> ListDevicesAsync(CancellationToken cancellationToken = default)
@@ -148,6 +153,62 @@ public sealed class WcsControlService(
 
         engineControl.NotifyWakeup($"Requeue:{requeued!.Id}");
         return requeued;
+    }
+
+    public async Task<TransferTask> ConfirmTaskPickupAsync(
+        long taskId,
+        string? operatorName = null,
+        CancellationToken cancellationToken = default)
+    {
+        var handledByEngine = await engineControl.ConfirmConveyorPickupAsync(taskId, operatorName, cancellationToken);
+        if (handledByEngine)
+        {
+            // 使用新作用域读取最新已落库的任务状态，避免当前上下文缓存到旧实体快照
+            using var freshScope = scopeFactory.CreateScope();
+            var freshTasks = freshScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            return await freshTasks.GetByIdAsync(taskId, cancellationToken)
+                ?? throw new KeyNotFoundException($"搬运任务 {taskId} 不存在");
+        }
+
+        // WCS 引擎未启用时在当前作用域直接完成确认闭环
+        var task = await tasks.GetByIdAsync(taskId, cancellationToken)
+            ?? throw new KeyNotFoundException($"搬运任务 {taskId} 不存在");
+
+        if (task.Status != TransferTaskStatus.WaitingPickup)
+            throw new DomainException($"任务 {task.TaskNo} 当前状态 {task.Status} 不能确认取货");
+
+        task.ConfirmPickup();
+        await operationLogs.AddAsync(
+            new OperationLog("TransferTask", $"人工确认出库搬离：任务 {task.TaskNo}（出库口 {task.TargetCode}）", operatorName),
+            cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        reservations.ReleaseConveyorPort(task.TargetCode, task.Id);
+        await taskCompletionCallback.OnTaskCompletedAsync(task.Id, cancellationToken);
+
+        await notifier.NotifyTaskCompletedAsync(new TaskTerminalEvent(
+            task.Id, task.TaskNo, task.Type, TransferTaskStatus.Completed,
+            null, timeProvider.GetUtcNow().UtcDateTime), cancellationToken);
+
+        return task;
+    }
+
+    public async Task<TransferTask> ConfirmConveyorPickupAsync(
+        string deviceId,
+        string? operatorName = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+            throw new DomainException("设备编号不能为空");
+
+        var normalized = deviceId.Trim();
+        var waiting = await tasks.ListWaitingPickupAsync(cancellationToken);
+        var targetTask = waiting.FirstOrDefault(t =>
+            t.Type == TransferTaskType.Outbound
+            && string.Equals(t.TargetCode, normalized, StringComparison.OrdinalIgnoreCase))
+            ?? throw new DomainException($"出库口 {normalized} 当前没有等待确认搬离的出库任务");
+
+        return await ConfirmTaskPickupAsync(targetTask.Id, operatorName, cancellationToken);
     }
 
     private static DeviceViewDto ToDto(DeviceRuntimeState s) => new(

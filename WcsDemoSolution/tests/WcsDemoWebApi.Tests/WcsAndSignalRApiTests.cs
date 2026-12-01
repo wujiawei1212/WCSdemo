@@ -350,7 +350,114 @@ public sealed class WcsAndSignalRApiTests
     {
         public void NotifyWakeup(string reason) { }
         public Task RequestLayoutReloadAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<bool> ConfirmConveyorPickupAsync(long taskId, string? operatorName = null, CancellationToken cancellationToken = default) => Task.FromResult(false);
         public WcsHealthSnapshot GetHealthSnapshot() => snapshot;
+    }
+
+    [Fact]
+    public async Task ConfirmPickupEndpoints_EnforceRbacValidateStateAndCompleteOutboundOrder()
+    {
+        using var factory = new WcsWebApiFactory(enableWcsEngine: false);
+        var viewerName = $"vw_{Guid.NewGuid():N}"[..16];
+        var opName = $"op_{Guid.NewGuid():N}"[..16];
+        await factory.SeedUserAsync(viewerName, "View@123", AppRoles.Viewer);
+        await factory.SeedUserAsync(opName, "Oper@123", AppRoles.Operator);
+
+        using var adminClient = await factory.CreateAuthenticatedClientAsync("admin", "Admin@123");
+        using var viewerClient = await factory.CreateAuthenticatedClientAsync(viewerName, "View@123");
+        using var opClient = await factory.CreateAuthenticatedClientAsync(opName, "Oper@123");
+
+        // 1. 发布包含 1 层输送线格的有效布局
+        var publishResp = await adminClient.PostAsJsonAsync("/api/v1/layouts/publish", CreateValidDraft(), WcsWebApiFactory.JsonOptions);
+        publishResp.EnsureSuccessStatusCode();
+
+        // 2. 构造两条出库任务并推进至 WaitingPickup（分别通过 taskId 与 deviceId 端点确认）
+        long waitingTask1Id;
+        long waitingTask2Id;
+        long queuedTaskId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var locations = scope.ServiceProvider.GetRequiredService<WcsDemo.Domain.Wms.Repositories.ILocationRepository>();
+            var containers = scope.ServiceProvider.GetRequiredService<WcsDemo.Domain.Wms.Repositories.IContainerRepository>();
+            var outbound = scope.ServiceProvider.GetRequiredService<IOutboundService>();
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+            var item = await items.CreateAsync("SKU-CP", "确认搬离物料", "标准箱");
+            var loc1 = (await locations.GetByCodeAsync("R2-C01-L01"))!;
+            var loc2 = (await locations.GetByCodeAsync("R2-C02-L01"))!;
+            loc1.Occupy();
+            loc2.Occupy();
+            await containers.AddAsync(new WcsDemo.Domain.Wms.Container("CTN-CP-1", item.Id, 5, loc1.Id));
+            await containers.AddAsync(new WcsDemo.Domain.Wms.Container("CTN-CP-2", item.Id, 5, loc2.Id));
+            await uow.SaveChangesAsync();
+
+            await outbound.CreateAsync("OUT-CP-1", [new OrderLineInput(item.Id, 5)]);
+            await outbound.AllocateAsync("OUT-CP-1", "admin");
+            await outbound.StartPickingAsync("OUT-CP-1", "admin");
+
+            await outbound.CreateAsync("OUT-CP-2", [new OrderLineInput(item.Id, 5)]);
+            await outbound.AllocateAsync("OUT-CP-2", "admin");
+            await outbound.StartPickingAsync("OUT-CP-2", "admin");
+
+            var allTasks = (await tasks.ListAllAsync()).OrderBy(t => t.Id).ToList();
+            allTasks[0].Start();
+            allTasks[0].MarkWaitingPickup();
+            allTasks[1].Start();
+            allTasks[1].MarkWaitingPickup();
+
+            var queued = new TransferTask("TSK-CP-Q", TransferTaskType.Outbound, 50, "R2-C03-L01", "CONVEYOR-01", "OUT-NONE");
+            await tasks.AddAsync(queued);
+            await uow.SaveChangesAsync();
+
+            waitingTask1Id = allTasks[0].Id;
+            waitingTask2Id = allTasks[1].Id;
+            queuedTaskId = queued.Id;
+        }
+
+        // 3. Viewer 角色访问确认搬离接口必须返回 403 Forbidden
+        var forbiddenByTask = await viewerClient.PostAsync($"/api/v1/tasks/{waitingTask1Id}/confirm-pickup", null);
+        Assert.Equal(HttpStatusCode.Forbidden, forbiddenByTask.StatusCode);
+        var forbiddenByDevice = await viewerClient.PostAsync("/api/v1/devices/CONVEYOR-01/confirm-pickup", null);
+        Assert.Equal(HttpStatusCode.Forbidden, forbiddenByDevice.StatusCode);
+
+        // 4. 非 WaitingPickup 状态返回 400 BadRequest；不存在的任务返回 404 NotFound
+        var badState = await opClient.PostAsync($"/api/v1/tasks/{queuedTaskId}/confirm-pickup", null);
+        Assert.Equal(HttpStatusCode.BadRequest, badState.StatusCode);
+        var notFoundTask = await opClient.PostAsync("/api/v1/tasks/999999/confirm-pickup", null);
+        Assert.Equal(HttpStatusCode.NotFound, notFoundTask.StatusCode);
+
+        // 5. Operator 通过 /api/v1/tasks/{id}/confirm-pickup 确认任务 1
+        var confirmTask1Resp = await opClient.PostAsync($"/api/v1/tasks/{waitingTask1Id}/confirm-pickup", null);
+        Assert.Equal(HttpStatusCode.OK, confirmTask1Resp.StatusCode);
+        using (var doc1 = await JsonDocument.ParseAsync(await confirmTask1Resp.Content.ReadAsStreamAsync()))
+        {
+            Assert.Equal("Completed", doc1.RootElement.GetProperty("data").GetProperty("status").GetString());
+        }
+
+        // 6. Operator 通过 /api/v1/devices/{deviceId}/confirm-pickup 确认任务 2
+        var confirmDevResp = await opClient.PostAsync("/api/v1/devices/CONVEYOR-01/confirm-pickup", null);
+        Assert.Equal(HttpStatusCode.OK, confirmDevResp.StatusCode);
+        using (var doc2 = await JsonDocument.ParseAsync(await confirmDevResp.Content.ReadAsStreamAsync()))
+        {
+            Assert.Equal(waitingTask2Id, doc2.RootElement.GetProperty("data").GetProperty("id").GetInt64());
+            Assert.Equal("Completed", doc2.RootElement.GetProperty("data").GetProperty("status").GetString());
+        }
+
+        // 7. 此时 CONVEYOR-01 已无 WaitingPickup 任务，再次调用返回 400 BadRequest
+        var noMoreWaiting = await opClient.PostAsync("/api/v1/devices/CONVEYOR-01/confirm-pickup", null);
+        Assert.Equal(HttpStatusCode.BadRequest, noMoreWaiting.StatusCode);
+
+        // 8. 校验两张出库单均已由回调自动闭环
+        using (var verifyScope = factory.Services.CreateScope())
+        {
+            var outbound = verifyScope.ServiceProvider.GetRequiredService<IOutboundService>();
+            var o1 = await outbound.GetByNoAsync("OUT-CP-1");
+            var o2 = await outbound.GetByNoAsync("OUT-CP-2");
+            Assert.Equal(WcsDemo.Domain.Wms.OutboundOrderStatus.Completed, o1!.Status);
+            Assert.Equal(WcsDemo.Domain.Wms.OutboundOrderStatus.Completed, o2!.Status);
+        }
     }
 
     [Fact]

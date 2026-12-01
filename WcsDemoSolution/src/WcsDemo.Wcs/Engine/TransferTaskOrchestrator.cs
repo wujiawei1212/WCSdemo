@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using WcsDemo.Contracts.Devices;
 using WcsDemo.Domain.Layout;
 using WcsDemo.Domain.Wcs;
 using WcsDemo.Wcs.Routing;
@@ -167,7 +168,8 @@ public sealed class TransferTaskOrchestrator
         WcsGridTopology topology,
         TransferTask task,
         string shuttleId,
-        IReadOnlySet<GridCoord> blockedCargoCells)
+        IReadOnlySet<GridCoord> blockedCargoCells,
+        IReadOnlyList<TaskStep>? priorSteps = null)
     {
         var state = _stateStore.TryGet(shuttleId);
         if (state?.Position is null)
@@ -203,8 +205,12 @@ public sealed class TransferTaskOrchestrator
                     return stages;
                 }
 
-                // 若尚未载货，从头重走入库流程（按需由当前穿梭车位置出发）
-                var fullInbound = BuildInboundStages(topology, task, shuttleId, currentCoord, blockedCargoCells);
+                // 若尚未载货且输送线已有货，跳过输送线入库搬运阶段，直接派穿梭车前往输送线取货
+                var conveyorId = ResolveConveyorId(topology, task.SourceCode);
+                var skipConveyorTransfer = conveyorId is not null
+                    && _stateStore.TryGet(conveyorId)?.IsLoaded == true;
+                var fullInbound = BuildInboundStages(
+                    topology, task, shuttleId, currentCoord, blockedCargoCells, skipConveyorTransfer);
                 if (fullInbound is null) return null;
                 stages.AddRange(fullInbound);
                 return stages;
@@ -215,13 +221,25 @@ public sealed class TransferTaskOrchestrator
                 if (!topology.TryResolveCode(task.SourceCode, out var sourceCoord))
                     return null;
                 var conveyorId = ResolveConveyorId(topology, task.TargetCode);
-                if (conveyorId is null) return null;
+                if (conveyorId is null || !topology.TryGetConveyorCoord(conveyorId, out var convCoord))
+                    return null;
 
-                var anchorCoord = state.IsLoaded ? currentCoord : sourceCoord;
-                var hoist = _hoistScheduler.SelectBestHoist(
-                    topology, shuttleId, anchorCoord, anchorCoord.Layer, targetLayer: 1,
-                    isLoaded: true, blockedCargoCells);
-                if (hoist is null) return null;
+                var conveyorLoaded = _stateStore.TryGet(conveyorId)?.IsLoaded == true;
+                var hasCompletedStore = priorSteps is not null && priorSteps.Any(s =>
+                    string.Equals(s.Command, DeviceCommands.Store, StringComparison.OrdinalIgnoreCase)
+                    && s.Status == TaskStepStatus.Completed);
+
+                // 若穿梭车已放货至输送线且输送线当前有货，仅补跑出库输送阶段
+                if (!state.IsLoaded && conveyorLoaded && hasCompletedStore)
+                {
+                    stages.Add(new ConveyorTransferStage(
+                        conveyorId,
+                        _options.ConveyorOutboundFromSegment,
+                        _options.ConveyorOutboundToSegment,
+                        convCoord,
+                        IsInbound: false));
+                    return stages;
+                }
 
                 if (!state.IsLoaded)
                 {
@@ -233,18 +251,18 @@ public sealed class TransferTaskOrchestrator
                     currentCoord = sourceCoord;
                 }
 
-                var toHoist = BuildShuttleReachStages(
-                    topology, shuttleId, currentCoord, hoist.SourceAccess, isLoaded: true, blockedCargoCells);
-                if (toHoist is null) return null;
-                stages.AddRange(toHoist);
-                stages.Add(new ShuttleForkStage(shuttleId, hoist.SourceAccess, IsFetch: false, TargetIsBuffer: false));
-                if (anchorCoord.Layer != 1)
-                {
-                    stages.Add(new LiftMoveStage(
-                        hoist.HoistId, 1, topology.GetHoistAccess(hoist.HoistId, 1)!.Value, null));
-                }
+                var toConveyor = BuildShuttleReachStages(
+                    topology, shuttleId, currentCoord, convCoord, isLoaded: true, blockedCargoCells);
+                if (toConveyor is null) return null;
+                stages.AddRange(toConveyor);
+                stages.Add(new ShuttleForkStage(
+                    shuttleId, convCoord, IsFetch: false, TargetIsBuffer: false, ConveyorId: conveyorId));
                 stages.Add(new ConveyorTransferStage(
-                    conveyorId, _options.ConveyorOutboundFromSegment, _options.ConveyorOutboundToSegment, null));
+                    conveyorId,
+                    _options.ConveyorOutboundFromSegment,
+                    _options.ConveyorOutboundToSegment,
+                    convCoord,
+                    IsInbound: false));
                 return stages;
             }
 
@@ -281,48 +299,39 @@ public sealed class TransferTaskOrchestrator
         TransferTask task,
         string shuttleId,
         GridCoord shuttleCoord,
-        IReadOnlySet<GridCoord> blockedCargoCells)
+        IReadOnlySet<GridCoord> blockedCargoCells,
+        bool skipConveyorTransfer = false)
     {
         if (!topology.TryResolveCode(task.TargetCode, out var targetCoord))
             return null;
 
         var conveyorId = ResolveConveyorId(topology, task.SourceCode);
-        if (conveyorId is null)
+        if (conveyorId is null || !topology.TryGetConveyorCoord(conveyorId, out var convCoord))
             return null;
 
-        var hoist = _hoistScheduler.SelectBestHoist(
-            topology, shuttleId, targetCoord, targetCoord.Layer, targetCoord.Layer,
-            isLoaded: true, blockedCargoCells);
-        if (hoist is null)
+        var stages = new List<ExecutionStage>();
+        if (!skipConveyorTransfer)
         {
-            // 若车当前与目标不同层，按目标层任一井道口可达选型
-            hoist = SelectHoistForLayer(topology, targetCoord.Layer);
-            if (hoist is null)
-                return null;
+            stages.Add(new ConveyorTransferStage(
+                conveyorId,
+                _options.ConveyorInboundFromSegment,
+                _options.ConveyorInboundToSegment,
+                convCoord,
+                IsInbound: true));
         }
 
-        var accessOnTargetLayer = topology.GetHoistAccess(hoist.HoistId, targetCoord.Layer);
-        if (!accessOnTargetLayer.HasValue)
+        // 空载穿梭车前往 1 层输送线格（若当前不在 1 层则乘提升机下楼）
+        var toConveyor = BuildShuttleReachStages(
+            topology, shuttleId, shuttleCoord, convCoord, isLoaded: false, blockedCargoCells);
+        if (toConveyor is null)
             return null;
+        stages.AddRange(toConveyor);
+        stages.Add(new ShuttleForkStage(
+            shuttleId, convCoord, IsFetch: true, TargetIsBuffer: false, ConveyorId: conveyorId));
 
-        var stages = new List<ExecutionStage>
-        {
-            new ConveyorTransferStage(
-                conveyorId, _options.ConveyorInboundFromSegment, _options.ConveyorInboundToSegment, null),
-            new LiftMoveStage(hoist.HoistId, targetCoord.Layer, accessOnTargetLayer.Value, shuttleId),
-        };
-
-        // 穿梭车（空载）从当前位置前往目标层井道口取货
-        var toAccess = BuildShuttleReachStages(
-            topology, shuttleId, shuttleCoord, accessOnTargetLayer.Value, isLoaded: false, blockedCargoCells);
-        if (toAccess is null)
-            return null;
-        stages.AddRange(toAccess);
-        stages.Add(new ShuttleForkStage(shuttleId, accessOnTargetLayer.Value, IsFetch: true, TargetIsBuffer: false));
-
-        // 穿梭车（载货）前往目标库位放货
+        // 载货穿梭车从输送线格前往目标库位（若目标在其他层则乘提升机跨层）
         var toTarget = BuildShuttleReachStages(
-            topology, shuttleId, accessOnTargetLayer.Value, targetCoord, isLoaded: true, blockedCargoCells);
+            topology, shuttleId, convCoord, targetCoord, isLoaded: true, blockedCargoCells);
         if (toTarget is null)
             return null;
         stages.AddRange(toTarget);
@@ -341,17 +350,7 @@ public sealed class TransferTaskOrchestrator
             return null;
 
         var conveyorId = ResolveConveyorId(topology, task.TargetCode);
-        if (conveyorId is null)
-            return null;
-
-        var hoist = _hoistScheduler.SelectBestHoist(
-            topology, shuttleId, sourceCoord, sourceCoord.Layer, targetLayer: 1,
-            isLoaded: true, blockedCargoCells);
-        if (hoist is null)
-            return null;
-
-        var accessOnLayer1 = topology.GetHoistAccess(hoist.HoistId, 1);
-        if (!accessOnLayer1.HasValue)
+        if (conveyorId is null || !topology.TryGetConveyorCoord(conveyorId, out var convCoord))
             return null;
 
         var stages = new List<ExecutionStage>();
@@ -364,19 +363,21 @@ public sealed class TransferTaskOrchestrator
         stages.AddRange(toSource);
         stages.Add(new ShuttleForkStage(shuttleId, sourceCoord, IsFetch: true, TargetIsBuffer: false));
 
-        // 穿梭车（载货）前往源层井道口放货给提升机
-        var toAccess = BuildShuttleReachStages(
-            topology, shuttleId, sourceCoord, hoist.SourceAccess, isLoaded: true, blockedCargoCells);
-        if (toAccess is null)
+        // 穿梭车（载货）前往 1 层目标输送线格放货（若不同层则乘提升机跨层）
+        var toConveyor = BuildShuttleReachStages(
+            topology, shuttleId, sourceCoord, convCoord, isLoaded: true, blockedCargoCells);
+        if (toConveyor is null)
             return null;
-        stages.AddRange(toAccess);
-        stages.Add(new ShuttleForkStage(shuttleId, hoist.SourceAccess, IsFetch: false, TargetIsBuffer: false));
-
-        if (sourceCoord.Layer != 1)
-            stages.Add(new LiftMoveStage(hoist.HoistId, 1, accessOnLayer1.Value, null));
+        stages.AddRange(toConveyor);
+        stages.Add(new ShuttleForkStage(
+            shuttleId, convCoord, IsFetch: false, TargetIsBuffer: false, ConveyorId: conveyorId));
 
         stages.Add(new ConveyorTransferStage(
-            conveyorId, _options.ConveyorOutboundFromSegment, _options.ConveyorOutboundToSegment, null));
+            conveyorId,
+            _options.ConveyorOutboundFromSegment,
+            _options.ConveyorOutboundToSegment,
+            convCoord,
+            IsInbound: false));
         return stages;
     }
 
@@ -454,17 +455,6 @@ public sealed class TransferTaskOrchestrator
         return stages;
     }
 
-    private static HoistSelection? SelectHoistForLayer(WcsGridTopology topology, int targetLayer)
-    {
-        foreach (var lift in topology.GetLifts())
-        {
-            var access = topology.GetHoistAccess(lift.DeviceId, targetLayer);
-            if (access.HasValue)
-                return new HoistSelection(lift.DeviceId, access.Value, access.Value, 0);
-        }
-        return null;
-    }
-
     private static string? ResolveConveyorId(WcsGridTopology topology, string code)
     {
         var conveyors = topology.GetConveyors();
@@ -479,19 +469,11 @@ public sealed class TransferTaskOrchestrator
     {
         if (task.Type == TransferTaskType.Inbound)
         {
-            if (topology.TryResolveCode(task.TargetCode, out var target))
-            {
-                var hoistIds = topology.GetHoistIds();
-                if (hoistIds.Count > 0 && topology.GetHoistAccess(hoistIds[0], target.Layer) is GridCoord access)
-                {
-                    coord = access;
-                    return true;
-                }
-                coord = target;
+            var conveyorId = ResolveConveyorId(topology, task.SourceCode);
+            if (conveyorId is not null && topology.TryGetConveyorCoord(conveyorId, out coord))
                 return true;
-            }
-            coord = default;
-            return false;
+
+            return topology.TryResolveCode(task.SourceCode, out coord);
         }
 
         return topology.TryResolveCode(task.SourceCode, out coord);

@@ -132,7 +132,18 @@ public sealed class TasksController(
         return Ok(ApiResponse<TransferTaskResponse>.Ok(ToTaskResponse(task), "任务已重新排队等待调度"));
     }
 
-    private static TransferTaskResponse ToTaskResponse(TransferTask task) =>
+    /// <summary>人工确认出库货物已从输送线搬离（操作员及以上）。</summary>
+    [HttpPost("{id:long}/confirm-pickup")]
+    [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
+    public async Task<ActionResult<ApiResponse<TransferTaskResponse>>> ConfirmPickup(
+        long id,
+        CancellationToken cancellationToken)
+    {
+        var task = await wcsControl.ConfirmTaskPickupAsync(id, User.Identity?.Name, cancellationToken);
+        return Ok(ApiResponse<TransferTaskResponse>.Ok(ToTaskResponse(task), "已确认出库货物搬离，任务已完成"));
+    }
+
+    internal static TransferTaskResponse ToTaskResponse(TransferTask task) =>
         new(
             task.Id,
             task.TaskNo,

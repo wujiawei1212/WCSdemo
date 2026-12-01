@@ -54,7 +54,8 @@ public sealed class WcsSimulatorEndToEndTests
             LayoutDraft draft,
             double chargeRatePerSecond = 50,
             int failOnTaskNumber = 0,
-            double travelSecondsPerCell = 0.04)
+            double travelSecondsPerCell = 0.04,
+            bool autoConfirmOutboundPickup = true)
         {
             var dbName = $"wcs-e2e-{Guid.NewGuid():N}";
             var sp = BuildWcsServiceProvider(dbName);
@@ -78,7 +79,8 @@ public sealed class WcsSimulatorEndToEndTests
                         RandomFailureRate: 0,
                         FailOnTaskNumber: failOnTaskNumber,
                         WaitTimeoutSeconds: 60,
-                        RerouteLimit: 1),
+                        RerouteLimit: 1,
+                        AutoConfirmOutboundPickup: autoConfirmOutboundPickup),
                     "e2e-seed");
             }
 
@@ -309,6 +311,7 @@ public sealed class WcsSimulatorEndToEndTests
                     GridCellKind.ChargingStation => SimGridCellType.ChargingStation,
                     GridCellKind.Buffer => SimGridCellType.Buffer,
                     GridCellKind.HoistAccess => SimGridCellType.HoistAccess,
+                    GridCellKind.Conveyor => SimGridCellType.Conveyor,
                     _ => SimGridCellType.Location,
                 },
                 ToSimDirections(c.Connectivity))).ToList();
@@ -402,7 +405,7 @@ public sealed class WcsSimulatorEndToEndTests
             cells.Add(new LayoutCellDraft(layer, 2, 2, GridCellKind.Location, Domain.Layout.GridDirection.North | Domain.Layout.GridDirection.East | Domain.Layout.GridDirection.South | Domain.Layout.GridDirection.West));
             cells.Add(new LayoutCellDraft(layer, 2, 3, GridCellKind.Location, Domain.Layout.GridDirection.North | Domain.Layout.GridDirection.East | Domain.Layout.GridDirection.South | Domain.Layout.GridDirection.West));
             cells.Add(new LayoutCellDraft(layer, 2, 4, GridCellKind.Location, Domain.Layout.GridDirection.North | Domain.Layout.GridDirection.South | Domain.Layout.GridDirection.West));
-            cells.Add(new LayoutCellDraft(layer, 3, 1, GridCellKind.Aisle, Domain.Layout.GridDirection.North | Domain.Layout.GridDirection.East));
+            cells.Add(new LayoutCellDraft(layer, 3, 1, layer == 1 ? GridCellKind.Conveyor : GridCellKind.Aisle, Domain.Layout.GridDirection.North | Domain.Layout.GridDirection.East));
             cells.Add(new LayoutCellDraft(layer, 3, 2, GridCellKind.Aisle, Domain.Layout.GridDirection.North | Domain.Layout.GridDirection.East | Domain.Layout.GridDirection.West));
             cells.Add(new LayoutCellDraft(layer, 3, 3, GridCellKind.Buffer, Domain.Layout.GridDirection.North | Domain.Layout.GridDirection.East | Domain.Layout.GridDirection.West));
             cells.Add(new LayoutCellDraft(layer, 3, 4, GridCellKind.Aisle, Domain.Layout.GridDirection.North | Domain.Layout.GridDirection.West));
@@ -416,7 +419,7 @@ public sealed class WcsSimulatorEndToEndTests
             cells,
             [
                 new LayoutDeviceDraft("SHUTTLE-01", DeviceKind.Shuttle, ports[0], 2, 1, 1, shuttleBattery),
-                new LayoutDeviceDraft("CONVEYOR-01", DeviceKind.Conveyor, ports[1], 1, 1, 1, null),
+                new LayoutDeviceDraft("CONVEYOR-01", DeviceKind.Conveyor, ports[1], 3, 1, 1, null),
                 new LayoutDeviceDraft("LIFT-01", DeviceKind.Lift, ports[2], 1, 1, 1, null),
                 new LayoutDeviceDraft("LIFT-02", DeviceKind.Lift, ports[3], 1, 4, 1, null),
             ]);
@@ -424,10 +427,10 @@ public sealed class WcsSimulatorEndToEndTests
 
     private static LayoutDraft CreateBlindAlleyDraft()
     {
-        var ports = AllocateDistinctPorts(3);
+        var ports = AllocateDistinctPorts(2);
         var cells = new List<LayoutCellDraft>
         {
-            new(1, 1, 1, GridCellKind.HoistAccess, Domain.Layout.GridDirection.East | Domain.Layout.GridDirection.South),
+            new(1, 1, 1, GridCellKind.Conveyor, Domain.Layout.GridDirection.East | Domain.Layout.GridDirection.South),
             new(1, 1, 2, GridCellKind.Aisle, Domain.Layout.GridDirection.East | Domain.Layout.GridDirection.West),
             new(1, 1, 3, GridCellKind.ChargingStation, Domain.Layout.GridDirection.East | Domain.Layout.GridDirection.West),
             new(1, 1, 4, GridCellKind.Buffer, Domain.Layout.GridDirection.West),
@@ -446,7 +449,6 @@ public sealed class WcsSimulatorEndToEndTests
             [
                 new LayoutDeviceDraft("SHUTTLE-01", DeviceKind.Shuttle, ports[0], 1, 2, 1, 90),
                 new LayoutDeviceDraft("CONVEYOR-01", DeviceKind.Conveyor, ports[1], 1, 1, 1, null),
-                new LayoutDeviceDraft("LIFT-01", DeviceKind.Lift, ports[2], 1, 1, 1, null),
             ]);
     }
 
@@ -855,5 +857,247 @@ public sealed class WcsSimulatorEndToEndTests
             Assert.Single(allSteps, s => s.Command == DeviceCommands.Fetch);
             Assert.Contains(allSteps, s => s.Command == DeviceCommands.Store && s.Status == TaskStepStatus.Completed);
         }
+    }
+
+    [Fact]
+    public async Task OutboundAutoConfirm_CrossLayer_CompletesAndReleasesConveyorPort()
+    {
+        await using var harness = await E2EHarness.StartAsync(
+            CreateStandardDraft(),
+            autoConfirmOutboundPickup: true);
+
+        using (var scope = harness.Services.CreateScope())
+        {
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+            var containers = scope.ServiceProvider.GetRequiredService<IContainerRepository>();
+            var outbound = scope.ServiceProvider.GetRequiredService<IOutboundService>();
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+
+            var item = await items.CreateAsync("SKU-OUT-AUTO", "跨层自动出库物料", "标准箱");
+            var srcL2 = (await locations.GetByCodeAsync("R2-C03-L02"))!;
+            srcL2.Occupy();
+            await containers.AddAsync(new Container("CTN-OUT-AUTO-1", item.Id, 5, srcL2.Id));
+            await db.SaveChangesAsync();
+
+            await outbound.CreateAsync("OUT-AUTO-L2", [new OrderLineInput(item.Id, 5)]);
+            await outbound.AllocateAsync("OUT-AUTO-L2", "e2e");
+            await outbound.StartPickingAsync("OUT-AUTO-L2", "e2e");
+        }
+        harness.Engine.NotifyWakeup("outbound-auto-l2");
+
+        await harness.WaitUntilAsync(async sp =>
+        {
+            var outbound = sp.GetRequiredService<IOutboundService>();
+            var locations = sp.GetRequiredService<ILocationRepository>();
+            var ctrl = sp.GetRequiredService<IWcsControlService>();
+            var order = await outbound.GetByNoAsync("OUT-AUTO-L2");
+            var srcL2 = await locations.GetByCodeAsync("R2-C03-L02");
+            var conveyorLocked = ctrl.ListReservations()
+                .Any(r => r.ResourceKey == "ConveyorPort(CONVEYOR-01)");
+            return order?.Status == OutboundOrderStatus.Completed
+                && srcL2?.Status == LocationStatus.Free
+                && !conveyorLocked;
+        });
+    }
+
+    [Fact]
+    public async Task OutboundManualConfirm_FreesShuttleImmediatelyBlocksSecondTaskUntilConfirmed()
+    {
+        await using var harness = await E2EHarness.StartAsync(
+            CreateStandardDraft(),
+            autoConfirmOutboundPickup: false);
+
+        long outboundTaskId;
+        long moveContainerId;
+        long moveDstLocId;
+        long itemId;
+        using (var scope = harness.Services.CreateScope())
+        {
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+            var containers = scope.ServiceProvider.GetRequiredService<IContainerRepository>();
+            var outbound = scope.ServiceProvider.GetRequiredService<IOutboundService>();
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+
+            var item = await items.CreateAsync("SKU-OUT-MAN", "手动确认出库物料", "标准箱");
+            itemId = item.Id;
+            var srcOut = (await locations.GetByCodeAsync("R2-C01-L01"))!;
+            var srcMv = (await locations.GetByCodeAsync("R2-C02-L01"))!;
+            var dstMv = (await locations.GetByCodeAsync("R2-C04-L01"))!;
+            srcOut.Occupy();
+            srcMv.Occupy();
+            await containers.AddAsync(new Container("CTN-MAN-OUT", item.Id, 4, srcOut.Id));
+            var ctnMv = new Container("CTN-MAN-MV", item.Id, 2, srcMv.Id);
+            await containers.AddAsync(ctnMv);
+            await db.SaveChangesAsync();
+            moveContainerId = ctnMv.Id;
+            moveDstLocId = dstMv.Id;
+
+            await outbound.CreateAsync("OUT-MAN-1", [new OrderLineInput(item.Id, 4)]);
+            await outbound.AllocateAsync("OUT-MAN-1", "e2e");
+            await outbound.StartPickingAsync("OUT-MAN-1", "e2e");
+            outboundTaskId = (await tasks.ListAllAsync()).Single().Id;
+        }
+        harness.Engine.NotifyWakeup("outbound-manual");
+
+        // 1. 等待出库任务进入 WaitingPickup，且 CONVEYOR-01 保持独占锁、出库单尚未完成
+        await harness.WaitUntilAsync(async sp =>
+        {
+            var tasks = sp.GetRequiredService<ITransferTaskRepository>();
+            var ctrl = sp.GetRequiredService<IWcsControlService>();
+            var outbound = sp.GetRequiredService<IOutboundService>();
+            var t = await tasks.GetByIdAsync(outboundTaskId);
+            var order = await outbound.GetByNoAsync("OUT-MAN-1");
+            var hasLock = ctrl.ListReservations()
+                .Any(r => r.ResourceKey == "ConveyorPort(CONVEYOR-01)" && r.TaskId == outboundTaskId);
+            return t?.Status == TransferTaskStatus.WaitingPickup
+                && order?.Status != OutboundOrderStatus.Completed
+                && hasLock;
+        });
+
+        // 2. 穿梭车已立即释放空闲：创建移库任务应由同一台 SHUTTLE-01 立即接单并完成
+        string moveOrderNo;
+        using (var scope = harness.Services.CreateScope())
+        {
+            var relocation = scope.ServiceProvider.GetRequiredService<IRelocationService>();
+            var moveOrder = await relocation.CreateAndStartAsync(moveContainerId, moveDstLocId, "e2e");
+            moveOrderNo = moveOrder.OrderNo;
+        }
+        harness.Engine.NotifyWakeup("move-while-waiting-pickup");
+
+        await harness.WaitUntilAsync(async sp =>
+        {
+            var relocation = sp.GetRequiredService<IRelocationService>();
+            var order = await relocation.GetByNoAsync(moveOrderNo);
+            return order?.Status == MoveOrderStatus.Completed;
+        });
+
+        // 3. 在确认搬离前创建入库任务，必须被 ConveyorPort(CONVEYOR-01) 锁阻塞而不得完成
+        using (var scope = harness.Services.CreateScope())
+        {
+            var inbound = scope.ServiceProvider.GetRequiredService<IInboundService>();
+            await inbound.CreateAsync("IN-BLOCKED-1", [new OrderLineInput(itemId, 3)]);
+            await inbound.ReceiveAsync("IN-BLOCKED-1", "e2e");
+        }
+        harness.Engine.NotifyWakeup("inbound-while-waiting-pickup");
+        await Task.Delay(300);
+
+        using (var scope = harness.Services.CreateScope())
+        {
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var steps = scope.ServiceProvider.GetRequiredService<ITaskStepRepository>();
+            var inboundTask = (await tasks.ListAllAsync(type: TransferTaskType.Inbound)).Single();
+            var inboundSteps = await steps.ListByTaskAsync(inboundTask.Id);
+            Assert.Empty(inboundSteps);
+        }
+
+        // 4. 人工按出库口确认搬离：出库单闭环、锁释放、被阻塞的入库任务立即继续并完成
+        using (var scope = harness.Services.CreateScope())
+        {
+            var ctrl = scope.ServiceProvider.GetRequiredService<IWcsControlService>();
+            var confirmed = await ctrl.ConfirmConveyorPickupAsync("CONVEYOR-01", "op-1");
+            Assert.Equal(outboundTaskId, confirmed.Id);
+            Assert.Equal(TransferTaskStatus.Completed, confirmed.Status);
+        }
+
+        await harness.WaitUntilAsync(async sp =>
+        {
+            var outbound = sp.GetRequiredService<IOutboundService>();
+            var inbound = sp.GetRequiredService<IInboundService>();
+            var outOrder = await outbound.GetByNoAsync("OUT-MAN-1");
+            var inOrder = await inbound.GetByNoAsync("IN-BLOCKED-1");
+            return outOrder?.Status == OutboundOrderStatus.Completed
+                && inOrder?.Status == InboundOrderStatus.Completed;
+        });
+    }
+
+    [Fact]
+    public async Task WcsEngineRestart_RestoresWaitingPickupConveyorLockAndBlocksNewTaskUntilConfirmed()
+    {
+        await using var harness = await E2EHarness.StartAsync(
+            CreateStandardDraft(),
+            autoConfirmOutboundPickup: false);
+
+        long outboundTaskId;
+        long itemId;
+        using (var scope = harness.Services.CreateScope())
+        {
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+            var containers = scope.ServiceProvider.GetRequiredService<IContainerRepository>();
+            var outbound = scope.ServiceProvider.GetRequiredService<IOutboundService>();
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+
+            var item = await items.CreateAsync("SKU-RESTART-WP", "重启恢复WaitingPickup物料", "标准箱");
+            itemId = item.Id;
+            var src = (await locations.GetByCodeAsync("R2-C01-L01"))!;
+            src.Occupy();
+            await containers.AddAsync(new Container("CTN-WP-1", item.Id, 6, src.Id));
+            await db.SaveChangesAsync();
+
+            await outbound.CreateAsync("OUT-WP-RESTART", [new OrderLineInput(item.Id, 6)]);
+            await outbound.AllocateAsync("OUT-WP-RESTART", "e2e");
+            await outbound.StartPickingAsync("OUT-WP-RESTART", "e2e");
+            outboundTaskId = (await tasks.ListAllAsync()).Single().Id;
+        }
+        harness.Engine.NotifyWakeup("outbound-wp-restart");
+
+        await harness.WaitUntilAsync(async sp =>
+        {
+            var tasks = sp.GetRequiredService<ITransferTaskRepository>();
+            var t = await tasks.GetByIdAsync(outboundTaskId);
+            return t?.Status == TransferTaskStatus.WaitingPickup;
+        });
+
+        // 停机重启 WCS 引擎，验证启动后立即恢复 ConveyorPort(CONVEYOR-01) 独占锁
+        await harness.RestartWcsEngineAsync();
+
+        await harness.WaitUntilAsync(sp =>
+        {
+            var ctrl = sp.GetRequiredService<IWcsControlService>();
+            var restoredLock = ctrl.ListReservations()
+                .Any(r => r.ResourceKey == "ConveyorPort(CONVEYOR-01)" && r.TaskId == outboundTaskId);
+            return Task.FromResult(restoredLock);
+        });
+
+        // 在确认搬离前创建新入库任务，应被恢复后的锁阻塞
+        using (var scope = harness.Services.CreateScope())
+        {
+            var inbound = scope.ServiceProvider.GetRequiredService<IInboundService>();
+            await inbound.CreateAsync("IN-AFTER-RESTART", [new OrderLineInput(itemId, 2)]);
+            await inbound.ReceiveAsync("IN-AFTER-RESTART", "e2e");
+        }
+        harness.Engine.NotifyWakeup("inbound-after-wp-restart");
+        await Task.Delay(300);
+
+        using (var scope = harness.Services.CreateScope())
+        {
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var steps = scope.ServiceProvider.GetRequiredService<ITaskStepRepository>();
+            var inboundTask = (await tasks.ListAllAsync(type: TransferTaskType.Inbound)).Single();
+            var inboundSteps = await steps.ListByTaskAsync(inboundTask.Id);
+            Assert.Empty(inboundSteps);
+        }
+
+        // 人工按任务号确认搬离后，出库闭环且新入库任务立即放行完成
+        using (var scope = harness.Services.CreateScope())
+        {
+            var ctrl = scope.ServiceProvider.GetRequiredService<IWcsControlService>();
+            var confirmed = await ctrl.ConfirmTaskPickupAsync(outboundTaskId, "admin");
+            Assert.Equal(TransferTaskStatus.Completed, confirmed.Status);
+        }
+
+        await harness.WaitUntilAsync(async sp =>
+        {
+            var outbound = sp.GetRequiredService<IOutboundService>();
+            var inbound = sp.GetRequiredService<IInboundService>();
+            var outOrder = await outbound.GetByNoAsync("OUT-WP-RESTART");
+            var inOrder = await inbound.GetByNoAsync("IN-AFTER-RESTART");
+            return outOrder?.Status == OutboundOrderStatus.Completed
+                && inOrder?.Status == InboundOrderStatus.Completed;
+        });
     }
 }

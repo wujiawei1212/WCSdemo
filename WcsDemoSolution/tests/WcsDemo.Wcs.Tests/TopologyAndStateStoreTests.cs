@@ -26,7 +26,7 @@ public sealed class TopologyAndStateStoreTests
             cells.Add(new GridCell(1, layer, 2, 3, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West));
             cells.Add(new GridCell(1, layer, 2, 4, GridCellKind.Location, GridDirection.North | GridDirection.South | GridDirection.West));
 
-            cells.Add(new GridCell(1, layer, 3, 1, GridCellKind.Aisle, GridDirection.North | GridDirection.East));
+            cells.Add(new GridCell(1, layer, 3, 1, layer == 1 ? GridCellKind.Conveyor : GridCellKind.Aisle, GridDirection.North | GridDirection.East));
             cells.Add(new GridCell(1, layer, 3, 2, GridCellKind.Aisle, GridDirection.North | GridDirection.East | GridDirection.West));
             cells.Add(new GridCell(1, layer, 3, 3, GridCellKind.Buffer, GridDirection.North | GridDirection.East | GridDirection.West));
             cells.Add(new GridCell(1, layer, 3, 4, GridCellKind.Aisle, GridDirection.North | GridDirection.West));
@@ -36,7 +36,7 @@ public sealed class TopologyAndStateStoreTests
         {
             new(1, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 2, 1, 1, 80),
             new(1, "SHUTTLE-02", DeviceKind.Shuttle, 5102, 2, 4, 1, 80),
-            new(1, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 1, 1, 1),
+            new(1, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 3, 1, 1),
             new(1, "LIFT-01", DeviceKind.Lift, 5301, 1, 1, 1),
             new(1, "LIFT-02", DeviceKind.Lift, 5302, 1, 4, 1),
         };
