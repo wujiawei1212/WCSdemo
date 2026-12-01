@@ -22,12 +22,13 @@ public sealed class SimulationSetting : Entity
         double randomFailureRate = 0.01,
         int failOnTaskNumber = 0,
         int waitTimeoutSeconds = 60,
-        int rerouteLimit = 1)
+        int rerouteLimit = 1,
+        bool autoConfirmOutboundPickup = true)
     {
         SetValues(travelSecondsPerCell, forkSecondsPerOperation, conveyorSecondsPerSegment,
             liftSecondsPerLayer, batteryDrainPerCell, forkBatteryDrain, chargeRatePerSecond,
             targetChargeLevel, statusReportIntervalSeconds, randomFailureRate,
-            failOnTaskNumber, waitTimeoutSeconds, rerouteLimit);
+            failOnTaskNumber, waitTimeoutSeconds, rerouteLimit, autoConfirmOutboundPickup);
     }
 
     public double TravelSecondsPerCell { get; private set; }
@@ -56,6 +57,9 @@ public sealed class SimulationSetting : Entity
 
     public int RerouteLimit { get; private set; }
 
+    /// <summary>出库送达出库口后是否自动确认取货（关闭后需人工确认取货）。</summary>
+    public bool AutoConfirmOutboundPickup { get; private set; } = true;
+
     public void Update(
         double travelSecondsPerCell,
         double forkSecondsPerOperation,
@@ -69,12 +73,13 @@ public sealed class SimulationSetting : Entity
         double randomFailureRate,
         int failOnTaskNumber,
         int waitTimeoutSeconds,
-        int rerouteLimit)
+        int rerouteLimit,
+        bool autoConfirmOutboundPickup = true)
     {
         SetValues(travelSecondsPerCell, forkSecondsPerOperation, conveyorSecondsPerSegment,
             liftSecondsPerLayer, batteryDrainPerCell, forkBatteryDrain, chargeRatePerSecond,
             targetChargeLevel, statusReportIntervalSeconds, randomFailureRate,
-            failOnTaskNumber, waitTimeoutSeconds, rerouteLimit);
+            failOnTaskNumber, waitTimeoutSeconds, rerouteLimit, autoConfirmOutboundPickup);
     }
 
     private void SetValues(
@@ -90,7 +95,8 @@ public sealed class SimulationSetting : Entity
         double randomFailureRate,
         int failOnTaskNumber,
         int waitTimeoutSeconds,
-        int rerouteLimit)
+        int rerouteLimit,
+        bool autoConfirmOutboundPickup = true)
     {
         if (!double.IsFinite(travelSecondsPerCell)
             || !double.IsFinite(forkSecondsPerOperation)
@@ -131,5 +137,6 @@ public sealed class SimulationSetting : Entity
         FailOnTaskNumber = failOnTaskNumber;
         WaitTimeoutSeconds = waitTimeoutSeconds;
         RerouteLimit = rerouteLimit;
+        AutoConfirmOutboundPickup = autoConfirmOutboundPickup;
     }
 }

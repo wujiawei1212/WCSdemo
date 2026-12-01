@@ -90,6 +90,27 @@ public sealed class TransferTask : Entity
         FinishedAt = DateTime.UtcNow;
     }
 
+    /// <summary>出库任务货物送达出库口后进入等待取货状态，等待人工确认取走。</summary>
+    public void MarkWaitingPickup()
+    {
+        if (Type != TransferTaskType.Outbound)
+            throw new DomainException($"任务 {TaskNo} 类型为 {Type}，仅出库任务可标记等待取货");
+        if (Status != TransferTaskStatus.Executing)
+            throw new DomainException($"任务 {TaskNo} 当前状态 {Status} 不能标记等待取货");
+
+        Status = TransferTaskStatus.WaitingPickup;
+    }
+
+    /// <summary>人工确认取货后将任务置为已完成。</summary>
+    public void ConfirmPickup()
+    {
+        if (Status != TransferTaskStatus.WaitingPickup)
+            throw new DomainException($"任务 {TaskNo} 当前状态 {Status} 不能确认取货");
+
+        Status = TransferTaskStatus.Completed;
+        FinishedAt = DateTime.UtcNow;
+    }
+
     public void Fail(string errorCode)
     {
         if (Status is not (TransferTaskStatus.Queued or TransferTaskStatus.Executing))

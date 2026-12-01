@@ -30,6 +30,9 @@ public sealed class OutboundOrderLine : Entity
 
     public long? SourceLocationId { get; private set; }
 
+    /// <summary>分配的目标出库输送线/出库口编号（可选）。</summary>
+    public string? TargetConveyorId { get; private set; }
+
     /// <summary>分配库存：绑定容器与源库位，只允许一次。</summary>
     public void Reserve(long containerId, long sourceLocationId)
     {
@@ -40,5 +43,18 @@ public sealed class OutboundOrderLine : Entity
 
         ContainerId = containerId;
         SourceLocationId = sourceLocationId;
+    }
+
+    /// <summary>分配目标出库口编号。</summary>
+    public void AssignConveyor(string conveyorId)
+    {
+        if (string.IsNullOrWhiteSpace(conveyorId))
+            throw new DomainException("出库口编号不能为空");
+
+        var normalized = conveyorId.Trim();
+        if (normalized.Length > 32)
+            throw new DomainException("出库口编号长度不能超过 32");
+
+        TargetConveyorId = normalized;
     }
 }

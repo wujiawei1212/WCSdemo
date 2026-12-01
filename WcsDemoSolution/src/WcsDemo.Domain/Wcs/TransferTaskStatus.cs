@@ -5,6 +5,7 @@ public enum TransferTaskStatus
 {
     Queued,
     Executing,
+    WaitingPickup,
     Completed,
     Failed,
 }

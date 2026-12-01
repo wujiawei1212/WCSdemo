@@ -8,4 +8,5 @@ public enum GridCellKind
     ChargingStation,
     Buffer,
     HoistAccess,
+    Conveyor,
 }

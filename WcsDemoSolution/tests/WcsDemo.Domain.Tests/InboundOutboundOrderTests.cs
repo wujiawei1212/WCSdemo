@@ -171,4 +171,63 @@ public class InboundOutboundOrderTests
         Assert.Throws<DomainException>(() => inbound.AddLine(itemId, quantity));
         Assert.Throws<DomainException>(() => outbound.AddLine(itemId, quantity));
     }
+
+    [Fact]
+    public void Inbound_ConstructorAndBindConveyor_TrimAndSetSourceConveyorId()
+    {
+        var orderWithPort = new InboundOrder("IN-0002", "  CV-01  ");
+        Assert.Equal("CV-01", orderWithPort.SourceConveyorId);
+
+        var order = new InboundOrder("IN-0003");
+        Assert.Null(order.SourceConveyorId);
+
+        order.BindConveyor("  CV-02  ");
+        Assert.Equal("CV-02", order.SourceConveyorId);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Inbound_BindConveyor_Blank_Throws(string conveyorId)
+    {
+        var order = new InboundOrder("IN-0004");
+
+        Assert.Throws<DomainException>(() => order.BindConveyor(conveyorId));
+        Assert.Throws<DomainException>(() => new InboundOrder("IN-0005", conveyorId));
+    }
+
+    [Fact]
+    public void Inbound_BindConveyor_ExceedingMaxLength_Throws()
+    {
+        var order = new InboundOrder("IN-0006");
+        var tooLong = new string('C', 33);
+
+        Assert.Throws<DomainException>(() => order.BindConveyor(tooLong));
+        Assert.Throws<DomainException>(() => new InboundOrder("IN-0007", tooLong));
+    }
+
+    [Fact]
+    public void Inbound_BindConveyor_WhenNotCreated_Throws()
+    {
+        var order = new InboundOrder("IN-0008");
+        order.AddLine(1, 5);
+        order.StartReceiving();
+
+        Assert.Throws<DomainException>(() => order.BindConveyor("CV-01"));
+    }
+
+    [Fact]
+    public void OutboundLine_AssignConveyor_TrimsAndValidates()
+    {
+        var order = new OutboundOrder("OUT-0002");
+        var line = order.AddLine(1, 5);
+        Assert.Null(line.TargetConveyorId);
+
+        line.AssignConveyor("  CV-OUT-01  ");
+        Assert.Equal("CV-OUT-01", line.TargetConveyorId);
+
+        Assert.Throws<DomainException>(() => line.AssignConveyor(""));
+        Assert.Throws<DomainException>(() => line.AssignConveyor("   "));
+        Assert.Throws<DomainException>(() => line.AssignConveyor(new string('C', 33)));
+    }
 }

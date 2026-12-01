@@ -27,7 +27,10 @@ public interface ITransferTaskRepository
         int take = 200,
         CancellationToken cancellationToken = default);
 
-    /// <summary>是否存在排队中或执行中的搬运任务。</summary>
+    /// <summary>等待人工确认取货的出库任务：按创建顺序（Id 升序）。</summary>
+    Task<IReadOnlyList<TransferTask>> ListWaitingPickupAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>是否存在排队中、执行中或等待取货的搬运任务。</summary>
     Task<bool> AnyActiveAsync(CancellationToken cancellationToken = default);
 
     Task AddAsync(TransferTask task, CancellationToken cancellationToken = default);

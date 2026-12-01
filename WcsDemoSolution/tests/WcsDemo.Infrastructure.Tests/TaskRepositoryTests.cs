@@ -147,4 +147,59 @@ public class TaskRepositoryTests
         Assert.True(result[0].OccurredAt <= result[1].OccurredAt);
         Assert.True(result[1].OccurredAt <= result[2].OccurredAt);
     }
+
+    [Fact]
+    public async Task ListWaitingPickupAsync_ReturnsOnlyWaitingPickupOrderedById()
+    {
+        using var db = TestDbContexts.InMemory();
+        var repository = new TransferTaskRepository(db);
+
+        var queued = new TransferTask("TASK-Q", TransferTaskType.Outbound, 80, "R1-C01-L01", "CONVEYOR-01");
+        var executing = new TransferTask("TASK-E", TransferTaskType.Outbound, 80, "R1-C02-L01", "CONVEYOR-01");
+        executing.Start();
+
+        var waiting1 = new TransferTask("TASK-W1", TransferTaskType.Outbound, 80, "R1-C03-L01", "CONVEYOR-01");
+        waiting1.Start();
+        waiting1.MarkWaitingPickup();
+
+        var waiting2 = new TransferTask("TASK-W2", TransferTaskType.Outbound, 90, "R1-C04-L01", "CONVEYOR-02");
+        waiting2.Start();
+        waiting2.MarkWaitingPickup();
+
+        var completed = new TransferTask("TASK-C", TransferTaskType.Outbound, 80, "R1-C05-L01", "CONVEYOR-01");
+        completed.Start();
+        completed.MarkWaitingPickup();
+        completed.ConfirmPickup();
+
+        await repository.AddAsync(queued);
+        await repository.AddAsync(executing);
+        await repository.AddAsync(waiting1);
+        await repository.AddAsync(waiting2);
+        await repository.AddAsync(completed);
+        await db.SaveChangesAsync();
+
+        var result = await repository.ListWaitingPickupAsync();
+
+        Assert.Equal(new[] { "TASK-W1", "TASK-W2" }, result.Select(x => x.TaskNo).ToArray());
+    }
+
+    [Fact]
+    public async Task AnyActiveAsync_ReturnsTrueWhileWaitingPickupAndFalseAfterConfirm()
+    {
+        using var db = TestDbContexts.InMemory();
+        var repository = new TransferTaskRepository(db);
+
+        var task = new TransferTask("TASK-WAIT", TransferTaskType.Outbound, 80, "R1-C01-L01", "CONVEYOR-01");
+        task.Start();
+        task.MarkWaitingPickup();
+        await repository.AddAsync(task);
+        await db.SaveChangesAsync();
+
+        Assert.True(await repository.AnyActiveAsync());
+
+        task.ConfirmPickup();
+        await db.SaveChangesAsync();
+
+        Assert.False(await repository.AnyActiveAsync());
+    }
 }

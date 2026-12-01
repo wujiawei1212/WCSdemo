@@ -22,5 +22,8 @@ public sealed class SimulationSettingConfiguration : IEntityTypeConfiguration<Si
     {
         builder.ToTable("SimulationSettings");
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.AutoConfirmOutboundPickup)
+            .HasDefaultValue(true)
+            .ValueGeneratedNever();
     }
 }

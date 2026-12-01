@@ -13,6 +13,7 @@ public sealed class InboundOrderConfiguration : IEntityTypeConfiguration<Inbound
         builder.Property(x => x.OrderNo).HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.OrderNo).IsUnique();
         builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
+        builder.Property(x => x.SourceConveyorId).HasMaxLength(32);
         builder.Property(x => x.CreatedAt).HasColumnType(DbTypes.Timestamp).IsRequired();
         builder.HasIndex(x => x.Status);
         builder.HasMany(x => x.Lines)
@@ -62,6 +63,7 @@ public sealed class OutboundOrderLineConfiguration : IEntityTypeConfiguration<Ou
     {
         builder.ToTable("OutboundOrderLines");
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.TargetConveyorId).HasMaxLength(32);
         builder.HasIndex(x => x.OutboundOrderId);
         builder.HasIndex(x => x.ContainerId);
         builder.HasOne<Item>()

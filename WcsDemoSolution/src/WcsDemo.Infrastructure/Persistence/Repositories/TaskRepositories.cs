@@ -64,9 +64,18 @@ public sealed class TransferTaskRepository(WcsDbContext db) : ITransferTaskRepos
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<TransferTask>> ListWaitingPickupAsync(
+        CancellationToken cancellationToken = default) =>
+        await db.TransferTasks
+            .Where(x => x.Status == TransferTaskStatus.WaitingPickup)
+            .OrderBy(x => x.Id)
+            .ToListAsync(cancellationToken);
+
     public Task<bool> AnyActiveAsync(CancellationToken cancellationToken = default) =>
         db.TransferTasks.AnyAsync(
-            x => x.Status == TransferTaskStatus.Queued || x.Status == TransferTaskStatus.Executing,
+            x => x.Status == TransferTaskStatus.Queued
+                || x.Status == TransferTaskStatus.Executing
+                || x.Status == TransferTaskStatus.WaitingPickup,
             cancellationToken);
 
     public async Task AddAsync(TransferTask task, CancellationToken cancellationToken = default) =>

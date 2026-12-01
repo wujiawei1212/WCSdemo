@@ -11,7 +11,7 @@ public sealed class InboundOrder : Entity
     {
     }
 
-    public InboundOrder(string orderNo)
+    public InboundOrder(string orderNo, string? sourceConveyorId = null)
     {
         if (string.IsNullOrWhiteSpace(orderNo))
             throw new DomainException("入库单号不能为空");
@@ -20,15 +20,36 @@ public sealed class InboundOrder : Entity
 
         OrderNo = orderNo;
         CreatedAt = DateTime.UtcNow;
+
+        if (sourceConveyorId is not null)
+            BindConveyor(sourceConveyorId);
     }
 
     public string OrderNo { get; private set; } = null!;
 
     public InboundOrderStatus Status { get; private set; } = InboundOrderStatus.Created;
 
+    /// <summary>绑定的入库输送线/入库口编号（可选）。</summary>
+    public string? SourceConveyorId { get; private set; }
+
     public DateTime CreatedAt { get; private set; }
 
     public IReadOnlyCollection<InboundOrderLine> Lines => _lines;
+
+    /// <summary>绑定入库口编号（仅新建状态允许绑定）。</summary>
+    public void BindConveyor(string conveyorId)
+    {
+        if (Status != InboundOrderStatus.Created)
+            throw new DomainException($"入库单 {OrderNo} 当前状态 {Status} 不能绑定入库口");
+        if (string.IsNullOrWhiteSpace(conveyorId))
+            throw new DomainException("入库口编号不能为空");
+
+        var normalized = conveyorId.Trim();
+        if (normalized.Length > 32)
+            throw new DomainException("入库口编号长度不能超过 32");
+
+        SourceConveyorId = normalized;
+    }
 
     public InboundOrderLine AddLine(long itemId, int quantity)
     {

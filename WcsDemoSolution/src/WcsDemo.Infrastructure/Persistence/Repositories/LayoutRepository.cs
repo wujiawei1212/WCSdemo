@@ -95,7 +95,7 @@ public sealed class LayoutRepository(WcsDbContext db) : ILayoutRepository
         CancellationToken cancellationToken = default) =>
         await db.ChargingStations
             .Where(x => x.LayoutVersionId == layoutVersionId)
-            .OrderBy(x => x.Layer)
+            .OrderBy(x => x.Layer).ThenBy(x => x.Row).ThenBy(x => x.Column)
             .ToListAsync(cancellationToken);
 
     public async Task AddBufferPositionsAsync(

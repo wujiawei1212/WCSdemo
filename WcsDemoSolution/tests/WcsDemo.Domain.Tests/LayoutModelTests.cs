@@ -167,4 +167,31 @@ public class LayoutModelTests
     {
         Assert.Throws<DomainException>(() => new SimulationSetting(travelSecondsPerCell: value));
     }
+
+    [Fact]
+    public void SimulationSetting_AutoConfirmOutboundPickup_DefaultsTrueAndCanUpdate()
+    {
+        var defaultSetting = new SimulationSetting();
+        Assert.True(defaultSetting.AutoConfirmOutboundPickup);
+
+        var manualSetting = new SimulationSetting(autoConfirmOutboundPickup: false);
+        Assert.False(manualSetting.AutoConfirmOutboundPickup);
+
+        defaultSetting.Update(
+            1.0, 2.0, 1.5, 4.0, 0.2, 0.5, 0.5, 90, 5, 0.01, 0, 60, 1,
+            autoConfirmOutboundPickup: false);
+        Assert.False(defaultSetting.AutoConfirmOutboundPickup);
+
+        // 旧调用签名不传第 14 个参数时默认保持 true
+        defaultSetting.Update(1.0, 2.0, 1.5, 4.0, 0.2, 0.5, 0.5, 90, 5, 0.01, 0, 60, 1);
+        Assert.True(defaultSetting.AutoConfirmOutboundPickup);
+    }
+
+    [Fact]
+    public void GridCell_SupportsConveyorKind()
+    {
+        var cell = new GridCell(1, 1, 1, 1, GridCellKind.Conveyor, GridDirection.South);
+
+        Assert.Equal(GridCellKind.Conveyor, cell.Kind);
+    }
 }

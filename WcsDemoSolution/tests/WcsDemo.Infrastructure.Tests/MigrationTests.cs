@@ -9,15 +9,16 @@ namespace WcsDemo.Infrastructure.Tests;
 public class MigrationTests
 {
     [Fact]
-    public void Migrations_ContainInitialCreateAndIdentityTablesInOrder()
+    public void Migrations_ContainAllThreeMigrationsInOrder()
     {
         using var db = TestDbContexts.MySql();
 
         var migrations = db.Database.GetMigrations().ToList();
 
-        Assert.Equal(2, migrations.Count);
+        Assert.Equal(3, migrations.Count);
         Assert.EndsWith("_InitialCreate", migrations[0], StringComparison.Ordinal);
         Assert.EndsWith("_AddIdentityTables", migrations[1], StringComparison.Ordinal);
+        Assert.EndsWith("_AddConveyorPortsAndMultiChargingStations", migrations[2], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -77,11 +78,17 @@ public class MigrationTests
         // 关键唯一索引与组合索引
         Assert.Contains("CREATE UNIQUE INDEX `IX_Locations_Code`", upScript);
         Assert.Contains("CREATE UNIQUE INDEX `IX_Locations_Row_Column_Layer`", upScript);
-        Assert.Contains("CREATE UNIQUE INDEX `IX_ChargingStations_LayoutVersionId_Layer`", upScript);
+        Assert.Contains("ALTER TABLE `ChargingStations` DROP INDEX `IX_ChargingStations_LayoutVersionId_Layer`", upScript);
+        Assert.Contains("CREATE UNIQUE INDEX `IX_ChargingStations_LayoutVersionId_Layer_Row_Column`", upScript);
         Assert.Contains("CREATE UNIQUE INDEX `IX_ChargingPolicies_DeviceId`", upScript);
         Assert.Contains("CREATE UNIQUE INDEX `IX_TransferTasks_TaskNo`", upScript);
         Assert.Contains("CREATE UNIQUE INDEX `UserNameIndex`", upScript);
         Assert.Contains("CREATE UNIQUE INDEX `RoleNameIndex`", upScript);
+
+        // Phase 9 输送线绑定与出库自动确认取货字段
+        Assert.Contains("ALTER TABLE `SimulationSettings` ADD `AutoConfirmOutboundPickup` tinyint(1) NOT NULL DEFAULT TRUE", upScript);
+        Assert.Contains("ALTER TABLE `InboundOrders` ADD `SourceConveyorId` varchar(32)", upScript);
+        Assert.Contains("ALTER TABLE `OutboundOrderLines` ADD `TargetConveyorId` varchar(32)", upScript);
 
         // 关键外键及其删除行为
         Assert.Contains("CONSTRAINT `FK_TaskSteps_TransferTasks_TransferTaskId`", upScript);
@@ -99,8 +106,18 @@ public class MigrationTests
         var migrator = db.GetService<IMigrator>();
         var migrations = db.Database.GetMigrations().ToList();
 
+        var downPhase9 = migrator.GenerateScript(
+            fromMigration: migrations[2],
+            toMigration: migrations[1]);
+
+        Assert.Contains("ALTER TABLE `ChargingStations` DROP INDEX `IX_ChargingStations_LayoutVersionId_Layer_Row_Column`", downPhase9);
+        Assert.Contains("ALTER TABLE `SimulationSettings` DROP COLUMN `AutoConfirmOutboundPickup`", downPhase9);
+        Assert.Contains("ALTER TABLE `OutboundOrderLines` DROP COLUMN `TargetConveyorId`", downPhase9);
+        Assert.Contains("ALTER TABLE `InboundOrders` DROP COLUMN `SourceConveyorId`", downPhase9);
+        Assert.Contains("CREATE UNIQUE INDEX `IX_ChargingStations_LayoutVersionId_Layer`", downPhase9);
+
         var downIdentity = migrator.GenerateScript(
-            fromMigration: migrations[^1],
+            fromMigration: migrations[1],
             toMigration: migrations[0]);
 
         Assert.Contains("DROP TABLE `AspNetUserTokens`", downIdentity);

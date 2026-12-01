@@ -260,7 +260,7 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                     b.HasIndex("LayoutVersionId", "Code")
                         .IsUnique();
 
-                    b.HasIndex("LayoutVersionId", "Layer")
+                    b.HasIndex("LayoutVersionId", "Layer", "Row", "Column")
                         .IsUnique();
 
                     b.ToTable("ChargingStations", (string)null);
@@ -385,6 +385,10 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint");
 
                     MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<bool>("AutoConfirmOutboundPickup")
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(true);
 
                     b.Property<double>("BatteryDrainPerCell")
                         .HasColumnType("double");
@@ -800,6 +804,10 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                         .HasMaxLength(32)
                         .HasColumnType("varchar(32)");
 
+                    b.Property<string>("SourceConveyorId")
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -1098,6 +1106,10 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
 
                     b.Property<long?>("SourceLocationId")
                         .HasColumnType("bigint");
+
+                    b.Property<string>("TargetConveyorId")
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)");
 
                     b.HasKey("Id");
 

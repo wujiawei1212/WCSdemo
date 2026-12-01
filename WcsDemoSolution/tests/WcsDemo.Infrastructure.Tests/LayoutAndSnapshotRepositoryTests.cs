@@ -80,6 +80,35 @@ public class LayoutRepositoryTests
         Assert.NotNull(version);
         Assert.Equal("""{"v":1}""", version!.SnapshotJson);
     }
+
+    [Fact]
+    public async Task ListChargingStationsAsync_AllowsMultiplePerLayerAndOrdersByLayerRowColumn()
+    {
+        using var db = TestDbContexts.InMemory();
+        var warehouse = new Warehouse("一号库", 4, 6, 2);
+        await db.Warehouses.AddAsync(warehouse);
+        await db.SaveChangesAsync();
+
+        var repository = new LayoutRepository(db);
+        var version = new LayoutVersion(warehouse.Id, 1, """{"v":1}""");
+        await repository.AddVersionAsync(version);
+        await db.SaveChangesAsync();
+
+        await repository.AddChargingStationsAsync(
+        [
+            new ChargingStation(version.Id, "CHG-L2-01", layer: 2, row: 1, column: 2),
+            new ChargingStation(version.Id, "CHG-L1-02", layer: 1, row: 2, column: 4),
+            new ChargingStation(version.Id, "CHG-L1-01", layer: 1, row: 1, column: 5),
+            new ChargingStation(version.Id, "CHG-L1-03", layer: 1, row: 1, column: 2),
+        ]);
+        await db.SaveChangesAsync();
+
+        var stations = await repository.ListChargingStationsAsync(version.Id);
+
+        Assert.Equal(
+            new[] { "CHG-L1-03", "CHG-L1-01", "CHG-L1-02", "CHG-L2-01" },
+            stations.Select(x => x.Code).ToArray());
+    }
 }
 
 public class OperationLogRepositoryTests

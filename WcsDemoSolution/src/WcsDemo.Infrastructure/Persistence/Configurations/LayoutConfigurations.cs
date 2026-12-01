@@ -72,7 +72,7 @@ public sealed class ChargingStationConfiguration : IEntityTypeConfiguration<Char
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Code).HasMaxLength(32).IsRequired();
         builder.HasIndex(x => new { x.LayoutVersionId, x.Code }).IsUnique();
-        builder.HasIndex(x => new { x.LayoutVersionId, x.Layer }).IsUnique();
+        builder.HasIndex(x => new { x.LayoutVersionId, x.Layer, x.Row, x.Column }).IsUnique();
         builder.HasOne<LayoutVersion>()
             .WithMany()
             .HasForeignKey(x => x.LayoutVersionId)

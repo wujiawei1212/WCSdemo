@@ -181,4 +181,50 @@ public class TransferTaskTests
     {
         Assert.Throws<DomainException>(() => new TaskEvent(1, TaskEventType.Fault, detail));
     }
+
+    [Fact]
+    public void OutboundTask_MarkWaitingPickup_ThenConfirmPickup_Completes()
+    {
+        var task = new TransferTask("TASK-OUT-1", TransferTaskType.Outbound, 80, "R1-C01-L01", "CONVEYOR-01");
+        task.Start();
+
+        task.MarkWaitingPickup();
+
+        Assert.Equal(TransferTaskStatus.WaitingPickup, task.Status);
+        Assert.Null(task.FinishedAt);
+
+        task.ConfirmPickup();
+
+        Assert.Equal(TransferTaskStatus.Completed, task.Status);
+        Assert.NotNull(task.FinishedAt);
+    }
+
+    [Fact]
+    public void MarkWaitingPickup_NonOutboundOrNotExecuting_Throws()
+    {
+        var inbound = new TransferTask("TASK-IN-1", TransferTaskType.Inbound, 50, "CONVEYOR-01", "R1-C01-L01");
+        inbound.Start();
+        Assert.Throws<DomainException>(() => inbound.MarkWaitingPickup());
+
+        var queuedOutbound = new TransferTask("TASK-OUT-2", TransferTaskType.Outbound, 80, "R1-C01-L01", "CONVEYOR-01");
+        Assert.Throws<DomainException>(() => queuedOutbound.MarkWaitingPickup());
+    }
+
+    [Fact]
+    public void ConfirmPickup_WhenNotWaitingPickup_Throws()
+    {
+        var task = new TransferTask("TASK-OUT-3", TransferTaskType.Outbound, 80, "R1-C01-L01", "CONVEYOR-01");
+        Assert.Throws<DomainException>(() => task.ConfirmPickup());
+
+        task.Start();
+        Assert.Throws<DomainException>(() => task.ConfirmPickup());
+    }
+
+    [Fact]
+    public void TaskEvent_SupportsWaitingPickupEventType()
+    {
+        var evt = new TaskEvent(1, TaskEventType.WaitingPickup, """{"conveyor":"CONVEYOR-01"}""");
+
+        Assert.Equal(TaskEventType.WaitingPickup, evt.Type);
+    }
 }
