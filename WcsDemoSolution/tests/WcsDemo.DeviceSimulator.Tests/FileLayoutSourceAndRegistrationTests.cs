@@ -26,6 +26,12 @@ public sealed class FileLayoutSourceAndRegistrationTests
         Assert.Equal(5, layout.Devices.Count);
         Assert.Contains(layout.Devices, d => d.DeviceId == "SHUTTLE-01" && d.DeviceType == DeviceType.Shuttle);
         Assert.Contains(layout.Devices, d => d.DeviceId == "LIFT-02" && d.DeviceType == DeviceType.Lift);
+        Assert.Contains(layout.Devices, d =>
+            d.DeviceId == "CONVEYOR-01"
+            && d.DeviceType == DeviceType.Conveyor
+            && d.Layer == 1 && d.Row == 3 && d.Column == 1);
+        Assert.True(layout.GridMap!.IsConveyor(new Position(3, 1, 1)));
+        Assert.Equal([new Position(3, 1, 1)], layout.GridMap.ConveyorCells);
         Assert.Equal(1.0, layout.Simulation.TravelSecondsPerCell);
         Assert.Equal(90, layout.Simulation.TargetChargeLevel);
         Assert.Equal(0.01, layout.Simulation.FaultInjection.RandomFailureRate);

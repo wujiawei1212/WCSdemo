@@ -31,6 +31,7 @@ public static class GridMapBuilder
                 new Position(row, column, layer), defaultType, connections);
         }
 
+        var explicitCoords = new HashSet<(int Layer, int Row, int Column)>();
         foreach (var cell in layout.Grid?.Cells ?? Array.Empty<GridCellSpec>())
         {
             if (cell is null)
@@ -40,6 +41,9 @@ public static class GridMapBuilder
                 || cell.Column < 1 || cell.Column > warehouse.Columns)
                 throw new InvalidDataException(
                     $"网格坐标越界：L{cell.Layer}-R{cell.Row}-C{cell.Column}");
+            if (!explicitCoords.Add((cell.Layer, cell.Row, cell.Column)))
+                throw new InvalidDataException(
+                    $"网格坐标重复：L{cell.Layer}-R{cell.Row}-C{cell.Column}");
 
             var connections = cell.Connectivity is null
                 ? defaultConnections
@@ -72,6 +76,7 @@ public static class GridMapBuilder
         {
             ValidateSpecialCells(warehouse, cells);
             ValidateHoistAccess(warehouse, cells, layout.Devices);
+            ValidateConveyors(warehouse, cells, layout.Devices);
         }
 
         var map = new GridMap(warehouse.Rows, warehouse.Columns, warehouse.Layers, cells);
@@ -134,8 +139,8 @@ public static class GridMapBuilder
         {
             var stations = cells.Values.Count(c =>
                 c.Position.Layer == layer && c.Type == GridCellType.ChargingStation);
-            if (stations != 1)
-                throw new InvalidDataException($"第 {layer} 层必须恰好有 1 个充电桩，实际 {stations} 个");
+            if (stations < 1)
+                throw new InvalidDataException($"第 {layer} 层至少需要 1 个充电桩，实际 {stations} 个");
         }
 
         foreach (var cell in cells.Values.Where(c => c.Type != GridCellType.Location
@@ -175,6 +180,47 @@ public static class GridMapBuilder
         }
     }
 
+    private static void ValidateConveyors(
+        WarehouseSpec warehouse,
+        IReadOnlyDictionary<(int Layer, int Row, int Column), GridCell> cells,
+        IReadOnlyList<DeviceSpec> devices)
+    {
+        var conveyorPositions = new HashSet<(int Layer, int Row, int Column)>();
+        foreach (var conveyor in devices.Where(d => d.DeviceType == DeviceType.Conveyor))
+        {
+            if (conveyor.Layer != 1)
+                throw new InvalidDataException(
+                    $"输送线 {conveyor.DeviceId} 必须位于第 1 层，实际在第 {conveyor.Layer} 层");
+            if (!IsBoundary(conveyor.Row, conveyor.Column, warehouse))
+                throw new InvalidDataException(
+                    $"输送线 {conveyor.DeviceId} 必须位于第 1 层网格边界位置：L{conveyor.Layer}-R{conveyor.Row}-C{conveyor.Column}");
+            if (!conveyorPositions.Add((conveyor.Layer, conveyor.Row, conveyor.Column)))
+                throw new InvalidDataException(
+                    $"多个输送线设备不能占用同一格：L{conveyor.Layer}-R{conveyor.Row}-C{conveyor.Column}");
+            if (!cells.TryGetValue((conveyor.Layer, conveyor.Row, conveyor.Column), out var cell)
+                || cell.Type != GridCellType.Conveyor)
+                throw new InvalidDataException(
+                    $"输送线 {conveyor.DeviceId} 在 L{conveyor.Layer}-R{conveyor.Row}-C{conveyor.Column} 缺少输送线格");
+        }
+
+        // 反向校验：每个输送线格必须位于第 1 层网格边界且有唯一对应输送线设备。
+        foreach (var cell in cells.Values.Where(c => c.Type == GridCellType.Conveyor))
+        {
+            if (cell.Position.Layer != 1)
+                throw new InvalidDataException(
+                    $"输送线格必须位于第 1 层：L{cell.Position.Layer}-R{cell.Position.Row}-C{cell.Position.Column}");
+            if (!IsBoundary(cell.Position.Row, cell.Position.Column, warehouse))
+                throw new InvalidDataException(
+                    $"输送线格必须位于第 1 层网格边界位置：L{cell.Position.Layer}-R{cell.Position.Row}-C{cell.Position.Column}");
+            if (!conveyorPositions.Contains((cell.Position.Layer, cell.Position.Row, cell.Position.Column)))
+                throw new InvalidDataException(
+                    $"输送线格 L{cell.Position.Layer}-R{cell.Position.Row}-C{cell.Position.Column} 无对应输送线设备");
+        }
+    }
+
+    private static bool IsBoundary(int row, int column, WarehouseSpec warehouse) =>
+        row == 1 || row == warehouse.Rows || column == 1 || column == warehouse.Columns;
+
     private static void ValidateReachability(GridMap map, IReadOnlyList<DeviceSpec> devices)
     {
         var hoistCells = devices
@@ -182,16 +228,23 @@ public static class GridMapBuilder
             .Select(d => (d.Row, d.Column))
             .Distinct()
             .ToArray();
-        if (hoistCells.Length == 0)
-            return;
 
         for (var layer = 1; layer <= map.Layers; layer++)
         {
+            var anchors = hoistCells
+                .Select(h => new Position(h.Row, h.Column, layer))
+                .ToList();
+            if (layer == 1)
+                anchors.AddRange(map.ConveyorCells);
+
+            if (anchors.Count == 0)
+                continue;
+
             foreach (var location in map.EnumerateCells()
                          .Where(c => c.Position.Layer == layer && c.Type == GridCellType.Location))
             {
-                var reachable = hoistCells.Any(h =>
-                    map.FindPath(new Position(h.Row, h.Column, layer), location.Position) is not null);
+                var reachable = anchors.Any(anchor =>
+                    map.FindPath(anchor, location.Position) is not null);
                 if (!reachable)
                     throw new InvalidDataException(
                         $"库位不可达：L{layer}-R{location.Position.Row}-C{location.Position.Column}");

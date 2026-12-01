@@ -60,17 +60,20 @@ public static class LayoutValidator
                 throw new InvalidDataException($"穿梭车 {device.DeviceId} 的初始电量必须在 0–100 之间");
         }
 
-        var stationLayers = new HashSet<int>();
+        var stationCoords = new HashSet<(int Layer, int Row, int Column)>();
         foreach (var station in layout.ChargingStations ?? Array.Empty<ChargingStationSpec>())
         {
             if (station is null)
                 throw new InvalidDataException("充电桩清单包含空条目");
             if (station.Layer < 1 || station.Layer > warehouse.Layers)
                 throw new InvalidDataException($"充电桩层号越界：{station.Layer}");
+            if (station.Row < 1 || station.Row > warehouse.Rows)
+                throw new InvalidDataException($"充电桩排号越界：{station.Row}");
             if (station.Column < 1 || station.Column > warehouse.Columns)
                 throw new InvalidDataException($"充电桩列号越界：{station.Column}");
-            if (!stationLayers.Add(station.Layer))
-                throw new InvalidDataException($"每层只能有一个充电桩，重复层：{station.Layer}");
+            if (!stationCoords.Add((station.Layer, station.Row, station.Column)))
+                throw new InvalidDataException(
+                    $"充电桩坐标重复：L{station.Layer}-R{station.Row}-C{station.Column}");
         }
 
         ValidateParameters(layout.Simulation ?? new SimulationParameters());

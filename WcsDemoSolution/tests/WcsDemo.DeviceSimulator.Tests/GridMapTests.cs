@@ -155,4 +155,283 @@ public class GridMapTests
         Assert.Contains("L1-R1-C4", exception.Message);
         Assert.Contains("无对应提升机", exception.Message);
     }
+
+    [Fact]
+    public void MultipleChargingStationsOnSameLayer_IsAllowed()
+    {
+        var grid = new GridSpec
+        {
+            Cells =
+            [
+                new GridCellSpec(1, 1, 1, GridCellType.HoistAccess, [GridDirection.East]),
+                new GridCellSpec(1, 1, 2, GridCellType.ChargingStation, [GridDirection.West, GridDirection.East]),
+                new GridCellSpec(1, 1, 3, GridCellType.ChargingStation, [GridDirection.West, GridDirection.East]),
+                new GridCellSpec(1, 1, 4, GridCellType.Location, [GridDirection.West]),
+            ],
+        };
+        var layout = new SimulatorLayout(
+            1,
+            new WarehouseSpec(1, 4, 1),
+            [
+                new DeviceSpec("LIFT-01", DeviceType.Lift, 5301, Row: 1, Column: 1),
+                new DeviceSpec("SHUTTLE-01", DeviceType.Shuttle, 5101, Row: 1, Column: 2),
+            ],
+            Array.Empty<ChargingStationSpec>())
+        {
+            Grid = grid,
+        };
+
+        var map = GridMapBuilder.Build(layout);
+
+        Assert.Equal(2, map.ChargingStations.Count);
+        Assert.Contains(new ChargingStationSpec(1, 2, 1), map.ChargingStations);
+        Assert.Contains(new ChargingStationSpec(1, 3, 1), map.ChargingStations);
+    }
+
+    [Fact]
+    public void DuplicateChargingStationCoordinatesInGrid_IsRejected()
+    {
+        var grid = new GridSpec
+        {
+            Cells =
+            [
+                new GridCellSpec(1, 1, 1, GridCellType.HoistAccess, [GridDirection.East]),
+                new GridCellSpec(1, 1, 2, GridCellType.ChargingStation, [GridDirection.West]),
+                new GridCellSpec(1, 1, 2, GridCellType.ChargingStation, [GridDirection.West]),
+            ],
+        };
+        var layout = new SimulatorLayout(
+            1,
+            new WarehouseSpec(1, 2, 1),
+            [new DeviceSpec("LIFT-01", DeviceType.Lift, 5301, Row: 1, Column: 1)],
+            Array.Empty<ChargingStationSpec>())
+        {
+            Grid = grid,
+        };
+
+        var ex = Assert.Throws<InvalidDataException>(() => GridMapBuilder.Build(layout));
+        Assert.Contains("重复", ex.Message);
+    }
+
+    [Fact]
+    public void ConveyorInInterior_IsRejected()
+    {
+        var cells = new List<GridCellSpec>
+        {
+            new(1, 1, 1, GridCellType.ChargingStation, [GridDirection.East, GridDirection.South]),
+            new(1, 1, 2, GridCellType.Aisle, [GridDirection.West, GridDirection.East, GridDirection.South]),
+            new(1, 1, 3, GridCellType.Aisle, [GridDirection.West, GridDirection.South]),
+            new(1, 2, 1, GridCellType.Aisle, [GridDirection.North, GridDirection.East, GridDirection.South]),
+            new(1, 2, 2, GridCellType.Conveyor, [GridDirection.North, GridDirection.East, GridDirection.South, GridDirection.West]),
+            new(1, 2, 3, GridCellType.Aisle, [GridDirection.North, GridDirection.West, GridDirection.South]),
+            new(1, 3, 1, GridCellType.Location, [GridDirection.North, GridDirection.East]),
+            new(1, 3, 2, GridCellType.Location, [GridDirection.North, GridDirection.West, GridDirection.East]),
+            new(1, 3, 3, GridCellType.Location, [GridDirection.North, GridDirection.West]),
+        };
+        var layout = new SimulatorLayout(
+            1,
+            new WarehouseSpec(3, 3, 1),
+            [
+                new DeviceSpec("SHUTTLE-01", DeviceType.Shuttle, 5101, Row: 1, Column: 2, Layer: 1),
+                new DeviceSpec("CONVEYOR-01", DeviceType.Conveyor, 5201, Row: 2, Column: 2, Layer: 1),
+            ],
+            Array.Empty<ChargingStationSpec>())
+        {
+            Grid = new GridSpec { Cells = cells },
+        };
+
+        var ex = Assert.Throws<InvalidDataException>(() => GridMapBuilder.Build(layout));
+        Assert.Contains("边界", ex.Message);
+    }
+
+    [Fact]
+    public void ConveyorOnSecondLayer_IsRejected()
+    {
+        var cells = new List<GridCellSpec>
+        {
+            new(1, 1, 1, GridCellType.HoistAccess, [GridDirection.East, GridDirection.South]),
+            new(1, 1, 2, GridCellType.ChargingStation, [GridDirection.West, GridDirection.South]),
+            new(1, 2, 1, GridCellType.Location, [GridDirection.North, GridDirection.East]),
+            new(1, 2, 2, GridCellType.Location, [GridDirection.North, GridDirection.West]),
+            new(2, 1, 1, GridCellType.HoistAccess, [GridDirection.East, GridDirection.South]),
+            new(2, 1, 2, GridCellType.ChargingStation, [GridDirection.West, GridDirection.South]),
+            new(2, 2, 1, GridCellType.Conveyor, [GridDirection.North, GridDirection.East]),
+            new(2, 2, 2, GridCellType.Location, [GridDirection.North, GridDirection.West]),
+        };
+        var layout = new SimulatorLayout(
+            1,
+            new WarehouseSpec(2, 2, 2),
+            [
+                new DeviceSpec("LIFT-01", DeviceType.Lift, 5301, Row: 1, Column: 1, Layer: 1),
+                new DeviceSpec("SHUTTLE-01", DeviceType.Shuttle, 5101, Row: 1, Column: 2, Layer: 1),
+                new DeviceSpec("CONVEYOR-01", DeviceType.Conveyor, 5201, Row: 2, Column: 1, Layer: 2),
+            ],
+            Array.Empty<ChargingStationSpec>())
+        {
+            Grid = new GridSpec { Cells = cells },
+        };
+
+        var ex = Assert.Throws<InvalidDataException>(() => GridMapBuilder.Build(layout));
+        Assert.Contains("第 1 层", ex.Message);
+    }
+
+    [Fact]
+    public void ConveyorDeviceWithoutConveyorCell_IsRejected()
+    {
+        var grid = new GridSpec
+        {
+            Cells =
+            [
+                new GridCellSpec(1, 1, 1, GridCellType.ChargingStation, [GridDirection.East]),
+                new GridCellSpec(1, 1, 2, GridCellType.Aisle, [GridDirection.West]),
+            ],
+        };
+        var layout = new SimulatorLayout(
+            1,
+            new WarehouseSpec(1, 2, 1),
+            [new DeviceSpec("CONVEYOR-01", DeviceType.Conveyor, 5201, Row: 1, Column: 2, Layer: 1)],
+            Array.Empty<ChargingStationSpec>())
+        {
+            Grid = grid,
+        };
+
+        var ex = Assert.Throws<InvalidDataException>(() => GridMapBuilder.Build(layout));
+        Assert.Contains("输送线格", ex.Message);
+    }
+
+    [Fact]
+    public void ConveyorCellWithoutConveyorDevice_IsRejected()
+    {
+        var grid = new GridSpec
+        {
+            Cells =
+            [
+                new GridCellSpec(1, 1, 1, GridCellType.ChargingStation, [GridDirection.East]),
+                new GridCellSpec(1, 1, 2, GridCellType.Conveyor, [GridDirection.West]),
+            ],
+        };
+        var layout = new SimulatorLayout(
+            1,
+            new WarehouseSpec(1, 2, 1),
+            [new DeviceSpec("SHUTTLE-01", DeviceType.Shuttle, 5101, Row: 1, Column: 1, Layer: 1)],
+            Array.Empty<ChargingStationSpec>())
+        {
+            Grid = grid,
+        };
+
+        var ex = Assert.Throws<InvalidDataException>(() => GridMapBuilder.Build(layout));
+        Assert.Contains("无对应输送线设备", ex.Message);
+    }
+
+    [Fact]
+    public void SingleLayerWithoutLift_WithLayer1BoundaryConveyor_ReachabilityPasses()
+    {
+        var grid = new GridSpec
+        {
+            Cells =
+            [
+                new GridCellSpec(1, 1, 1, GridCellType.ChargingStation, [GridDirection.East, GridDirection.South]),
+                new GridCellSpec(1, 1, 2, GridCellType.Location, [GridDirection.West, GridDirection.South]),
+                new GridCellSpec(1, 2, 1, GridCellType.Conveyor, [GridDirection.North, GridDirection.East]),
+                new GridCellSpec(1, 2, 2, GridCellType.Location, [GridDirection.North, GridDirection.West]),
+            ],
+        };
+        var layout = new SimulatorLayout(
+            1,
+            new WarehouseSpec(2, 2, 1),
+            [
+                new DeviceSpec("SHUTTLE-01", DeviceType.Shuttle, 5101, Row: 1, Column: 1, Layer: 1),
+                new DeviceSpec("CONVEYOR-01", DeviceType.Conveyor, 5201, Row: 2, Column: 1, Layer: 1),
+            ],
+            Array.Empty<ChargingStationSpec>())
+        {
+            Grid = grid,
+        };
+
+        var map = GridMapBuilder.Build(layout);
+
+        Assert.True(map.IsConveyor(new Position(2, 1, 1)));
+        Assert.False(map.IsConveyor(new Position(1, 1, 1)));
+        Assert.Equal([new Position(2, 1, 1)], map.ConveyorCells);
+    }
+
+    [Fact]
+    public void SingleLayerWithoutLift_UnreachableLocationFromConveyor_IsRejected()
+    {
+        var grid = new GridSpec
+        {
+            Cells =
+            [
+                new GridCellSpec(1, 1, 1, GridCellType.Conveyor, [GridDirection.East]),
+                new GridCellSpec(1, 1, 2, GridCellType.ChargingStation, [GridDirection.West]),
+                new GridCellSpec(1, 1, 3, GridCellType.Location, Array.Empty<GridDirection>()),
+            ],
+        };
+        var layout = new SimulatorLayout(
+            1,
+            new WarehouseSpec(1, 3, 1),
+            [
+                new DeviceSpec("SHUTTLE-01", DeviceType.Shuttle, 5101, Row: 1, Column: 2, Layer: 1),
+                new DeviceSpec("CONVEYOR-01", DeviceType.Conveyor, 5201, Row: 1, Column: 1, Layer: 1),
+            ],
+            Array.Empty<ChargingStationSpec>())
+        {
+            Grid = grid,
+        };
+
+        var ex = Assert.Throws<InvalidDataException>(() => GridMapBuilder.Build(layout));
+        Assert.Contains("库位不可达", ex.Message);
+    }
+
+    [Fact]
+    public void DuplicateConveyorDevicesAtSamePosition_IsRejected()
+    {
+        var grid = new GridSpec
+        {
+            Cells =
+            [
+                new GridCellSpec(1, 1, 1, GridCellType.ChargingStation, [GridDirection.East]),
+                new GridCellSpec(1, 1, 2, GridCellType.Conveyor, [GridDirection.West]),
+            ],
+        };
+        var layout = new SimulatorLayout(
+            1,
+            new WarehouseSpec(1, 2, 1),
+            [
+                new DeviceSpec("CONVEYOR-01", DeviceType.Conveyor, 5201, Row: 1, Column: 2, Layer: 1),
+                new DeviceSpec("CONVEYOR-02", DeviceType.Conveyor, 5202, Row: 1, Column: 2, Layer: 1),
+            ],
+            Array.Empty<ChargingStationSpec>())
+        {
+            Grid = grid,
+        };
+
+        var ex = Assert.Throws<InvalidDataException>(() => GridMapBuilder.Build(layout));
+        Assert.Contains("同一格", ex.Message);
+    }
+
+    [Fact]
+    public void IsolatedConveyorCell_IsRejected()
+    {
+        var grid = new GridSpec
+        {
+            Cells =
+            [
+                new GridCellSpec(1, 1, 1, GridCellType.ChargingStation, [GridDirection.East]),
+                new GridCellSpec(1, 1, 2, GridCellType.Aisle, [GridDirection.West]),
+                new GridCellSpec(1, 1, 3, GridCellType.Conveyor, Array.Empty<GridDirection>()),
+            ],
+        };
+        var layout = new SimulatorLayout(
+            1,
+            new WarehouseSpec(1, 3, 1),
+            [new DeviceSpec("CONVEYOR-01", DeviceType.Conveyor, 5201, Row: 1, Column: 3, Layer: 1)],
+            Array.Empty<ChargingStationSpec>())
+        {
+            Grid = grid,
+        };
+
+        var ex = Assert.Throws<InvalidDataException>(() => GridMapBuilder.Build(layout));
+        Assert.Contains("至少有一个联通方向", ex.Message);
+    }
 }

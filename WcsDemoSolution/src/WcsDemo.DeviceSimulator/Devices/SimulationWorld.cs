@@ -3,11 +3,12 @@ using WcsDemo.DeviceSimulator.Layout;
 
 namespace WcsDemo.DeviceSimulator.Devices;
 
-/// <summary>设备世界：共享网格、提升机登记与轿厢载车绑定。</summary>
+/// <summary>设备世界：共享网格、提升机与输送线登记及轿厢载车绑定。</summary>
 public sealed class SimulationWorld(GridMap grid)
 {
     private readonly object _gate = new();
     private readonly Dictionary<string, LiftSimulator> _lifts = new(StringComparer.Ordinal);
+    private readonly Dictionary<Position, ConveyorSimulator> _conveyorsByPosition = new();
     private readonly Dictionary<string, ShuttleSimulator> _loaded = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ShuttleSimulator> _reserved = new(StringComparer.Ordinal);
 
@@ -15,17 +16,30 @@ public sealed class SimulationWorld(GridMap grid)
 
     public void Register(ISimulatedDevice device)
     {
-        if (device is not LiftSimulator lift)
-            return;
-
         lock (_gate)
-            _lifts[lift.DeviceId] = lift;
+        {
+            switch (device)
+            {
+                case LiftSimulator lift:
+                    _lifts[lift.DeviceId] = lift;
+                    break;
+                case ConveyorSimulator conveyor:
+                    _conveyorsByPosition[conveyor.CurrentPosition] = conveyor;
+                    break;
+            }
+        }
     }
 
     public LiftSimulator? FindLift(string hoistId)
     {
         lock (_gate)
             return _lifts.GetValueOrDefault(hoistId);
+    }
+
+    public ConveyorSimulator? FindConveyorAt(Position position)
+    {
+        lock (_gate)
+            return _conveyorsByPosition.GetValueOrDefault(position);
     }
 
     public ShuttleSimulator? FindLoadedShuttle(string hoistId)

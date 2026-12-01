@@ -8,6 +8,7 @@ public enum GridCellType
     ChargingStation,
     Buffer,
     HoistAccess,
+    Conveyor,
 }
 
 /// <summary>四向联通方向。</summary>

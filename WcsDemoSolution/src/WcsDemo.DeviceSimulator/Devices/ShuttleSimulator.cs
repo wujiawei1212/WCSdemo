@@ -68,6 +68,19 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
         var target = new Position(targetRow, targetColumn, CurrentPosition.Layer);
         var path = _grid.FindPath(CurrentPosition, target)
             ?? throw new CommandRejectedException("UNREACHABLE", "目标格不可达");
+
+        if (isFetch || isStore)
+        {
+            var conveyor = _world?.FindConveyorAt(target);
+            if (conveyor is not null)
+            {
+                if (isFetch && !conveyor.IsLoaded)
+                    throw new CommandRejectedException("CONVEYOR_EMPTY", "输送线无货，穿梭车不能取货");
+                if (isStore && conveyor.IsLoaded)
+                    throw new CommandRejectedException("CONVEYOR_OCCUPIED", "输送线已有货物，穿梭车不能放货");
+            }
+        }
+
         var cells = path.Count - 1;
 
         var seconds = cells * Parameters.TravelSecondsPerCell;
@@ -136,7 +149,12 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
         if (_pendingLoadState is bool loaded)
         {
             if (succeeded)
+            {
                 IsLoaded = loaded;
+                var conveyor = _world?.FindConveyorAt(CurrentPosition);
+                if (conveyor is not null)
+                    conveyor.SetLoadedFromShuttle(!loaded);
+            }
             _pendingLoadState = null;
         }
 

@@ -184,7 +184,7 @@ public class FileLayoutSourceTests : IDisposable
     }
 
     [Fact]
-    public async Task LoadAsync_DuplicateChargingLayer_Throws()
+    public async Task LoadAsync_MultipleChargingStationsOnSameLayerDifferentCoords_Succeeds()
     {
         const string json = """
             {
@@ -192,6 +192,26 @@ public class FileLayoutSourceTests : IDisposable
               "warehouse": { "rows": 1, "columns": 5, "layers": 2 },
               "devices": [ { "deviceId": "SHUTTLE-01", "deviceType": "Shuttle", "port": 5101 } ],
               "chargingStations": [ { "layer": 1, "column": 5 }, { "layer": 1, "column": 4 } ]
+            }
+            """;
+        await File.WriteAllTextAsync(_path, json);
+        var source = new FileLayoutSource(_path);
+
+        var layout = await source.LoadAsync();
+
+        Assert.NotNull(layout);
+        Assert.Equal(2, layout!.ChargingStations.Count);
+    }
+
+    [Fact]
+    public async Task LoadAsync_DuplicateChargingCoordinates_Throws()
+    {
+        const string json = """
+            {
+              "version": 1,
+              "warehouse": { "rows": 2, "columns": 5, "layers": 2 },
+              "devices": [ { "deviceId": "SHUTTLE-01", "deviceType": "Shuttle", "port": 5101 } ],
+              "chargingStations": [ { "layer": 1, "row": 1, "column": 5 }, { "layer": 1, "row": 1, "column": 5 } ]
             }
             """;
         await File.WriteAllTextAsync(_path, json);

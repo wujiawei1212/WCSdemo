@@ -22,6 +22,11 @@ public sealed class GridMap
             .Select(c => new ChargingStationSpec(c.Position.Layer, c.Position.Column, c.Position.Row))
             .OrderBy(s => s.Layer).ThenBy(s => s.Row).ThenBy(s => s.Column)
             .ToArray();
+        ConveyorCells = _cells.Values
+            .Where(c => c.Type == GridCellType.Conveyor)
+            .Select(c => c.Position)
+            .OrderBy(p => p.Layer).ThenBy(p => p.Row).ThenBy(p => p.Column)
+            .ToArray();
     }
 
     public int Rows { get; }
@@ -31,6 +36,8 @@ public sealed class GridMap
     public int Layers { get; }
 
     public IReadOnlyList<ChargingStationSpec> ChargingStations { get; }
+
+    public IReadOnlyList<Position> ConveyorCells { get; }
 
     public bool Contains(int layer, int row, int column) =>
         _cells.ContainsKey((layer, row, column));
@@ -44,6 +51,10 @@ public sealed class GridMap
 
     public bool IsHoistAccess(int layer, int row, int column) =>
         Get(layer, row, column).Type == GridCellType.HoistAccess;
+
+    public bool IsConveyor(Position position) =>
+        Contains(position.Layer, position.Row, position.Column)
+        && Get(position.Layer, position.Row, position.Column).Type == GridCellType.Conveyor;
 
     /// <summary>判断两格是否同层且联通（双向校验已在布局阶段完成）。</summary>
     public bool CanMove(Position from, Position to)

@@ -1,19 +1,40 @@
 using System.Text.Json;
+using WcsDemo.Contracts.Devices;
 using WcsDemo.DeviceSimulator.Layout;
 
 namespace WcsDemo.DeviceSimulator.Devices;
 
-/// <summary>输送线：命令 Transfer，耗时按跨过的段数计算。</summary>
+/// <summary>输送线：命令 Transfer，支持载货状态生命周期与穿梭车交接。</summary>
 public sealed class ConveyorSimulator : SimulatedDeviceBase
 {
-    public ConveyorSimulator(DeviceSpec spec, SimulationParameters parameters, FaultInjector faultInjector)
+    private readonly SimulationWorld? _world;
+    private readonly object _cargoGate = new();
+    private bool _isLoaded;
+    private bool? _pendingLoadState;
+    private bool _dirtyStatus;
+
+    public ConveyorSimulator(
+        DeviceSpec spec,
+        SimulationParameters parameters,
+        FaultInjector faultInjector,
+        SimulationWorld? world = null)
         : base(spec, parameters, faultInjector)
     {
+        _world = world;
+    }
+
+    public bool IsLoaded
+    {
+        get
+        {
+            lock (_cargoGate)
+                return _isLoaded;
+        }
     }
 
     protected override DeviceCommandPlan? TryPlan(string command, JsonElement args)
     {
-        if (!string.Equals(command, "Transfer", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(command, DeviceCommands.Transfer, StringComparison.OrdinalIgnoreCase))
             return null;
 
         var from = args.GetProperty("from").GetInt32();
@@ -21,6 +42,18 @@ public sealed class ConveyorSimulator : SimulatedDeviceBase
         if (from < 1 || to < 1)
             throw new CommandRejectedException("INVALID_SEGMENT", $"输送线段号必须大于 0：from={from}, to={to}");
 
+        var isInbound = to > from;
+        var isOutbound = to < from;
+        if (_world is not null)
+        {
+            var loaded = IsLoaded;
+            if (isInbound && loaded)
+                throw new CommandRejectedException("CONVEYOR_OCCUPIED", "输送线已有货物，不能重复入库输送");
+            if (isOutbound && !loaded)
+                throw new CommandRejectedException("CONVEYOR_EMPTY", "输送线无货，不能执行出库输送");
+        }
+
+        _pendingLoadState = isInbound ? true : isOutbound ? false : null;
         var segments = Math.Abs(to - from);
 
         return new DeviceCommandPlan(
@@ -29,4 +62,46 @@ public sealed class ConveyorSimulator : SimulatedDeviceBase
             0,
             null);
     }
+
+    protected override void OnCommandFinished(List<DeviceEvent> events, bool succeeded)
+    {
+        if (_pendingLoadState is bool targetLoaded)
+        {
+            if (succeeded)
+            {
+                lock (_cargoGate)
+                    _isLoaded = targetLoaded;
+            }
+            _pendingLoadState = null;
+        }
+    }
+
+    /// <summary>穿梭车在输送线格完成取货/放货后同步载货状态，并在下一次 Tick 推送状态变更。</summary>
+    internal void SetLoadedFromShuttle(bool loaded)
+    {
+        lock (_cargoGate)
+        {
+            _isLoaded = loaded;
+            _dirtyStatus = true;
+        }
+    }
+
+    protected override void OnTick(TimeSpan delta, List<DeviceEvent> events)
+    {
+        var shouldReport = false;
+        lock (_cargoGate)
+        {
+            if (_dirtyStatus)
+            {
+                _dirtyStatus = false;
+                shouldReport = true;
+            }
+        }
+
+        if (shouldReport)
+            events.Add(new DeviceStatusChangedEvent(SnapshotCore()));
+    }
+
+    protected override DeviceStatus SnapshotCore() =>
+        new(DeviceId, DeviceType, State, CurrentPosition, IsLoaded: IsLoaded);
 }
