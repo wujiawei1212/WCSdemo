@@ -1707,4 +1707,136 @@ public sealed class WcsEngineTests
 
         await engine.StopAsync(CancellationToken.None);
     }
+
+    [Fact]
+    public async Task RequeuedTask_AfterRestartBeforePriorShuttleReports_WaitsForPriorShuttleWhenSnapshotShowsLoaded()
+    {
+        var dbName = $"wcs-requeue-snap-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedLayoutAsync(sp, twoShuttles: true);
+
+        long taskId;
+        using (var scope = sp.CreateScope())
+        {
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+            var containers = scope.ServiceProvider.GetRequiredService<IContainerRepository>();
+            var relocation = scope.ServiceProvider.GetRequiredService<IRelocationService>();
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var steps = scope.ServiceProvider.GetRequiredService<ITaskStepRepository>();
+            var snapshots = scope.ServiceProvider.GetRequiredService<IDeviceStateSnapshotRepository>();
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+
+            var item = await items.CreateAsync("SKU-SNAP-1", "快照恢复物料", "1x1");
+            var loc1 = (await locations.GetByCodeAsync("R2-C01-L01"))!;
+            var loc3 = (await locations.GetByCodeAsync("R2-C03-L01"))!;
+            loc1.Occupy();
+            var ctn = new Container("CTN-SNAP-1", item.Id, 1, loc1.Id);
+            await containers.AddAsync(ctn);
+            await db.SaveChangesAsync();
+
+            await relocation.CreateAndStartAsync(ctn.Id, loc3.Id, "op");
+            var task = (await tasks.ListAllAsync()).Single();
+            taskId = task.Id;
+
+            // 历史步骤表明 SHUTTLE-01 曾执行取货；任务已人工重发回 Queued
+            var prevFetch = new TaskStep(task.Id, "SHUTTLE-01", DeviceCommands.Fetch, "{}", 0, null, 2, 1, 1, 2, 1, 1);
+            prevFetch.Dispatch();
+            prevFetch.Accept();
+            prevFetch.Start();
+            prevFetch.Complete();
+            await steps.AddAsync(prevFetch);
+
+            // WCS 重启前的持久化快照记录 SHUTTLE-01 处于载货态
+            var snap = new DeviceStateSnapshot("SHUTTLE-01", DeviceKind.Shuttle);
+            snap.Update(DeviceRunState.Idle, 85, 2, 1, 1, isLoaded: true, inHoist: false, hoistId: null);
+            await snapshots.UpsertAsync(snap);
+            await db.SaveChangesAsync();
+        }
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+        Assert.True(engine.GetHealthSnapshot().IsInitialized);
+
+        // 先让其他设备与 SHUTTLE-02 上报，故意让 SHUTTLE-01 保持尚未实报状态，并推进超过 2 秒绕过初始恢复宽限期
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(1, 2, 1), 88));
+        fake.PushDisconnected("SHUTTLE-01", "SIM_NOT_READY");
+        fake.PostWakeup("others-reported");
+
+        using (var checkScope = sp.CreateScope())
+        {
+            var ctrl = checkScope.ServiceProvider.GetRequiredService<IWcsControlService>();
+            var reportDeadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < reportDeadline)
+            {
+                var devs = await ctrl.ListDevicesAsync();
+                if (devs.Where(d => d.DeviceId != "SHUTTLE-01").All(d => d.IsConnected && d.State == DeviceRunState.Idle)
+                    && devs.Single(d => d.DeviceId == "SHUTTLE-01") is { IsConnected: false })
+                {
+                    break;
+                }
+                await Task.Delay(15);
+            }
+        }
+
+        time.Advance(TimeSpan.FromSeconds(3));
+        fake.PostWakeup("tick-before-prior-report");
+        await Task.Delay(120);
+
+        // 严禁在 SHUTTLE-01 未实报且持久化快照显示已载货时误派给 SHUTTLE-02
+        Assert.DoesNotContain(fake.SentTasks, s => s.DeviceId == "SHUTTLE-02");
+
+        // 现在让 SHUTTLE-01 重连并实报其已载货状态，应由 SHUTTLE-01 跳过 Fetch 直接移动并放货完成
+        await fake.SyncDevicesAsync(
+        [
+            new DeviceEndpoint("CONVEYOR-01", DeviceKind.Conveyor, 5201),
+            new DeviceEndpoint("LIFT-01", DeviceKind.Lift, 5301),
+            new DeviceEndpoint("LIFT-02", DeviceKind.Lift, 5302),
+            new DeviceEndpoint("SHUTTLE-01", DeviceKind.Shuttle, 5101),
+            new DeviceEndpoint("SHUTTLE-02", DeviceKind.Shuttle, 5102),
+        ], CancellationToken.None);
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85, IsLoaded: true));
+        fake.PostWakeup("prior-reconnected");
+
+        var handled = 0;
+        var pos = new Position(2, 1, 1);
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && notifier.CompletedEvents.All(e => e.TaskId != taskId))
+        {
+            while (handled < fake.SentTasks.Count)
+            {
+                var (devId, corr, cmd, args) = fake.SentTasks[handled++];
+                fake.PushAccepted(devId, corr);
+                if (cmd == DeviceCommands.MoveTo)
+                {
+                    var json = System.Text.Json.JsonSerializer.SerializeToElement(args);
+                    pos = new Position(json.GetProperty("row").GetInt32(), json.GetProperty("column").GetInt32(), 1);
+                    fake.PushStatus(new DeviceStatus(devId, DeviceType.Shuttle, DeviceState.Idle, pos, 84, IsLoaded: true));
+                }
+                else if (cmd == DeviceCommands.Store)
+                {
+                    fake.PushStatus(new DeviceStatus(devId, DeviceType.Shuttle, DeviceState.Idle, pos, 84, IsLoaded: false));
+                }
+                fake.PushCompleted(devId, corr);
+            }
+            await Task.Delay(20);
+        }
+
+        Assert.Contains(notifier.CompletedEvents, e => e.TaskId == taskId);
+        Assert.DoesNotContain(fake.SentTasks, s => s.DeviceId == "SHUTTLE-02");
+        Assert.DoesNotContain(fake.SentTasks, s => s.Command == DeviceCommands.Fetch);
+        Assert.Contains(fake.SentTasks, s => s.DeviceId == "SHUTTLE-01" && s.Command == DeviceCommands.Store);
+
+        await engine.StopAsync(CancellationToken.None);
+    }
 }

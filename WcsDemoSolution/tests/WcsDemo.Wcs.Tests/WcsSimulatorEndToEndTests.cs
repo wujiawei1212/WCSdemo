@@ -39,19 +39,81 @@ public sealed class WcsSimulatorEndToEndTests
     {
         private readonly CancellationTokenSource _tickCts = new();
         private Task? _tickLoop;
+        private DeviceTcpServer? _tcpServer;
 
-        public required ServiceProvider Services { get; init; }
+        public required string DbName { get; init; }
+        public required LayoutDraft Draft { get; init; }
+        public double TravelSecondsPerCell { get; init; } = 0.04;
+        public ServiceProvider Services { get; private set; } = null!;
         public required DeviceRegistry Registry { get; init; }
-        public required DeviceTcpServer TcpServer { get; init; }
+        public DeviceTcpServer? TcpServer => Volatile.Read(ref _tcpServer);
         public required FaultInjector FaultInjector { get; init; }
-        public required WcsEngine Engine { get; init; }
+        public WcsEngine Engine { get; private set; } = null!;
 
         public static async Task<E2EHarness> StartAsync(
             LayoutDraft draft,
             double chargeRatePerSecond = 50,
-            int failOnTaskNumber = 0)
+            int failOnTaskNumber = 0,
+            double travelSecondsPerCell = 0.04)
         {
             var dbName = $"wcs-e2e-{Guid.NewGuid():N}";
+            var sp = BuildWcsServiceProvider(dbName);
+
+            using (var scope = sp.CreateScope())
+            {
+                var layoutService = scope.ServiceProvider.GetRequiredService<ILayoutService>();
+                var settingsService = scope.ServiceProvider.GetRequiredService<ISettingsService>();
+                await layoutService.PublishAsync(draft, "e2e-seed");
+                await settingsService.UpdateSimulationSettingAsync(
+                    new SimulationSettingUpdate(
+                        TravelSecondsPerCell: travelSecondsPerCell,
+                        ForkSecondsPerOperation: 0.04,
+                        ConveyorSecondsPerSegment: 0.04,
+                        LiftSecondsPerLayer: 0.04,
+                        BatteryDrainPerCell: 0.2,
+                        ForkBatteryDrain: 0.5,
+                        ChargeRatePerSecond: chargeRatePerSecond,
+                        TargetChargeLevel: 90,
+                        StatusReportIntervalSeconds: 1,
+                        RandomFailureRate: 0,
+                        FailOnTaskNumber: failOnTaskNumber,
+                        WaitTimeoutSeconds: 60,
+                        RerouteLimit: 1),
+                    "e2e-seed");
+            }
+
+            var simLayout = ToSimulatorLayout(draft, chargeRatePerSecond, failOnTaskNumber, travelSecondsPerCell);
+            var faultInjector = new FaultInjector(simLayout.Simulation.FaultInjection);
+            var registry = new DeviceRegistry();
+            registry.Replace(DeviceFactory.Create(simLayout, faultInjector));
+
+            var tcpServer = new DeviceTcpServer(
+                NullLogger<DeviceTcpServer>.Instance,
+                registry,
+                Options.Create(new SimulatorOptions { ListenAddress = "127.0.0.1" }));
+            await tcpServer.StartAsync(registry.Ports.ToList());
+
+            var harness = new E2EHarness
+            {
+                DbName = dbName,
+                Draft = draft,
+                TravelSecondsPerCell = travelSecondsPerCell,
+                Services = sp,
+                Registry = registry,
+                FaultInjector = faultInjector,
+                Engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>(),
+            };
+            Volatile.Write(ref harness._tcpServer, tcpServer);
+
+            harness._tickLoop = Task.Run(() => harness.RunSimulatorTickLoopAsync());
+            await harness.Engine.StartAsync(CancellationToken.None);
+            await harness.WaitAllDevicesConnectedAsync();
+
+            return harness;
+        }
+
+        private static ServiceProvider BuildWcsServiceProvider(string dbName)
+        {
             var config = new ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?>
                 {
@@ -79,71 +141,69 @@ public sealed class WcsSimulatorEndToEndTests
             services.AddWcsWms();
             services.AddWcsEngine(config);
 
-            var sp = services.BuildServiceProvider();
+            return services.BuildServiceProvider();
+        }
 
-            using (var scope = sp.CreateScope())
-            {
-                var layoutService = scope.ServiceProvider.GetRequiredService<ILayoutService>();
-                var settingsService = scope.ServiceProvider.GetRequiredService<ISettingsService>();
-                await layoutService.PublishAsync(draft, "e2e-seed");
-                await settingsService.UpdateSimulationSettingAsync(
-                    new SimulationSettingUpdate(
-                        TravelSecondsPerCell: 0.04,
-                        ForkSecondsPerOperation: 0.04,
-                        ConveyorSecondsPerSegment: 0.04,
-                        LiftSecondsPerLayer: 0.04,
-                        BatteryDrainPerCell: 0.2,
-                        ForkBatteryDrain: 0.5,
-                        ChargeRatePerSecond: chargeRatePerSecond,
-                        TargetChargeLevel: 90,
-                        StatusReportIntervalSeconds: 1,
-                        RandomFailureRate: 0,
-                        FailOnTaskNumber: failOnTaskNumber,
-                        WaitTimeoutSeconds: 60,
-                        RerouteLimit: 1),
-                    "e2e-seed");
-            }
-
-            var simLayout = ToSimulatorLayout(draft, chargeRatePerSecond, failOnTaskNumber);
-            var faultInjector = new FaultInjector(simLayout.Simulation.FaultInjection);
-            var registry = new DeviceRegistry();
-            registry.Replace(DeviceFactory.Create(simLayout, faultInjector));
-
-            var tcpServer = new DeviceTcpServer(
-                NullLogger<DeviceTcpServer>.Instance,
-                registry,
-                Options.Create(new SimulatorOptions { ListenAddress = "127.0.0.1" }));
-            await tcpServer.StartAsync(registry.Ports.ToList());
-
-            var harness = new E2EHarness
-            {
-                Services = sp,
-                Registry = registry,
-                TcpServer = tcpServer,
-                FaultInjector = faultInjector,
-                Engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>(),
-            };
-
-            harness._tickLoop = Task.Run(() => harness.RunSimulatorTickLoopAsync());
-            await harness.Engine.StartAsync(CancellationToken.None);
-
+        private async Task WaitAllDevicesConnectedAsync()
+        {
             // 等待全部设备 TCP 建连并上报初始状态
             var deadline = DateTime.UtcNow.AddSeconds(15);
             while (DateTime.UtcNow < deadline)
             {
-                var health = harness.Engine.GetHealthSnapshot();
+                var health = Engine.GetHealthSnapshot();
                 if (health.IsInitialized && health.ConnectedDeviceCount == health.TotalDeviceCount)
                 {
-                    using var checkScope = sp.CreateScope();
+                    using var checkScope = Services.CreateScope();
                     var ctrl = checkScope.ServiceProvider.GetRequiredService<IWcsControlService>();
                     var devs = await ctrl.ListDevicesAsync();
                     if (devs.All(d => d.IsConnected && d.State != DeviceRunState.Offline))
-                        break;
+                        return;
                 }
                 await Task.Delay(25);
             }
 
-            return harness;
+            throw new TimeoutException("等待全部模拟设备 TCP 建连并上报初始状态超时");
+        }
+
+        public async Task StopSimulatorServerAsync()
+        {
+            var server = Interlocked.Exchange(ref _tcpServer, null);
+            if (server is not null)
+                await server.DisposeAsync();
+        }
+
+        public async Task RestartSimulatorServerAsync(double chargeRatePerSecond = 50, int failOnTaskNumber = 0)
+        {
+            var oldServer = Interlocked.Exchange(ref _tcpServer, null);
+            if (oldServer is not null)
+                await oldServer.DisposeAsync();
+
+            var simLayout = ToSimulatorLayout(Draft, chargeRatePerSecond, failOnTaskNumber, TravelSecondsPerCell);
+            FaultInjector.Update(simLayout.Simulation.FaultInjection);
+            Registry.Replace(DeviceFactory.Create(simLayout, FaultInjector));
+
+            var nextServer = new DeviceTcpServer(
+                NullLogger<DeviceTcpServer>.Instance,
+                Registry,
+                Options.Create(new SimulatorOptions { ListenAddress = "127.0.0.1" }));
+            await nextServer.StartAsync(Registry.Ports.ToList());
+            Volatile.Write(ref _tcpServer, nextServer);
+        }
+
+        public async Task RestartWcsEngineAsync(Func<IServiceProvider, Task>? whileStoppedAsync = null)
+        {
+            await Engine.StopAsync(CancellationToken.None);
+            if (whileStoppedAsync is not null)
+            {
+                using var scope = Services.CreateScope();
+                await whileStoppedAsync(scope.ServiceProvider);
+            }
+            await Services.DisposeAsync();
+
+            Services = BuildWcsServiceProvider(DbName);
+            Engine = (WcsEngine)Services.GetRequiredService<IWcsEngineControl>();
+            await Engine.StartAsync(CancellationToken.None);
+            await WaitAllDevicesConnectedAsync();
         }
 
         private async Task RunSimulatorTickLoopAsync()
@@ -155,6 +215,13 @@ public sealed class WcsSimulatorEndToEndTests
             {
                 while (await timer.WaitForNextTickAsync(_tickCts.Token))
                 {
+                    var server = Volatile.Read(ref _tcpServer);
+                    if (server is null)
+                    {
+                        sinceHeartbeat = TimeSpan.Zero;
+                        continue;
+                    }
+
                     foreach (var device in Registry.All)
                     {
                         foreach (var ev in device.Tick(tick))
@@ -173,14 +240,14 @@ public sealed class WcsSimulatorEndToEndTests
                                 _ => null,
                             };
                             if (envelope is not null)
-                                TcpServer.SendToPort(binding.Port, envelope);
+                                server.SendToPort(binding.Port, envelope);
                         }
                     }
 
                     sinceHeartbeat += tick;
                     if (sinceHeartbeat >= TimeSpan.FromSeconds(1))
                     {
-                        TcpServer.BroadcastHeartbeat();
+                        server.BroadcastHeartbeat();
                         sinceHeartbeat = TimeSpan.Zero;
                     }
                 }
@@ -219,14 +286,17 @@ public sealed class WcsSimulatorEndToEndTests
             if (_tickLoop is not null)
                 await _tickLoop;
             _tickCts.Dispose();
-            await TcpServer.DisposeAsync();
+            var server = Interlocked.Exchange(ref _tcpServer, null);
+            if (server is not null)
+                await server.DisposeAsync();
             await Services.DisposeAsync();
         }
 
         private static SimulatorLayout ToSimulatorLayout(
             LayoutDraft draft,
             double chargeRatePerSecond,
-            int failOnTaskNumber)
+            int failOnTaskNumber,
+            double travelSecondsPerCell = 0.04)
         {
             var cells = draft.Cells.Select(c => new GridCellSpec(
                 c.Layer,
@@ -267,7 +337,7 @@ public sealed class WcsSimulatorEndToEndTests
                 Grid = new GridSpec { Cells = cells },
                 Simulation = new SimulationParameters
                 {
-                    TravelSecondsPerCell = 0.04,
+                    TravelSecondsPerCell = travelSecondsPerCell,
                     ForkSecondsPerOperation = 0.04,
                     ConveyorSecondsPerSegment = 0.04,
                     LiftSecondsPerLayer = 0.04,
@@ -607,5 +677,183 @@ public sealed class WcsSimulatorEndToEndTests
             var taskSummary = string.Join("; ", allTasks.Select(t => $"{t.TaskNo}:{t.Type}={t.Status}"));
             return $"Shuttle State={shuttle.State}, ChargingState={shuttle.ChargingState}, Battery={shuttle.BatteryLevel}, Pos=({shuttle.Row},{shuttle.Column},{shuttle.Layer}), Tasks=[{taskSummary}]";
         });
+    }
+
+    [Fact]
+    public async Task TcpDisconnectAndSimulatorRestart_AutoReconnectsAndCompletesRequeuedTask()
+    {
+        await using var harness = await E2EHarness.StartAsync(
+            CreateStandardDraft(),
+            travelSecondsPerCell: 0.35);
+
+        long taskId;
+        string orderNo;
+        using (var scope = harness.Services.CreateScope())
+        {
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+            var containers = scope.ServiceProvider.GetRequiredService<IContainerRepository>();
+            var relocation = scope.ServiceProvider.GetRequiredService<IRelocationService>();
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+
+            var item = await items.CreateAsync("SKU-DISC", "断线重连物料", "标准箱");
+            var src = (await locations.GetByCodeAsync("R2-C01-L01"))!;
+            var dst = (await locations.GetByCodeAsync("R2-C04-L01"))!;
+            src.Occupy();
+            var ctn = new Container("CTN-DISC-1", item.Id, 1, src.Id);
+            await containers.AddAsync(ctn);
+            await db.SaveChangesAsync();
+
+            var order = await relocation.CreateAndStartAsync(ctn.Id, dst.Id, "e2e");
+            orderNo = order.OrderNo;
+            taskId = (await tasks.ListAllAsync()).Single().Id;
+        }
+        harness.Engine.NotifyWakeup("disconnect-test");
+
+        // 等待穿梭车进入 MoveTo 在途执行阶段（单格 350ms），再主动停止模拟器 TCP 服务模拟网络断开/容器停机
+        await harness.WaitUntilAsync(async sp =>
+        {
+            var tasks = sp.GetRequiredService<ITransferTaskRepository>();
+            var steps = sp.GetRequiredService<ITaskStepRepository>();
+            var t = await tasks.GetByIdAsync(taskId);
+            if (t?.Status != TransferTaskStatus.Executing)
+                return false;
+            var taskSteps = await steps.ListByTaskAsync(taskId);
+            return taskSteps.Any(s =>
+                s.Command == DeviceCommands.MoveTo
+                && s.Status is TaskStepStatus.Dispatching or TaskStepStatus.Accepted or TaskStepStatus.Running);
+        });
+
+        await harness.StopSimulatorServerAsync();
+
+        // 验证引擎感知掉线：将受影响任务标记为 Failed（DEVICE_OFFLINE）并清空预约
+        await harness.WaitUntilAsync(async sp =>
+        {
+            var tasks = sp.GetRequiredService<ITransferTaskRepository>();
+            var ctrl = sp.GetRequiredService<IWcsControlService>();
+            var t = await tasks.GetByIdAsync(taskId);
+            var health = harness.Engine.GetHealthSnapshot();
+            return t?.Status == TransferTaskStatus.Failed
+                && t.ErrorCode == "DEVICE_OFFLINE"
+                && health.ConnectedDeviceCount == 0
+                && ctrl.ListReservations().Count == 0;
+        });
+
+        // 在相同端口重启模拟器，验证 DeviceClientManager 自动重连全部设备
+        await harness.RestartSimulatorServerAsync();
+        await harness.WaitUntilAsync(async sp =>
+        {
+            var health = harness.Engine.GetHealthSnapshot();
+            if (health.ConnectedDeviceCount != health.TotalDeviceCount)
+                return false;
+            var ctrl = sp.GetRequiredService<IWcsControlService>();
+            var devs = await ctrl.ListDevicesAsync();
+            return devs.All(d => d.IsConnected && d.State == DeviceRunState.Idle);
+        });
+
+        // 重发失败任务并验证最终顺利完成闭环
+        using (var scope = harness.Services.CreateScope())
+        {
+            var ctrl = scope.ServiceProvider.GetRequiredService<IWcsControlService>();
+            await ctrl.RequeueTaskAsync(taskId, "admin");
+        }
+        harness.Engine.NotifyWakeup("requeue-after-reconnect");
+
+        await harness.WaitUntilAsync(async sp =>
+        {
+            var relocation = sp.GetRequiredService<IRelocationService>();
+            var order = await relocation.GetByNoAsync(orderNo);
+            return order?.Status == MoveOrderStatus.Completed;
+        });
+    }
+
+    [Fact]
+    public async Task RequeuedTask_AcrossWcsEngineRestart_RecoversFromLoadedShuttleAndCompletes()
+    {
+        // 第 1 步（Fetch）成功使穿梭车载货，第 2 步（MoveTo）触发故障注入
+        await using var harness = await E2EHarness.StartAsync(
+            CreateStandardDraft(),
+            failOnTaskNumber: 2);
+
+        long taskId;
+        string orderNo;
+        using (var scope = harness.Services.CreateScope())
+        {
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+            var containers = scope.ServiceProvider.GetRequiredService<IContainerRepository>();
+            var relocation = scope.ServiceProvider.GetRequiredService<IRelocationService>();
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+
+            var item = await items.CreateAsync("SKU-RSTRT", "跨重启恢复物料", "标准箱");
+            var src = (await locations.GetByCodeAsync("R2-C01-L01"))!;
+            var dst = (await locations.GetByCodeAsync("R2-C03-L01"))!;
+            src.Occupy();
+            var ctn = new Container("CTN-RSTRT-1", item.Id, 3, src.Id);
+            await containers.AddAsync(ctn);
+            await db.SaveChangesAsync();
+
+            var order = await relocation.CreateAndStartAsync(ctn.Id, dst.Id, "e2e");
+            orderNo = order.OrderNo;
+            taskId = (await tasks.ListAllAsync()).Single().Id;
+        }
+        harness.Engine.NotifyWakeup("restart-recovery-e2e");
+
+        // 等待任务在第 2 步失败，确认穿梭车已载货并进入故障态
+        await harness.WaitUntilAsync(async sp =>
+        {
+            var tasks = sp.GetRequiredService<ITransferTaskRepository>();
+            var ctrl = sp.GetRequiredService<IWcsControlService>();
+            var t = await tasks.GetByIdAsync(taskId);
+            var shuttle = await ctrl.GetDeviceAsync("SHUTTLE-01");
+            return t?.Status == TransferTaskStatus.Failed && shuttle.IsLoaded;
+        });
+
+        // 关闭故障注入并人工清故障，待穿梭车恢复空闲载货态
+        harness.FaultInjector.Update(new FaultInjectionOptions { FailOnTaskNumber = 0, RandomFailureRate = 0 });
+        using (var scope = harness.Services.CreateScope())
+        {
+            var ctrl = scope.ServiceProvider.GetRequiredService<IWcsControlService>();
+            await ctrl.ClearFaultAsync("SHUTTLE-01", "admin");
+        }
+        await harness.WaitUntilAsync(async sp =>
+        {
+            var ctrl = sp.GetRequiredService<IWcsControlService>();
+            var shuttle = await ctrl.GetDeviceAsync("SHUTTLE-01");
+            return shuttle.State == DeviceRunState.Idle && shuttle.IsLoaded;
+        });
+
+        // 停止旧引擎并刷出载货快照，在停机间隙将任务重发回 Queued（避免旧引擎抢先调度），随后启动全新引擎复用数据库
+        await harness.RestartWcsEngineAsync(async sp =>
+        {
+            var snapRepo = sp.GetRequiredService<IDeviceStateSnapshotRepository>();
+            var persisted = await snapRepo.GetAsync("SHUTTLE-01");
+            Assert.NotNull(persisted);
+            Assert.True(persisted.IsLoaded);
+
+            var ctrl = sp.GetRequiredService<IWcsControlService>();
+            await ctrl.RequeueTaskAsync(taskId, "admin");
+        });
+        harness.Engine.NotifyWakeup("after-wcs-restart");
+
+        // 验证新引擎从已载货态继续移动放货，跳过重复 Fetch 并完成移库单
+        await harness.WaitUntilAsync(async sp =>
+        {
+            var relocation = sp.GetRequiredService<IRelocationService>();
+            var locations = sp.GetRequiredService<ILocationRepository>();
+            var order = await relocation.GetByNoAsync(orderNo);
+            var dst = await locations.GetByCodeAsync("R2-C03-L01");
+            return order?.Status == MoveOrderStatus.Completed && dst?.Status == LocationStatus.Occupied;
+        });
+
+        using (var verifyScope = harness.Services.CreateScope())
+        {
+            var steps = verifyScope.ServiceProvider.GetRequiredService<ITaskStepRepository>();
+            var allSteps = await steps.ListByTaskAsync(taskId);
+            Assert.Single(allSteps, s => s.Command == DeviceCommands.Fetch);
+            Assert.Contains(allSteps, s => s.Command == DeviceCommands.Store && s.Status == TaskStepStatus.Completed);
+        }
     }
 }

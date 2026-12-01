@@ -1111,6 +1111,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         {
             var taskRepo = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
             var stepRepo = scope.ServiceProvider.GetRequiredService<ITaskStepRepository>();
+            var snapshotRepo = scope.ServiceProvider.GetRequiredService<IDeviceStateSnapshotRepository>();
             var queued = await taskRepo.ListDispatchableQueuedAsync(ct);
             if (queued.Count == 0)
                 return;
@@ -1145,6 +1146,16 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 if (!string.IsNullOrWhiteSpace(priorShuttleId))
                 {
                     var priorState = _stateStore.TryGet(priorShuttleId);
+                    if (priorState is null || !priorState.HasReported)
+                    {
+                        var persisted = await snapshotRepo.GetAsync(priorShuttleId, ct);
+                        if (persisted is { IsLoaded: true } or { InHoist: true })
+                        {
+                            // 持久化快照表明原穿梭车重启前处于载货或在轿厢状态，必须等待其重连实报后再恢复，严禁误派他车
+                            continue;
+                        }
+                    }
+
                     if (priorState is { IsLoaded: true } or { InHoist: true })
                     {
                         if (busyShuttles.Contains(priorShuttleId)
