@@ -11,11 +11,18 @@ using Serilog;
 using WcsDemo.Domain.Wcs;
 using WcsDemo.Infrastructure;
 using WcsDemo.Infrastructure.Identity;
+using WcsDemo.Infrastructure.Persistence;
 using WcsDemo.Wcs;
 using WcsDemo.Wms;
 using WcsDemoWebApi.Auth;
 using WcsDemoWebApi.Common;
 using WcsDemoWebApi.Hubs;
+
+if (HealthCheckProbe.IsProbeCommand(args))
+{
+    Environment.ExitCode = await HealthCheckProbe.RunAsync(args);
+    return;
+}
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -85,8 +92,7 @@ builder.Services
     .Configure<IOptions<JwtOptions>>((options, jwtOptionsAccessor) =>
     {
         var jwt = jwtOptionsAccessor.Value;
-        if (string.IsNullOrWhiteSpace(jwt.SigningKey) || Encoding.UTF8.GetByteCount(jwt.SigningKey) < 32)
-            throw new InvalidOperationException("Jwt:SigningKey 长度不足 32 字节");
+        RuntimeSecurityValidator.ValidateJwtSigningKey(jwt.SigningKey, builder.Environment.EnvironmentName);
 
         options.TokenValidationParameters = new TokenValidationParameters
         {
@@ -139,6 +145,10 @@ builder.Services.AddHealthChecks()
 
 var app = builder.Build();
 
+RuntimeSecurityValidator.ValidateJwtSigningKey(
+    app.Services.GetRequiredService<IOptions<JwtOptions>>().Value.SigningKey,
+    app.Environment.EnvironmentName);
+
 app.UseExceptionHandler();
 app.UseSerilogRequestLogging();
 
@@ -153,6 +163,11 @@ app.UseAuthorization();
 app.MapControllers();
 app.MapHub<MonitorHub>("/hubs/monitor");
 app.MapHealthChecks("/health").AllowAnonymous();
+
+if (app.Configuration.GetValue("Database:AutoMigrate", true))
+{
+    await DatabaseInitializer.MigrateAsync(app.Services);
+}
 
 if (app.Configuration.GetValue("Identity:SeedDefaultAdmin", true))
 {
