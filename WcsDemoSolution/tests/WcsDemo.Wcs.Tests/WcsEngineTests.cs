@@ -1989,4 +1989,96 @@ public sealed class WcsEngineTests
             Assert.Equal(DeviceRunState.Idle, shuttle2Snap.State);
         }
     }
+
+    [Fact]
+    public async Task WaitingPickup_ConveyorLockSurvivesTransientConveyorDisconnect_AndConfirmPickupPropagatesErrorsAndReturnsFalseWhenStopped()
+    {
+        var dbName = $"wcs-wp-disc-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedLayoutAsync(sp, twoShuttles: false);
+
+        long waitingTaskId;
+        long queuedTaskId;
+        using (var scope = sp.CreateScope())
+        {
+            var settings = scope.ServiceProvider.GetRequiredService<ISettingsService>();
+            await settings.UpdateSimulationSettingAsync(
+                new SimulationSettingUpdate(
+                    TravelSecondsPerCell: 0.04,
+                    ForkSecondsPerOperation: 0.04,
+                    ConveyorSecondsPerSegment: 0.04,
+                    LiftSecondsPerLayer: 0.04,
+                    BatteryDrainPerCell: 0.2,
+                    ForkBatteryDrain: 0.5,
+                    ChargeRatePerSecond: 50,
+                    TargetChargeLevel: 90,
+                    StatusReportIntervalSeconds: 1,
+                    RandomFailureRate: 0,
+                    FailOnTaskNumber: 0,
+                    WaitTimeoutSeconds: 60,
+                    RerouteLimit: 1,
+                    AutoConfirmOutboundPickup: false),
+                "test");
+
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+            var waiting = new TransferTask("TSK-WP-DISC", TransferTaskType.Outbound, 50, "R2-C01-L01", "CONVEYOR-01", "OUT-WP");
+            waiting.Start();
+            waiting.MarkWaitingPickup();
+            var queued = new TransferTask("TSK-WP-Q", TransferTaskType.Outbound, 50, "R2-C02-L01", "CONVEYOR-01", "OUT-Q");
+            queued.MarkWaitingForClearance();
+            await tasks.AddAsync(waiting);
+            await tasks.AddAsync(queued);
+            await db.SaveChangesAsync();
+            waitingTaskId = waiting.Id;
+            queuedTaskId = queued.Id;
+        }
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
+        fake.PostWakeup("init");
+
+        var reservations = sp.GetRequiredService<WcsDemo.Wcs.Routing.SpaceReservationManager>();
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && !reservations.IsConveyorPortOccupied("CONVEYOR-01"))
+            await Task.Delay(20);
+        Assert.True(reservations.IsConveyorPortOccupied("CONVEYOR-01"));
+
+        // 模拟 CONVEYOR-01 瞬断并重连，WaitingPickup 的 ConveyorPort 独占锁必须保持不丢失
+        fake.PushDisconnected("CONVEYOR-01", "TRANSIENT_RESET");
+        fake.PostWakeup("after-disconnect");
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline)
+        {
+            using var checkScope = sp.CreateScope();
+            var ctrl = checkScope.ServiceProvider.GetRequiredService<IWcsControlService>();
+            var dev = await ctrl.GetDeviceAsync("CONVEYOR-01");
+            if (!dev.IsConnected)
+                break;
+            await Task.Delay(20);
+        }
+        Assert.True(reservations.IsConveyorPortOccupied("CONVEYOR-01"));
+
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+        fake.PostWakeup("reconnected");
+        await Task.Delay(50);
+        Assert.True(reservations.IsConveyorPortOccupied("CONVEYOR-01"));
+
+        // 引擎运行中调用 ConfirmConveyorPickupAsync：不存在任务抛 KeyNotFoundException，非 WaitingPickup 抛 DomainException
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => engine.ConfirmConveyorPickupAsync(999999, "op"));
+        await Assert.ThrowsAsync<WcsDemo.Domain.Common.DomainException>(() => engine.ConfirmConveyorPickupAsync(queuedTaskId, "op"));
+
+        // 引擎停机后调用 ConfirmConveyorPickupAsync 应立即返回 false 而不会阻塞
+        await engine.StopAsync(CancellationToken.None);
+        var handledAfterStop = await engine.ConfirmConveyorPickupAsync(waitingTaskId, "op");
+        Assert.False(handledAfterStop);
+    }
 }

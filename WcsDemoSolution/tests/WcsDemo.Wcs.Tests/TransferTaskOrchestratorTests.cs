@@ -264,4 +264,44 @@ public sealed class TransferTaskOrchestratorTests
         Assert.Equal("CONVEYOR-01", conv.ConveyorId);
         Assert.False(conv.IsInbound);
     }
+
+    [Fact]
+    public void BuildStagesForRecovery_MultiInboundWithLoadedConveyor_OnlyTaskWithPriorTransferSkipsConveyorStage()
+    {
+        var (topology, store, reservations, orchestrator) = CreateSingleLayerNoLiftContext();
+        store.ApplyStatusReport(new DeviceStatus(
+            "CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1), IsLoaded: true));
+
+        var t1 = new TransferTask("TSK-IN-T1", TransferTaskType.Inbound, 50, "CONVEYOR-01", "R2-C01-L01", "IN-T1");
+        var t2 = new TransferTask("TSK-IN-T2", TransferTaskType.Inbound, 50, "CONVEYOR-01", "R2-C02-L01", "IN-T2");
+
+        // T2 无历史输送步骤：尽管 CONVEYOR-01 已有货（属于 T1），不得跳过 ConveyorTransferStage
+        var t2Stages = orchestrator.BuildStagesForRecovery(topology, t2, "SHUTTLE-01", new HashSet<GridCoord>(), []);
+        Assert.NotNull(t2Stages);
+        Assert.IsType<ConveyorTransferStage>(t2Stages[0]);
+
+        // T1 已有已完成的 Transfer 步骤：允许跳过 ConveyorTransferStage 直接去取货
+        var completedTransfer = new TaskStep(1, "CONVEYOR-01", DeviceCommands.Transfer, "{}", 0, "ConveyorPort(CONVEYOR-01)", 3, 1, 1, 3, 1, 1);
+        completedTransfer.Dispatch();
+        completedTransfer.Accept();
+        completedTransfer.Start();
+        completedTransfer.Complete();
+        var t1Stages = orchestrator.BuildStagesForRecovery(topology, t1, "SHUTTLE-01", new HashSet<GridCoord>(), [completedTransfer]);
+        Assert.NotNull(t1Stages);
+        Assert.DoesNotContain(t1Stages, s => s is ConveyorTransferStage);
+
+        // T1 若因 WCS_RESTART 中断了 Transfer 步骤且输送线已实报有货：同样允许跳过
+        var restartedTransfer = new TaskStep(1, "CONVEYOR-01", DeviceCommands.Transfer, "{}", 0, "ConveyorPort(CONVEYOR-01)", 3, 1, 1, 3, 1, 1);
+        restartedTransfer.Dispatch();
+        restartedTransfer.Fail("WCS_RESTART");
+        var t1RestartedStages = orchestrator.BuildStagesForRecovery(topology, t1, "SHUTTLE-01", new HashSet<GridCoord>(), [restartedTransfer]);
+        Assert.NotNull(t1RestartedStages);
+        Assert.DoesNotContain(t1RestartedStages, s => s is ConveyorTransferStage);
+
+        // 若 ConveyorPort 已被其他任务占用，即使有历史步骤也不得跳过
+        Assert.True(reservations.TryAcquireConveyorPort("CONVEYOR-01", "CONVEYOR-01", taskId: 999, out _));
+        var blockedStages = orchestrator.BuildStagesForRecovery(topology, t1, "SHUTTLE-01", new HashSet<GridCoord>(), [completedTransfer]);
+        Assert.NotNull(blockedStages);
+        Assert.IsType<ConveyorTransferStage>(blockedStages[0]);
+    }
 }

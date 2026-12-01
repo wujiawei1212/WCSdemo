@@ -109,6 +109,15 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _confirmPickupQueue.Enqueue(new ConfirmPickupRequest(taskId, operatorName, tcs));
+        Interlocked.MemoryBarrier();
+
+        // 二次校验防止停机竞态：若 Enqueue 发生在 ExecuteAsync finally 置位并排空之后，立即排空避免调用方永久阻塞
+        if (!Volatile.Read(ref _engineRunning))
+        {
+            DrainPendingConfirmPickupRequests();
+            return await tcs.Task;
+        }
+
         _clientManager.PostWakeup($"ConfirmPickup:{taskId}");
         return await tcs.Task.WaitAsync(cancellationToken);
     }
@@ -193,8 +202,8 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         finally
         {
             Volatile.Write(ref _engineRunning, false);
-            while (_confirmPickupQueue.TryDequeue(out var pending))
-                pending.Completion.TrySetResult(false);
+            Interlocked.MemoryBarrier();
+            DrainPendingConfirmPickupRequests();
         }
     }
 
@@ -1147,28 +1156,17 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         // 进入前瞻窗口内的输送线格前检查输送线口互斥锁，防止载货/空载他车提前堵住正在作业或等待搬离的输送线格
         var lookaheadCount = Math.Max(1, _options.ReservationWindowAhead);
         string? outboundTargetConveyorId = null;
-        foreach (var windowCoord in session.RemainingPath.Skip(1).Take(lookaheadCount))
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            var conveyorAtCell = topology.TryGetConveyorAt(windowCoord);
-            if (conveyorAtCell is null)
-                continue;
-
-            if (_reservations.IsConveyorPortOccupied(conveyorAtCell.DeviceId, excludeTaskId: ctx.TaskId))
+            outboundTargetConveyorId = null;
+            var rerouted = false;
+            foreach (var windowCoord in session.RemainingPath.Skip(1).Take(lookaheadCount))
             {
-                _reservations.ReleaseUnusedWindow(move.ShuttleId, currentCoord);
-                await RecordWaitingAsync(
-                    ctx,
-                    move.ShuttleId,
-                    ReservationResourceKey.ConveyorPort(conveyorAtCell.DeviceId).ToKeyString(),
-                    now,
-                    ct);
-                return;
-            }
+                var conveyorAtCell = topology.TryGetConveyorAt(windowCoord);
+                if (conveyorAtCell is null)
+                    continue;
 
-            if (windowCoord == move.Target && ctx.TaskType == TransferTaskType.Outbound)
-            {
-                var convState = _stateStore.TryGet(conveyorAtCell.DeviceId);
-                if (convState is { IsLoaded: true })
+                if (_reservations.IsConveyorPortOccupied(conveyorAtCell.DeviceId, excludeTaskId: ctx.TaskId))
                 {
                     _reservations.ReleaseUnusedWindow(move.ShuttleId, currentCoord);
                     await RecordWaitingAsync(
@@ -1177,11 +1175,40 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                         ReservationResourceKey.ConveyorPort(conveyorAtCell.DeviceId).ToKeyString(),
                         now,
                         ct);
-                    return;
+
+                    // 目标格本身就是被占用的输送线口时原地等待不改道；仅途经该输送线格时允许等待超时后改道绕行
+                    if (windowCoord == move.Target || attempt > 0)
+                        return;
+
+                    if (!await TryHandleMoveWaitTimeoutAsync(ctx, move, currentCoord, now, ct))
+                        return;
+
+                    session = ctx.ActiveMoveSession!;
+                    rerouted = true;
+                    break;
                 }
 
-                outboundTargetConveyorId = conveyorAtCell.DeviceId;
+                if (windowCoord == move.Target && ctx.TaskType == TransferTaskType.Outbound)
+                {
+                    var convState = _stateStore.TryGet(conveyorAtCell.DeviceId);
+                    if (convState is { IsLoaded: true })
+                    {
+                        _reservations.ReleaseUnusedWindow(move.ShuttleId, currentCoord);
+                        await RecordWaitingAsync(
+                            ctx,
+                            move.ShuttleId,
+                            ReservationResourceKey.ConveyorPort(conveyorAtCell.DeviceId).ToKeyString(),
+                            now,
+                            ct);
+                        return;
+                    }
+
+                    outboundTargetConveyorId = conveyorAtCell.DeviceId;
+                }
             }
+
+            if (!rerouted)
+                break;
         }
 
         if (!_reservations.TryAcquireMoveWindow(
@@ -1818,6 +1845,16 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                         blocked.Add(new GridCoord(buf.Layer, buf.Row, buf.Column));
                 }
             }
+
+            // 将当前有货的输送线格纳入载货障碍集合（RoutePlanner 对目标格本身豁免，故不影响本任务前往目标输送线）
+            foreach (var conveyor in topology.GetConveyors())
+            {
+                if (_stateStore.TryGet(conveyor.DeviceId) is { IsLoaded: true }
+                    && topology.TryGetConveyorCoord(conveyor.DeviceId, out var convCoord))
+                {
+                    blocked.Add(convCoord);
+                }
+            }
         }
 
         return blocked;
@@ -1965,16 +2002,30 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 _logger.LogInformation("出库任务 {TaskNo} 已人工确认搬离，释放出库口 {ConveyorId} 并完成闭环",
                     confirmedTask.TaskNo, confirmedTask.TargetCode);
 
-                await DispatchQueuedTasksAsync(now, ct);
-                await AdvanceActiveTasksAsync(now, ct);
-
+                // 确认落库、解锁、回调与完成推送均已成功，立即完成请求；后续调度推进在独立异常边界中执行，避免无关任务异常导致确认接口返回 500
                 req.Completion.TrySetResult(true);
+
+                try
+                {
+                    await DispatchQueuedTasksAsync(now, ct);
+                    await AdvanceActiveTasksAsync(now, ct);
+                }
+                catch (Exception dispatchEx) when (dispatchEx is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    _logger.LogError(dispatchEx, "确认搬离任务 {TaskNo} 后的后续调度推进出现异常", confirmedTask.TaskNo);
+                }
             }
             catch (Exception ex)
             {
                 req.Completion.TrySetException(ex);
             }
         }
+    }
+
+    private void DrainPendingConfirmPickupRequests()
+    {
+        while (_confirmPickupQueue.TryDequeue(out var pending))
+            pending.Completion.TrySetResult(false);
     }
 
     private async Task RestoreWaitingPickupConveyorLocksAsync(IServiceProvider sp, CancellationToken ct)
@@ -2001,9 +2052,9 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         {
             var fetchStage = stages.OfType<ShuttleForkStage>()
                 .FirstOrDefault(f => f.IsFetch && !string.IsNullOrWhiteSpace(f.ConveyorId));
-            if (fetchStage is not null)
+            if (fetchStage is not null
+                && _reservations.TryAcquireConveyorPort(fetchStage.ConveyorId!, fetchStage.ConveyorId!, task.Id, out _))
             {
-                _reservations.TryAcquireConveyorPort(fetchStage.ConveyorId!, fetchStage.ConveyorId!, task.Id, out _);
                 ctx.HeldConveyorId = fetchStage.ConveyorId;
             }
         }
@@ -2011,8 +2062,10 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             && stages.Count > 0
             && stages[0] is ConveyorTransferStage { IsInbound: false } outStage)
         {
-            _reservations.TryAcquireConveyorPort(outStage.ConveyorId, outStage.ConveyorId, task.Id, out _);
-            ctx.HeldConveyorId = outStage.ConveyorId;
+            if (_reservations.TryAcquireConveyorPort(outStage.ConveyorId, outStage.ConveyorId, task.Id, out _))
+            {
+                ctx.HeldConveyorId = outStage.ConveyorId;
+            }
         }
     }
 

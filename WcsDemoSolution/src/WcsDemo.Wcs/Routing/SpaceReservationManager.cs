@@ -528,8 +528,10 @@ public sealed class SpaceReservationManager
     {
         lock (_gate)
         {
+            // ConveyorPort 独占锁归属业务生命周期（取货/确认搬离/任务失败/布局清空），不因输送线瞬断误清
             var keys = _reservations
-                .Where(kv => string.Equals(kv.Value.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
+                .Where(kv => kv.Key.Type != ReservationResourceType.ConveyorPort
+                    && string.Equals(kv.Value.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
                 .Select(kv => kv.Key)
                 .ToList();
             foreach (var key in keys)

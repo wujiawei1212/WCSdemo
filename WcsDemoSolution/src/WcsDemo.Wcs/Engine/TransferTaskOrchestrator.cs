@@ -205,10 +205,18 @@ public sealed class TransferTaskOrchestrator
                     return stages;
                 }
 
-                // 若尚未载货且输送线已有货，跳过输送线入库搬运阶段，直接派穿梭车前往输送线取货
+                // 仅当输送线已有货、未被他任务占用且当前任务自身已执行过入库输送（已完成或因重启中断）时才跳过输送线阶段
                 var conveyorId = ResolveConveyorId(topology, task.SourceCode);
+                var hasOwnPriorTransfer = priorSteps is null
+                    || priorSteps.Any(s =>
+                        string.Equals(s.DeviceId, conveyorId, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(s.Command, DeviceCommands.Transfer, StringComparison.OrdinalIgnoreCase)
+                        && (s.Status == TaskStepStatus.Completed
+                            || string.Equals(s.ErrorCode, "WCS_RESTART", StringComparison.OrdinalIgnoreCase)));
                 var skipConveyorTransfer = conveyorId is not null
-                    && _stateStore.TryGet(conveyorId)?.IsLoaded == true;
+                    && _stateStore.TryGet(conveyorId)?.IsLoaded == true
+                    && !_reservations.IsConveyorPortOccupied(conveyorId, excludeTaskId: task.Id)
+                    && hasOwnPriorTransfer;
                 var fullInbound = BuildInboundStages(
                     topology, task, shuttleId, currentCoord, blockedCargoCells, skipConveyorTransfer);
                 if (fullInbound is null) return null;
@@ -229,8 +237,11 @@ public sealed class TransferTaskOrchestrator
                     string.Equals(s.Command, DeviceCommands.Store, StringComparison.OrdinalIgnoreCase)
                     && s.Status == TaskStepStatus.Completed);
 
-                // 若穿梭车已放货至输送线且输送线当前有货，仅补跑出库输送阶段
-                if (!state.IsLoaded && conveyorLoaded && hasCompletedStore)
+                // 若穿梭车已放货至输送线、输送线当前有货且未被他任务占用，仅补跑出库输送阶段
+                if (!state.IsLoaded
+                    && conveyorLoaded
+                    && hasCompletedStore
+                    && !_reservations.IsConveyorPortOccupied(conveyorId, excludeTaskId: task.Id))
                 {
                     stages.Add(new ConveyorTransferStage(
                         conveyorId,

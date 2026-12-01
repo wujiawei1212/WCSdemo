@@ -122,4 +122,26 @@ public sealed class SpaceReservationManagerTests
         var onlyOther = Assert.Single(othersForTask10);
         Assert.Equal(new GridCoord(1, 1, 4), onlyOther);
     }
+
+    [Fact]
+    public void ReleaseAllForDevice_DoesNotReleaseConveyorPortLock()
+    {
+        var mgr = new SpaceReservationManager(new TestTimeProvider());
+        Assert.True(mgr.TryAcquireConveyorPort("CONVEYOR-01", "CONVEYOR-01", taskId: 42, out _));
+        mgr.RegisterPhysicalCell("CONVEYOR-01", new GridCoord(1, 3, 1));
+
+        // 瞬断触发 ReleaseAllForDevice 时仅释放非 ConveyorPort 资源，保留输送线口独占锁
+        mgr.ReleaseAllForDevice("CONVEYOR-01");
+        Assert.True(mgr.IsConveyorPortOccupied("CONVEYOR-01"));
+        Assert.Single(mgr.GetSnapshot(), e => e.Resource.Type == ReservationResourceType.ConveyorPort && e.TaskId == 42);
+        Assert.DoesNotContain(mgr.GetSnapshot(), e => e.Resource.Type == ReservationResourceType.Cell);
+
+        // 显式释放或 ClearAll 才解除 ConveyorPort 锁
+        mgr.ReleaseConveyorPort("CONVEYOR-01", expectedTaskId: 42);
+        Assert.False(mgr.IsConveyorPortOccupied("CONVEYOR-01"));
+
+        Assert.True(mgr.TryAcquireConveyorPort("CONVEYOR-01", "CONVEYOR-01", taskId: 43, out _));
+        mgr.ClearAll();
+        Assert.False(mgr.IsConveyorPortOccupied("CONVEYOR-01"));
+    }
 }
