@@ -27,7 +27,8 @@ public sealed class OutboundOrdersController(IOutboundService outboundService) :
         long ItemId,
         int Quantity,
         long? ContainerId,
-        long? SourceLocationId);
+        long? SourceLocationId,
+        string? TargetConveyorId = null);
 
     /// <summary>出库单响应视图。</summary>
     public sealed record OutboundOrderResponse(
@@ -129,5 +130,6 @@ public sealed class OutboundOrdersController(IOutboundService outboundService) :
                 l.ItemId,
                 l.Quantity,
                 l.ContainerId,
-                l.SourceLocationId)).ToArray());
+                l.SourceLocationId,
+                l.TargetConveyorId)).ToArray());
 }

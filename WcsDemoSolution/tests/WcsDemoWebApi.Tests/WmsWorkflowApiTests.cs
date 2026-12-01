@@ -26,14 +26,16 @@ public sealed class WmsWorkflowApiTests
         string OrderNo,
         InboundOrderStatus Status,
         DateTime CreatedAt,
-        IReadOnlyList<InboundOrderLinePayload> Lines);
+        IReadOnlyList<InboundOrderLinePayload> Lines,
+        string? SourceConveyorId);
 
     private sealed record OutboundOrderLinePayload(
         long Id,
         long ItemId,
         int Quantity,
         long? ContainerId,
-        long? SourceLocationId);
+        long? SourceLocationId,
+        string? TargetConveyorId);
 
     private sealed record OutboundOrderPayload(
         long Id,
@@ -234,6 +236,7 @@ public sealed class WmsWorkflowApiTests
         Assert.Equal(HttpStatusCode.Created, createInboundResp.StatusCode);
         var inboundOrder = await ReadDataAsync<InboundOrderPayload>(createInboundResp);
         Assert.Equal(InboundOrderStatus.Created, inboundOrder.Status);
+        Assert.Equal("CONVEYOR-01", inboundOrder.SourceConveyorId);
 
         var receiveResp = await operatorClient.PostAsync(
             $"/api/v1/inbound-orders/{inboundOrder.OrderNo}/receive",
@@ -364,6 +367,7 @@ public sealed class WmsWorkflowApiTests
         Assert.Equal(HttpStatusCode.OK, pickResp.StatusCode);
         var pickingOutbound = await ReadDataAsync<OutboundOrderPayload>(pickResp);
         Assert.Equal(OutboundOrderStatus.Picking, pickingOutbound.Status);
+        Assert.Equal("CONVEYOR-01", Assert.Single(pickingOutbound.Lines).TargetConveyorId);
 
         var outboundTasks = await ReadDataAsync<List<TransferTaskPayload>>(
             await viewerClient.GetAsync("/api/v1/tasks?status=Queued&type=Outbound"));
@@ -511,5 +515,154 @@ public sealed class WmsWorkflowApiTests
         var moveOrdersList = await ReadDataAsync<List<MoveOrderPayload>>(
             await operatorClient.GetAsync("/api/v1/move-orders"));
         Assert.Empty(moveOrdersList);
+    }
+
+    [Fact]
+    public async Task MultiConveyorWorkflow_InboundBindingAndOutboundAutoAllocation_WorkThroughHttpEndpoints()
+    {
+        using var factory = new WcsWebApiFactory();
+        using var adminClient = await factory.CreateAuthenticatedClientAsync("admin", "Admin@123");
+
+        // 构造双输送线布局：CONVEYOR-01 在 (3,1)，CONVEYOR-02 在 (3,4)
+        var cells = new List<LayoutCellDraft>();
+        for (var layer = 1; layer <= 2; layer++)
+        {
+            cells.Add(new LayoutCellDraft(layer, 1, 1, GridCellKind.HoistAccess, GridDirection.East | GridDirection.South));
+            cells.Add(new LayoutCellDraft(layer, 1, 2, GridCellKind.Aisle, GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new LayoutCellDraft(layer, 1, 3, GridCellKind.ChargingStation, GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new LayoutCellDraft(layer, 1, 4, GridCellKind.HoistAccess, GridDirection.South | GridDirection.West));
+
+            cells.Add(new LayoutCellDraft(layer, 2, 1, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South));
+            cells.Add(new LayoutCellDraft(layer, 2, 2, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new LayoutCellDraft(layer, 2, 3, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new LayoutCellDraft(layer, 2, 4, GridCellKind.Location, GridDirection.North | GridDirection.South | GridDirection.West));
+
+            cells.Add(new LayoutCellDraft(layer, 3, 1, layer == 1 ? GridCellKind.Conveyor : GridCellKind.Aisle, GridDirection.North | GridDirection.East));
+            cells.Add(new LayoutCellDraft(layer, 3, 2, GridCellKind.Buffer, GridDirection.North | GridDirection.East | GridDirection.West));
+            cells.Add(new LayoutCellDraft(layer, 3, 3, GridCellKind.Buffer, GridDirection.North | GridDirection.East | GridDirection.West));
+            cells.Add(new LayoutCellDraft(layer, 3, 4, layer == 1 ? GridCellKind.Conveyor : GridCellKind.Aisle, GridDirection.North | GridDirection.West));
+        }
+
+        var draft = new LayoutDraft(
+            "双输送线主仓",
+            3,
+            4,
+            2,
+            cells,
+            [
+                new LayoutDeviceDraft("SHUTTLE-01", DeviceKind.Shuttle, 5101, 1, 2, 1, 85),
+                new LayoutDeviceDraft("CONVEYOR-01", DeviceKind.Conveyor, 5201, 3, 1, 1, null),
+                new LayoutDeviceDraft("CONVEYOR-02", DeviceKind.Conveyor, 5202, 3, 4, 1, null),
+                new LayoutDeviceDraft("LIFT-01", DeviceKind.Lift, 5301, 1, 1, 1, null),
+                new LayoutDeviceDraft("LIFT-02", DeviceKind.Lift, 5302, 1, 4, 1, null),
+            ]);
+
+        var publishResp = await adminClient.PostAsJsonAsync(
+            "/api/v1/layouts/publish",
+            draft,
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, publishResp.StatusCode);
+
+        var opUser = $"op_cv_{Guid.NewGuid():N}"[..14];
+        await factory.SeedUserAsync(opUser, "Oper@123", AppRoles.Operator);
+        using var operatorClient = await factory.CreateAuthenticatedClientAsync(opUser, "Oper@123");
+
+        var item = await ReadDataAsync<ItemPayload>(
+            await operatorClient.PostAsJsonAsync(
+                "/api/v1/items",
+                new { sku = "SKU-CV-API", name = "双口测试物料" },
+                WcsWebApiFactory.JsonOptions));
+
+        // 1. 多输送线布局下未传 sourceConveyorId → 400 ProblemDetails
+        var missingCvResp = await operatorClient.PostAsJsonAsync(
+            "/api/v1/inbound-orders",
+            new { orderNo = "IN-API-MISSING", lines = new[] { new { itemId = item.Id, quantity = 10 } } },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, missingCvResp.StatusCode);
+
+        // 2. 传入不存在的 sourceConveyorId → 400 ProblemDetails
+        var invalidCvResp = await operatorClient.PostAsJsonAsync(
+            "/api/v1/inbound-orders",
+            new
+            {
+                orderNo = "IN-API-BAD",
+                lines = new[] { new { itemId = item.Id, quantity = 10 } },
+                sourceConveyorId = "CV-UNKNOWN",
+            },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidCvResp.StatusCode);
+
+        // 3. 传入两行入库单绑定 conveyor-02（小写）→ 201 规范化为 CONVEYOR-02 并完成入库
+        var createInboundResp = await operatorClient.PostAsJsonAsync(
+            "/api/v1/inbound-orders",
+            new
+            {
+                orderNo = "IN-API-CV02",
+                lines = new[]
+                {
+                    new { itemId = item.Id, quantity = 10 },
+                    new { itemId = item.Id, quantity = 10 },
+                },
+                sourceConveyorId = "conveyor-02",
+            },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.Created, createInboundResp.StatusCode);
+        var createdInbound = await ReadDataAsync<InboundOrderPayload>(createInboundResp);
+        Assert.Equal("CONVEYOR-02", createdInbound.SourceConveyorId);
+
+        var receiveResp = await operatorClient.PostAsync(
+            $"/api/v1/inbound-orders/{createdInbound.OrderNo}/receive",
+            content: null);
+        Assert.Equal(HttpStatusCode.OK, receiveResp.StatusCode);
+
+        var inboundTasks = await ReadDataAsync<List<TransferTaskPayload>>(
+            await operatorClient.GetAsync("/api/v1/tasks?status=Queued&type=Inbound"));
+        var orderInboundTasks = inboundTasks.Where(t => t.OrderNo == createdInbound.OrderNo).ToList();
+        Assert.Equal(2, orderInboundTasks.Count);
+        Assert.All(orderInboundTasks, t => Assert.Equal("CONVEYOR-02", t.SourceCode));
+
+        // 回调完成两条入库任务生成 2 托库存
+        using (var scope = factory.Services.CreateScope())
+        {
+            var callback = scope.ServiceProvider.GetRequiredService<ITaskCompletionCallback>();
+            foreach (var t in orderInboundTasks)
+                await callback.OnTaskCompletedAsync(t.Id);
+        }
+
+        // 4. 创建 2 行出库单 → 分配 → 拣货 → 返回两行负载均衡分配的 targetConveyorId
+        var outboundOrder = await ReadDataAsync<OutboundOrderPayload>(
+            await operatorClient.PostAsJsonAsync(
+                "/api/v1/outbound-orders",
+                new
+                {
+                    orderNo = "OUT-API-BAL",
+                    lines = new[]
+                    {
+                        new { itemId = item.Id, quantity = 10 },
+                        new { itemId = item.Id, quantity = 10 },
+                    },
+                },
+                WcsWebApiFactory.JsonOptions));
+
+        var allocResp = await operatorClient.PostAsync(
+            $"/api/v1/outbound-orders/{outboundOrder.OrderNo}/allocate",
+            content: null);
+        Assert.Equal(HttpStatusCode.OK, allocResp.StatusCode);
+
+        var pickResp = await operatorClient.PostAsync(
+            $"/api/v1/outbound-orders/{outboundOrder.OrderNo}/pick",
+            content: null);
+        Assert.Equal(HttpStatusCode.OK, pickResp.StatusCode);
+        var picking = await ReadDataAsync<OutboundOrderPayload>(pickResp);
+        var lineTargets = picking.Lines.Select(l => l.TargetConveyorId).ToList();
+        Assert.Contains("CONVEYOR-01", lineTargets);
+        Assert.Contains("CONVEYOR-02", lineTargets);
+
+        var outboundTasks = await ReadDataAsync<List<TransferTaskPayload>>(
+            await operatorClient.GetAsync("/api/v1/tasks?status=Queued&type=Outbound"));
+        var orderOutboundTasks = outboundTasks.Where(t => t.OrderNo == outboundOrder.OrderNo).ToList();
+        Assert.Equal(2, orderOutboundTasks.Count);
+        Assert.Contains(orderOutboundTasks, t => t.TargetCode == "CONVEYOR-01");
+        Assert.Contains(orderOutboundTasks, t => t.TargetCode == "CONVEYOR-02");
     }
 }

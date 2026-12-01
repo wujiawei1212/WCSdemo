@@ -24,12 +24,13 @@ public sealed class InboundOutboundServiceTests
             ctx.Tasks, ctx.InboundOrders, ctx.OutboundOrders, ctx.MoveOrders,
             ctx.Containers, ctx.Locations, ctx.Transactions,
             ctx.TaskEvents, ctx.OperationLogs, relocation, ctx.UnitOfWork);
+        var conveyorStrategy = new DefaultConveyorAllocationStrategy(ctx.Layouts, ctx.Tasks);
         var inbound = new InboundService(
             ctx.InboundOrders, ctx.Items, ctx.Layouts, ctx.Tasks,
             locationService, reachability, relocation, ctx.OperationLogs, ctx.UnitOfWork);
         var outbound = new OutboundService(
-            ctx.OutboundOrders, ctx.Items, ctx.Containers, ctx.Locations, ctx.Layouts,
-            ctx.Tasks, reachability, relocation, ctx.OperationLogs, ctx.UnitOfWork);
+            ctx.OutboundOrders, ctx.Items, ctx.Containers, ctx.Locations,
+            ctx.Tasks, conveyorStrategy, reachability, relocation, ctx.OperationLogs, ctx.UnitOfWork);
 
         return (inbound, outbound, callback);
     }
@@ -45,8 +46,9 @@ public sealed class InboundOutboundServiceTests
 
         var (inbound, _, callback) = BuildServices(ctx);
 
-        var order = await inbound.CreateAsync(null, [new OrderLineInput(item.Id, 10)], "admin");
+        var order = await inbound.CreateAsync(null, [new OrderLineInput(item.Id, 10)], operatorName: "admin");
         Assert.Equal(InboundOrderStatus.Created, order.Status);
+        Assert.Equal("CONVEYOR-01", order.SourceConveyorId);
 
         var receiving = await inbound.ReceiveAsync(order.OrderNo, "admin");
         Assert.Equal(InboundOrderStatus.Receiving, receiving.Status);
@@ -92,7 +94,7 @@ public sealed class InboundOutboundServiceTests
         var insufficientOrder = await inbound.CreateAsync(
             null,
             [new OrderLineInput(item.Id, 5), new OrderLineInput(item.Id, 8)],
-            "admin");
+            operatorName: "admin");
 
         await Assert.ThrowsAsync<DomainException>(() => inbound.ReceiveAsync(insufficientOrder.OrderNo, "admin"));
         Assert.Equal(InboundOrderStatus.Created, (await inbound.GetByNoAsync(insufficientOrder.OrderNo))!.Status);
@@ -122,12 +124,12 @@ public sealed class InboundOutboundServiceTests
         var (inbound, _, _) = BuildServices(ctx);
 
         // Created 直接取消
-        var createdOrder = await inbound.CreateAsync(null, [new OrderLineInput(item.Id, 10)], "admin");
+        var createdOrder = await inbound.CreateAsync(null, [new OrderLineInput(item.Id, 10)], operatorName: "admin");
         var cancelledCreated = await inbound.CancelAsync(createdOrder.OrderNo, "admin");
         Assert.Equal(InboundOrderStatus.Cancelled, cancelledCreated.Status);
 
         // Receiving 且任务处于 Queued：释放锁位，任务标失败 ORDER_CANCELLED
-        var queuedOrder = await inbound.CreateAsync(null, [new OrderLineInput(item.Id, 10)], "admin");
+        var queuedOrder = await inbound.CreateAsync(null, [new OrderLineInput(item.Id, 10)], operatorName: "admin");
         await inbound.ReceiveAsync(queuedOrder.OrderNo, "admin");
         var lockedLocId = queuedOrder.Lines.Single().TargetLocationId!.Value;
 
@@ -141,7 +143,7 @@ public sealed class InboundOutboundServiceTests
         Assert.Equal("ORDER_CANCELLED", failedTask.ErrorCode);
 
         // Receiving 且任务已开始执行：拒绝取消
-        var executingOrder = await inbound.CreateAsync(null, [new OrderLineInput(item.Id, 10)], "admin");
+        var executingOrder = await inbound.CreateAsync(null, [new OrderLineInput(item.Id, 10)], operatorName: "admin");
         await inbound.ReceiveAsync(executingOrder.OrderNo, "admin");
         var execTask = (await ctx.Tasks.ListQueuedAsync()).Single(t => t.OrderNo == executingOrder.OrderNo);
         execTask.Start();
@@ -266,7 +268,7 @@ public sealed class InboundOutboundServiceTests
 
         var (inbound, outbound, callback) = BuildServices(ctx);
 
-        var inOrder = await inbound.CreateAsync("IN-CUSTOM-01", [new OrderLineInput(item.Id, 12)], "admin");
+        var inOrder = await inbound.CreateAsync("IN-CUSTOM-01", [new OrderLineInput(item.Id, 12)], operatorName: "admin");
         await inbound.ReceiveAsync(inOrder.OrderNo, "admin");
         var inTask = (await ctx.Tasks.ListQueuedAsync()).Single(t => t.Type == TransferTaskType.Inbound);
         Assert.Equal("CV-CUSTOM-02", inTask.SourceCode);
@@ -304,6 +306,7 @@ public sealed class InboundOutboundServiceTests
         Assert.NotNull(sp.GetRequiredService<ISettingsService>());
         Assert.NotNull(sp.GetRequiredService<IItemService>());
         Assert.NotNull(sp.GetRequiredService<ILocationAllocationStrategy>());
+        Assert.NotNull(sp.GetRequiredService<IConveyorAllocationStrategy>());
         Assert.NotNull(sp.GetRequiredService<ILocationService>());
         Assert.NotNull(sp.GetRequiredService<IInventoryService>());
         Assert.NotNull(sp.GetRequiredService<IRelocationService>());
@@ -376,16 +379,16 @@ public sealed class InboundOutboundServiceTests
 
         var (inbound, outbound, _) = BuildServices(ctx);
 
-        await Assert.ThrowsAsync<DomainException>(() => inbound.CreateAsync(null, [], "admin"));
+        await Assert.ThrowsAsync<DomainException>(() => inbound.CreateAsync(null, [], operatorName: "admin"));
         await Assert.ThrowsAsync<DomainException>(() => outbound.CreateAsync(null, [], "admin"));
-        await Assert.ThrowsAsync<DomainException>(() => inbound.CreateAsync(null, [null!], "admin"));
+        await Assert.ThrowsAsync<DomainException>(() => inbound.CreateAsync(null, [null!], operatorName: "admin"));
         await Assert.ThrowsAsync<DomainException>(() => outbound.CreateAsync(null, [null!], "admin"));
-        await Assert.ThrowsAsync<KeyNotFoundException>(() => inbound.CreateAsync(null, [new OrderLineInput(9999, 1)], "admin"));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => inbound.CreateAsync(null, [new OrderLineInput(9999, 1)], operatorName: "admin"));
         await Assert.ThrowsAsync<KeyNotFoundException>(() => outbound.CreateAsync(null, [new OrderLineInput(9999, 1)], "admin"));
 
-        await inbound.CreateAsync("IN-DUP-01", [new OrderLineInput(item.Id, 5)], "admin");
+        await inbound.CreateAsync("IN-DUP-01", [new OrderLineInput(item.Id, 5)], operatorName: "admin");
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            inbound.CreateAsync("IN-DUP-01", [new OrderLineInput(item.Id, 5)], "admin"));
+            inbound.CreateAsync("IN-DUP-01", [new OrderLineInput(item.Id, 5)], operatorName: "admin"));
 
         await outbound.CreateAsync("OUT-DUP-01", [new OrderLineInput(item.Id, 5)], "admin");
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -419,7 +422,7 @@ public sealed class InboundOutboundServiceTests
 
         var (inbound, _, callback) = BuildServices(ctx);
 
-        var order = await inbound.CreateAsync(null, [new OrderLineInput(inboundItem.Id, 15)], "admin");
+        var order = await inbound.CreateAsync(null, [new OrderLineInput(inboundItem.Id, 15)], operatorName: "admin");
         await inbound.ReceiveAsync(order.OrderNo, "admin");
 
         var inboundTask = (await ctx.Tasks.ListByOrderNoAsync(order.OrderNo)).Single();
@@ -473,7 +476,7 @@ public sealed class InboundOutboundServiceTests
             var order = await inbound.CreateAsync(
                 null,
                 [new OrderLineInput(inboundItem.Id, 10), new OrderLineInput(inboundItem.Id, 12)],
-                "admin");
+                operatorName: "admin");
 
             await Assert.ThrowsAsync<DomainException>(() => inbound.ReceiveAsync(order.OrderNo, "admin"));
             Assert.Equal(InboundOrderStatus.Created, (await inbound.GetByNoAsync(order.OrderNo))!.Status);
@@ -504,7 +507,7 @@ public sealed class InboundOutboundServiceTests
             var order = await inbound.CreateAsync(
                 null,
                 [new OrderLineInput(inboundItem.Id, 10), new OrderLineInput(inboundItem.Id, 12)],
-                "admin");
+                operatorName: "admin");
 
             var receiving = await inbound.ReceiveAsync(order.OrderNo, "admin");
             Assert.Equal(InboundOrderStatus.Receiving, receiving.Status);
@@ -598,7 +601,8 @@ public sealed class InboundOutboundServiceTests
         int buffersCount,
         int bufferCapacity)
     {
-        var warehouse = new Warehouse("双支路清障测试仓", 2, 4, 1);
+        // 2×6×1 双支路布局：Row 1 为完整通路（CONVEYOR-01 在 (1,1)），Row 2 Col 1..4 为双支路库位，Col 5..6 为侧挂缓冲位，避免占满主通道
+        var warehouse = new Warehouse("双支路清障测试仓", 2, 6, 1);
         await ctx.Layouts.AddWarehouseAsync(warehouse);
         await ctx.Db.SaveChangesAsync();
 
@@ -609,22 +613,26 @@ public sealed class InboundOutboundServiceTests
 
         var cells = new List<GridCell>
         {
-            new(version.Id, 1, 1, 1, GridCellKind.HoistAccess, GridDirection.East | GridDirection.South),
-            new(version.Id, 1, 1, 2, buffersCount >= 1 ? GridCellKind.Buffer : GridCellKind.Aisle, GridDirection.East | GridDirection.West),
-            new(version.Id, 1, 1, 3, buffersCount >= 2 ? GridCellKind.Buffer : GridCellKind.Aisle, GridDirection.East | GridDirection.West),
-            new(version.Id, 1, 1, 4, GridCellKind.HoistAccess, GridDirection.South | GridDirection.West),
+            new(version.Id, 1, 1, 1, GridCellKind.Conveyor, GridDirection.East | GridDirection.South),
+            new(version.Id, 1, 1, 2, GridCellKind.Aisle, GridDirection.East | GridDirection.West),
+            new(version.Id, 1, 1, 3, GridCellKind.Aisle, GridDirection.East | GridDirection.West),
+            new(version.Id, 1, 1, 4, GridCellKind.Aisle, GridDirection.East | GridDirection.South | GridDirection.West),
+            new(version.Id, 1, 1, 5, GridCellKind.Aisle, GridDirection.East | GridDirection.South | GridDirection.West),
+            new(version.Id, 1, 1, 6, GridCellKind.Aisle, GridDirection.South | GridDirection.West),
 
             new(version.Id, 1, 2, 1, GridCellKind.Location, GridDirection.North | GridDirection.East),
             new(version.Id, 1, 2, 2, GridCellKind.Location, GridDirection.West),
             new(version.Id, 1, 2, 3, GridCellKind.Location, GridDirection.East),
             new(version.Id, 1, 2, 4, GridCellKind.Location, GridDirection.North | GridDirection.West),
+            new(version.Id, 1, 2, 5, buffersCount >= 1 ? GridCellKind.Buffer : GridCellKind.Aisle, GridDirection.North),
+            new(version.Id, 1, 2, 6, buffersCount >= 2 ? GridCellKind.Buffer : GridCellKind.Aisle, GridDirection.North),
         };
 
         var buffers = new List<BufferPosition>();
         if (buffersCount >= 1)
-            buffers.Add(new BufferPosition(version.Id, "BUF-L1-R1-C2", 1, 1, 2, bufferCapacity));
+            buffers.Add(new BufferPosition(version.Id, "BUF-L1-R2-C5", 1, 2, 5, bufferCapacity));
         if (buffersCount >= 2)
-            buffers.Add(new BufferPosition(version.Id, "BUF-L1-R1-C3", 1, 1, 3, bufferCapacity));
+            buffers.Add(new BufferPosition(version.Id, "BUF-L1-R2-C6", 1, 2, 6, bufferCapacity));
 
         var locations = new List<Location>();
         for (var col = 1; col <= 4; col++)
@@ -635,10 +643,8 @@ public sealed class InboundOutboundServiceTests
             await ctx.Layouts.AddBufferPositionsAsync(buffers);
         await ctx.Layouts.AddDeviceInstancesAsync(
         [
-            new DeviceInstance(version.Id, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 1, 1, 1, 80),
+            new DeviceInstance(version.Id, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 1, 2, 1, 80),
             new DeviceInstance(version.Id, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 1, 1, 1),
-            new DeviceInstance(version.Id, "LIFT-01", DeviceKind.Lift, 5301, 1, 1, 1),
-            new DeviceInstance(version.Id, "LIFT-02", DeviceKind.Lift, 5302, 1, 4, 1),
         ]);
         await ctx.Locations.AddRangeAsync(locations);
         await ctx.ChargingPolicies.AddAsync(new ChargingPolicy());
@@ -659,7 +665,7 @@ public sealed class InboundOutboundServiceTests
         var order = await inbound.CreateAsync(
             null,
             [new OrderLineInput(item.Id, 5), new OrderLineInput(item.Id, 8)],
-            "admin");
+            operatorName: "admin");
 
         var ex = await Assert.ThrowsAsync<DomainException>(() => inbound.ReceiveAsync(order.OrderNo, "admin"));
         Assert.Contains("已被同批次前置明细占用", ex.Message);
@@ -667,5 +673,118 @@ public sealed class InboundOutboundServiceTests
         Assert.Equal(InboundOrderStatus.Created, (await inbound.GetByNoAsync(order.OrderNo))!.Status);
         Assert.All(await ctx.Locations.ListAllAsync(), l => Assert.Equal(LocationStatus.Free, l.Status));
         Assert.Empty(await ctx.Tasks.ListAllAsync());
+    }
+
+    [Fact]
+    public async Task Inbound_CreateAndReceive_MultiConveyorBindingValidationAndProximityAllocation()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        var versionId = await ctx.SeedStandardLayoutAsync();
+
+        // 将布局调整为双输送线：CONVEYOR-01 在 (3,1)，CONVEYOR-02 在 (3,4)
+        var oldConveyor = ctx.Db.DeviceInstances.Single(d => d.LayoutVersionId == versionId && d.Kind == DeviceKind.Conveyor);
+        ctx.Db.DeviceInstances.Remove(oldConveyor);
+        await ctx.Layouts.AddDeviceInstancesAsync(
+        [
+            new DeviceInstance(versionId, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 3, 1, 1),
+            new DeviceInstance(versionId, "CONVEYOR-02", DeviceKind.Conveyor, 5202, 3, 4, 1),
+        ]);
+
+        var item = new Item("SKU-MULTI-CV", "双口入库物料");
+        await ctx.Items.AddAsync(item);
+        await ctx.Db.SaveChangesAsync();
+
+        var (inbound, _, _) = BuildServices(ctx);
+
+        // 多条输送线且未指定 sourceConveyorId → 拒绝创建
+        var multiEx = await Assert.ThrowsAsync<DomainException>(() =>
+            inbound.CreateAsync("IN-NO-CV", [new OrderLineInput(item.Id, 10)], operatorName: "admin"));
+        Assert.Contains("多条输送线", multiEx.Message);
+
+        // 传入不存在的输送线编号 → 拒绝创建
+        var missingEx = await Assert.ThrowsAsync<DomainException>(() =>
+            inbound.CreateAsync("IN-BAD-CV", [new OrderLineInput(item.Id, 10)], sourceConveyorId: "CV-NONE", operatorName: "admin"));
+        Assert.Contains("不存在", missingEx.Message);
+
+        // 传入小写输送线编号 → 自动规范化为布局中的 DeviceId，并按该输送线就近分配目标库位
+        var order = await inbound.CreateAsync(
+            "IN-CV02",
+            [new OrderLineInput(item.Id, 10)],
+            sourceConveyorId: "conveyor-02",
+            operatorName: "admin");
+        Assert.Equal("CONVEYOR-02", order.SourceConveyorId);
+
+        var receiving = await inbound.ReceiveAsync(order.OrderNo, "admin");
+        var targetLoc = (await ctx.Locations.GetByIdAsync(receiving.Lines.Single().TargetLocationId!.Value))!;
+        Assert.Equal("R2-C04-L01", targetLoc.Code);
+
+        var task = (await ctx.Tasks.ListQueuedAsync()).Single();
+        Assert.Equal("CONVEYOR-02", task.SourceCode);
+        Assert.Equal("R2-C04-L01", task.TargetCode);
+    }
+
+    [Fact]
+    public async Task Inbound_CreateAsync_ThrowsDomainException_WhenNoConveyorConfigured()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        var versionId = await ctx.SeedStandardLayoutAsync();
+        var oldConveyor = ctx.Db.DeviceInstances.Single(d => d.LayoutVersionId == versionId && d.Kind == DeviceKind.Conveyor);
+        ctx.Db.DeviceInstances.Remove(oldConveyor);
+
+        var item = new Item("SKU-NOCV", "无输送线物料");
+        await ctx.Items.AddAsync(item);
+        await ctx.Db.SaveChangesAsync();
+
+        var (inbound, _, _) = BuildServices(ctx);
+        var ex = await Assert.ThrowsAsync<DomainException>(() =>
+            inbound.CreateAsync("IN-NOCV", [new OrderLineInput(item.Id, 5)], operatorName: "admin"));
+        Assert.Contains("未配置输送线", ex.Message);
+    }
+
+    [Fact]
+    public async Task Outbound_StartPickingAsync_MultiLine_LoadBalancesAcrossConveyorsAndSetsTargetConveyorId()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        var versionId = await ctx.SeedStandardLayoutAsync();
+
+        var oldConveyor = ctx.Db.DeviceInstances.Single(d => d.LayoutVersionId == versionId && d.Kind == DeviceKind.Conveyor);
+        ctx.Db.DeviceInstances.Remove(oldConveyor);
+        await ctx.Layouts.AddDeviceInstancesAsync(
+        [
+            new DeviceInstance(versionId, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 3, 1, 1),
+            new DeviceInstance(versionId, "CONVEYOR-02", DeviceKind.Conveyor, 5202, 3, 4, 1),
+        ]);
+
+        var item = new Item("SKU-OUT-BAL", "双口负载均衡物料");
+        await ctx.Items.AddAsync(item);
+        await ctx.Db.SaveChangesAsync();
+
+        var loc1 = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+        var loc2 = (await ctx.Locations.GetByCodeAsync("R2-C02-L01"))!;
+        loc1.Occupy();
+        loc2.Occupy();
+        await ctx.Containers.AddAsync(new Container("PAL-BAL-1", item.Id, 10, loc1.Id));
+        await ctx.Containers.AddAsync(new Container("PAL-BAL-2", item.Id, 10, loc2.Id));
+        await ctx.Db.SaveChangesAsync();
+
+        var (_, outbound, _) = BuildServices(ctx);
+        var order = await outbound.CreateAsync(
+            "OUT-BAL-01",
+            [new OrderLineInput(item.Id, 10), new OrderLineInput(item.Id, 10)],
+            "admin");
+        await outbound.AllocateAsync(order.OrderNo, "admin");
+        var picking = await outbound.StartPickingAsync(order.OrderNo, "admin");
+
+        Assert.Equal(OutboundOrderStatus.Picking, picking.Status);
+        var targetConveyors = picking.Lines.Select(l => l.TargetConveyorId).ToList();
+        Assert.Equal(2, targetConveyors.Count);
+        Assert.Contains("CONVEYOR-01", targetConveyors);
+        Assert.Contains("CONVEYOR-02", targetConveyors);
+
+        var outTasks = (await ctx.Tasks.ListQueuedAsync()).Where(t => t.Type == TransferTaskType.Outbound).ToList();
+        Assert.Equal(2, outTasks.Count);
+        Assert.Equal(
+            targetConveyors.OrderBy(x => x, StringComparer.Ordinal),
+            outTasks.Select(t => t.TargetCode).OrderBy(x => x, StringComparer.Ordinal));
     }
 }

@@ -28,7 +28,8 @@ public sealed record SimulationSettingUpdate(
     double RandomFailureRate,
     int FailOnTaskNumber,
     int WaitTimeoutSeconds,
-    int RerouteLimit);
+    int RerouteLimit,
+    bool AutoConfirmOutboundPickup = true);
 
 /// <summary>充电策略与全局仿真参数管理服务。</summary>
 public interface ISettingsService
@@ -134,7 +135,8 @@ public sealed class SettingsService(
                 sim.RandomFailureRate,
                 sim.FailOnTaskNumber,
                 sim.WaitTimeoutSeconds,
-                sim.RerouteLimit);
+                sim.RerouteLimit,
+                sim.AutoConfirmOutboundPickup);
         }
 
         await operationLogs.AddAsync(
@@ -231,7 +233,8 @@ public sealed class SettingsService(
             update.RandomFailureRate,
             update.FailOnTaskNumber,
             update.WaitTimeoutSeconds,
-            update.RerouteLimit);
+            update.RerouteLimit,
+            update.AutoConfirmOutboundPickup);
 
         var globalPolicy = await chargingPolicies.GetGlobalAsync(ct);
         if (globalPolicy is null)
@@ -270,13 +273,14 @@ public sealed class SettingsService(
                 update.RandomFailureRate,
                 update.FailOnTaskNumber,
                 update.WaitTimeoutSeconds,
-                update.RerouteLimit);
+                update.RerouteLimit,
+                update.AutoConfirmOutboundPickup);
         }
 
         await operationLogs.AddAsync(
             new OperationLog(
                 "Settings",
-                $"更新全局仿真参数（目标电量={sim.TargetChargeLevel}%，单格耗时={sim.TravelSecondsPerCell}s）",
+                $"更新全局仿真参数（目标电量={sim.TargetChargeLevel}%，单格耗时={sim.TravelSecondsPerCell}s，出库自动确认取货={(sim.AutoConfirmOutboundPickup ? "开启" : "关闭")}）",
                 operatorName),
             ct);
         await unitOfWork.SaveChangesAsync(ct);

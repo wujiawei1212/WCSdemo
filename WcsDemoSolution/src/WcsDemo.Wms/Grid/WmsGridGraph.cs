@@ -183,6 +183,34 @@ public sealed class WmsGridGraph
         return false;
     }
 
+    /// <summary>空车视角（不避让有货库位）同层 BFS 最短步数；坐标不存在或不可达时返回 null。</summary>
+    public int? FindEmptyShuttleDistance(GridCoord start, GridCoord target)
+    {
+        if (start.Layer != target.Layer || !_cells.ContainsKey(start) || !_cells.ContainsKey(target))
+            return null;
+        if (start == target)
+            return 0;
+
+        var visited = new HashSet<GridCoord> { start };
+        var queue = new Queue<(GridCoord Coord, int Dist)>();
+        queue.Enqueue((start, 0));
+
+        while (queue.Count > 0)
+        {
+            var (current, dist) = queue.Dequeue();
+            var nextDist = dist + 1;
+            foreach (var next in GetNeighbors(current))
+            {
+                if (next == target)
+                    return nextDist;
+                if (visited.Add(next))
+                    queue.Enqueue((next, nextDist));
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// 空车视角跨层 BFS（经 HoistAccess 跨层跳跃）：返回从 <paramref name="starts"/> 出发可到达的全部网格坐标集合。
     /// </summary>

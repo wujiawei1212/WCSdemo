@@ -34,7 +34,8 @@ public sealed class SettingsController(ISettingsService settingsService) : Contr
         double RandomFailureRate,
         int FailOnTaskNumber,
         int WaitTimeoutSeconds,
-        int RerouteLimit);
+        int RerouteLimit,
+        bool AutoConfirmOutboundPickup = true);
 
     /// <summary>充电策略响应视图。</summary>
     public sealed record ChargingPolicyResponse(
@@ -61,7 +62,8 @@ public sealed class SettingsController(ISettingsService settingsService) : Contr
         double RandomFailureRate,
         int FailOnTaskNumber,
         int WaitTimeoutSeconds,
-        int RerouteLimit);
+        int RerouteLimit,
+        bool AutoConfirmOutboundPickup = true);
 
     /// <summary>查询全部充电策略（含全局默认策略与单车覆写策略）。</summary>
     [HttpGet("charging-policies")]
@@ -138,7 +140,8 @@ public sealed class SettingsController(ISettingsService settingsService) : Contr
             request.RandomFailureRate,
             request.FailOnTaskNumber,
             request.WaitTimeoutSeconds,
-            request.RerouteLimit);
+            request.RerouteLimit,
+            request.AutoConfirmOutboundPickup);
 
         var updated = await settingsService.UpdateSimulationSettingAsync(
             update,
@@ -182,5 +185,6 @@ public sealed class SettingsController(ISettingsService settingsService) : Contr
             setting.RandomFailureRate,
             setting.FailOnTaskNumber,
             setting.WaitTimeoutSeconds,
-            setting.RerouteLimit);
+            setting.RerouteLimit,
+            setting.AutoConfirmOutboundPickup);
 }

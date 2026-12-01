@@ -19,7 +19,8 @@ public sealed class InboundOrdersController(IInboundService inboundService) : Co
     /// <summary>创建入库单请求。</summary>
     public sealed record CreateInboundOrderRequest(
         string? OrderNo,
-        IReadOnlyList<CreateInboundOrderLineRequest> Lines);
+        IReadOnlyList<CreateInboundOrderLineRequest> Lines,
+        string? SourceConveyorId = null);
 
     /// <summary>入库单明细响应视图。</summary>
     public sealed record InboundOrderLineResponse(
@@ -34,7 +35,8 @@ public sealed class InboundOrdersController(IInboundService inboundService) : Co
         string OrderNo,
         InboundOrderStatus Status,
         DateTime CreatedAt,
-        IReadOnlyList<InboundOrderLineResponse> Lines);
+        IReadOnlyList<InboundOrderLineResponse> Lines,
+        string? SourceConveyorId = null);
 
     /// <summary>按状态查询入库单列表。</summary>
     [HttpGet]
@@ -64,6 +66,7 @@ public sealed class InboundOrdersController(IInboundService inboundService) : Co
         var created = await inboundService.CreateAsync(
             request.OrderNo,
             lines,
+            request.SourceConveyorId,
             User.Identity?.Name,
             cancellationToken);
 
@@ -112,5 +115,6 @@ public sealed class InboundOrdersController(IInboundService inboundService) : Co
             order.OrderNo,
             order.Status,
             order.CreatedAt,
-            order.Lines.Select(l => new InboundOrderLineResponse(l.Id, l.ItemId, l.Quantity, l.TargetLocationId)).ToArray());
+            order.Lines.Select(l => new InboundOrderLineResponse(l.Id, l.ItemId, l.Quantity, l.TargetLocationId)).ToArray(),
+            order.SourceConveyorId);
 }

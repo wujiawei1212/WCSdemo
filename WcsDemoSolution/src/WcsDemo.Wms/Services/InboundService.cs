@@ -7,6 +7,7 @@ using WcsDemo.Domain.Wcs;
 using WcsDemo.Domain.Wcs.Repositories;
 using WcsDemo.Domain.Wms;
 using WcsDemo.Domain.Wms.Repositories;
+using WcsDemo.Wms.Grid;
 
 namespace WcsDemo.Wms.Services;
 
@@ -16,24 +17,6 @@ public sealed record OrderLineInput(long ItemId, int Quantity);
 /// <summary>入库/出库服务共享辅助方法。</summary>
 internal static class OrderServiceHelper
 {
-    public const string DefaultConveyorCode = "CONVEYOR-01";
-
-    public static async Task<string> ResolveConveyorCodeAsync(
-        ILayoutRepository layouts,
-        CancellationToken ct)
-    {
-        var warehouse = await layouts.GetDefaultWarehouseAsync(ct);
-        var version = warehouse is null ? null : await layouts.GetCurrentVersionAsync(warehouse.Id, ct);
-        if (version is null)
-            return DefaultConveyorCode;
-
-        var devices = await layouts.ListDeviceInstancesAsync(version.Id, ct);
-        var conveyor = devices.FirstOrDefault(d => d.Kind == DeviceKind.Conveyor);
-        return string.IsNullOrWhiteSpace(conveyor?.DeviceId)
-            ? DefaultConveyorCode
-            : conveyor.DeviceId;
-    }
-
     public static async Task EnsureItemsExistAsync(
         IItemRepository items,
         IEnumerable<OrderLineInput> lines,
@@ -73,6 +56,7 @@ public interface IInboundService
     Task<InboundOrder> CreateAsync(
         string? orderNo,
         IReadOnlyList<OrderLineInput> lines,
+        string? sourceConveyorId = null,
         string? operatorName = null,
         CancellationToken ct = default);
 
@@ -109,6 +93,7 @@ public sealed class InboundService(
     public async Task<InboundOrder> CreateAsync(
         string? orderNo,
         IReadOnlyList<OrderLineInput> lines,
+        string? sourceConveyorId = null,
         string? operatorName = null,
         CancellationToken ct = default)
     {
@@ -128,7 +113,9 @@ public sealed class InboundService(
             throw new InvalidOperationException($"入库单号 {resolvedOrderNo} 已存在");
         }
 
-        var order = new InboundOrder(resolvedOrderNo);
+        var resolvedConveyorId = await ResolveSourceConveyorOnCreateAsync(sourceConveyorId, ct);
+
+        var order = new InboundOrder(resolvedOrderNo, resolvedConveyorId);
         foreach (var line in lines)
             order.AddLine(line.ItemId, line.Quantity);
 
@@ -136,7 +123,7 @@ public sealed class InboundService(
 
         await inboundOrders.AddAsync(order, ct);
         await operationLogs.AddAsync(
-            new OperationLog("InboundOrder", $"创建入库单 {order.OrderNo}，共 {lines.Count} 条明细", operatorName),
+            new OperationLog("InboundOrder", $"创建入库单 {order.OrderNo}（入库口 {order.SourceConveyorId}），共 {lines.Count} 条明细", operatorName),
             ct);
         await unitOfWork.SaveChangesAsync(ct);
         return order;
@@ -161,13 +148,20 @@ public sealed class InboundService(
             if (order.Lines.Count == 0)
                 throw new DomainException($"入库单 {order.OrderNo} 没有明细，不能开始收货");
 
+            var conveyor = await ResolveConveyorForReceiveAsync(order, innerCt);
+            var sourceConveyorCoord = new GridCoord(conveyor.Layer, conveyor.Row, conveyor.Column);
+
             // 先对全部明细完成互异库位分配，再批量预规划可达性与清障（共享缓冲位占用状态），避免部分成功后留下脏锁定状态
             var chosenLocationIds = new HashSet<long>();
             var lineAllocations = new List<(InboundOrderLine Line, Location TargetLocation)>(order.Lines.Count);
 
             foreach (var line in order.Lines)
             {
-                var targetLoc = await locationService.AllocateForInboundAsync(line.ItemId, chosenLocationIds, ct: innerCt)
+                var targetLoc = await locationService.AllocateForInboundAsync(
+                        line.ItemId,
+                        chosenLocationIds,
+                        sourceConveyorCoord,
+                        innerCt)
                     ?? throw new DomainException($"入库单 {order.OrderNo} 可用空闲库位不足");
 
                 chosenLocationIds.Add(targetLoc.Id);
@@ -175,12 +169,15 @@ public sealed class InboundService(
             }
 
             var targetLocations = lineAllocations.Select(x => x.TargetLocation).ToList();
+            var conveyorCoords = Enumerable.Repeat<GridCoord?>(sourceConveyorCoord, targetLocations.Count).ToList();
             var plans = await reachability.PlanBatchForInboundOrOutboundAsync(
                 targetLocations,
                 chosenLocationIds,
+                conveyorCoords,
                 cancellationToken: innerCt);
 
-            var conveyorCode = await OrderServiceHelper.ResolveConveyorCodeAsync(layouts, innerCt);
+            if (string.IsNullOrWhiteSpace(order.SourceConveyorId))
+                order.BindConveyor(conveyor.DeviceId);
 
             order.StartReceiving();
 
@@ -197,7 +194,7 @@ public sealed class InboundService(
                     OrderNoGenerator.Next("TSK"),
                     TransferTaskType.Inbound,
                     DefaultInboundPriority,
-                    conveyorCode,
+                    conveyor.DeviceId,
                     targetLoc.Code,
                     order.OrderNo);
 
@@ -207,7 +204,7 @@ public sealed class InboundService(
             }
 
             await operationLogs.AddAsync(
-                new OperationLog("InboundOrder", $"开始收货入库单 {order.OrderNo}，生成 {lineAllocations.Count} 个入库任务", operatorName),
+                new OperationLog("InboundOrder", $"开始收货入库单 {order.OrderNo}（入库口 {conveyor.DeviceId}），生成 {lineAllocations.Count} 个入库任务", operatorName),
                 innerCt);
 
             // 先保存主任务以获取自增 Id，再关联清障子任务
@@ -218,6 +215,64 @@ public sealed class InboundService(
         }, ct);
 
         return resultOrder!;
+    }
+
+    private async Task<IReadOnlyList<DeviceInstance>> LoadCurrentConveyorsAsync(CancellationToken ct)
+    {
+        var warehouse = await layouts.GetDefaultWarehouseAsync(ct);
+        var version = warehouse is null ? null : await layouts.GetCurrentVersionAsync(warehouse.Id, ct);
+        if (warehouse is null || version is null)
+            return [];
+
+        var devices = await layouts.ListDeviceInstancesAsync(version.Id, ct);
+        return devices.Where(d => d.Kind == DeviceKind.Conveyor).ToList();
+    }
+
+    private async Task<string> ResolveSourceConveyorOnCreateAsync(
+        string? sourceConveyorId,
+        CancellationToken ct)
+    {
+        var conveyors = await LoadCurrentConveyorsAsync(ct);
+        if (conveyors.Count == 0)
+            throw new DomainException("当前布局未配置输送线出入口");
+
+        if (!string.IsNullOrWhiteSpace(sourceConveyorId))
+        {
+            var trimmed = sourceConveyorId.Trim();
+            var matched = conveyors.FirstOrDefault(
+                c => string.Equals(c.DeviceId, trimmed, StringComparison.OrdinalIgnoreCase));
+            if (matched is null)
+                throw new DomainException($"入库输送线 {trimmed} 不存在");
+            return matched.DeviceId;
+        }
+
+        if (conveyors.Count == 1)
+            return conveyors[0].DeviceId;
+
+        throw new DomainException("当前布局存在多条输送线，请明确绑定入库输送线");
+    }
+
+    private async Task<DeviceInstance> ResolveConveyorForReceiveAsync(
+        InboundOrder order,
+        CancellationToken ct)
+    {
+        var conveyors = await LoadCurrentConveyorsAsync(ct);
+        if (conveyors.Count == 0)
+            throw new DomainException("当前布局未配置输送线出入口");
+
+        if (!string.IsNullOrWhiteSpace(order.SourceConveyorId))
+        {
+            var matched = conveyors.FirstOrDefault(
+                c => string.Equals(c.DeviceId, order.SourceConveyorId, StringComparison.OrdinalIgnoreCase));
+            if (matched is null)
+                throw new DomainException($"入库输送线 {order.SourceConveyorId} 不存在");
+            return matched;
+        }
+
+        if (conveyors.Count == 1)
+            return conveyors[0];
+
+        throw new DomainException("当前布局存在多条输送线，请明确绑定入库输送线");
     }
 
     public async Task<InboundOrder> CancelAsync(

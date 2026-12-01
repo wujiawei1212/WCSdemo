@@ -1,11 +1,12 @@
 using WcsDemo.Domain.Common;
-using WcsDemo.Domain.Layout.Repositories;
+using WcsDemo.Domain.Layout;
 using WcsDemo.Domain.System;
 using WcsDemo.Domain.System.Repositories;
 using WcsDemo.Domain.Wcs;
 using WcsDemo.Domain.Wcs.Repositories;
 using WcsDemo.Domain.Wms;
 using WcsDemo.Domain.Wms.Repositories;
+using WcsDemo.Wms.Grid;
 
 namespace WcsDemo.Wms.Services;
 
@@ -45,8 +46,8 @@ public sealed class OutboundService(
     IItemRepository items,
     IContainerRepository containers,
     ILocationRepository locations,
-    ILayoutRepository layouts,
     ITransferTaskRepository tasks,
+    IConveyorAllocationStrategy conveyorAllocationStrategy,
     IReachabilityService reachability,
     IRelocationService relocation,
     IOperationLogRepository operationLogs,
@@ -178,9 +179,10 @@ public sealed class OutboundService(
             if (order.Status != OutboundOrderStatus.Allocated)
                 throw new DomainException($"出库单 {order.OrderNo} 当前状态 {order.Status} 不能开始拣货");
 
-            // 预先对全部明细批量规划可达性与清障（共享缓冲位占用状态），任一明细受阻时不修改单据状态
-            var sourceLocations = new List<Location>(order.Lines.Count);
-            foreach (var line in order.Lines)
+            // 先按序为全部明细分配目标输送线（批内累加计数实现多托负载均衡），再批量规划可达性与清障，任一明细受阻时不修改单据状态
+            var lineList = order.Lines.ToList();
+            var sourceLocations = new List<Location>(lineList.Count);
+            foreach (var line in lineList)
             {
                 if (!line.SourceLocationId.HasValue)
                     throw new DomainException($"出库单 {order.OrderNo} 存在未分配源库位的明细");
@@ -191,27 +193,46 @@ public sealed class OutboundService(
                 sourceLocations.Add(sourceLoc);
             }
 
+            var batchAssignedCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var assignedConveyors = new List<DeviceInstance>(lineList.Count);
+            var conveyorCoords = new List<GridCoord?>(lineList.Count);
+
+            foreach (var sourceLoc in sourceLocations)
+            {
+                var conveyor = await conveyorAllocationStrategy.AllocateForOutboundAsync(
+                    sourceLoc,
+                    batchAssignedCounts,
+                    innerCt);
+
+                assignedConveyors.Add(conveyor);
+                conveyorCoords.Add(new GridCoord(conveyor.Layer, conveyor.Row, conveyor.Column));
+                batchAssignedCounts[conveyor.DeviceId] = batchAssignedCounts.GetValueOrDefault(conveyor.DeviceId) + 1;
+            }
+
             var plans = await reachability.PlanBatchForInboundOrOutboundAsync(
                 sourceLocations,
                 extraBlockedLocationIds: null,
+                conveyorCoords: conveyorCoords,
                 cancellationToken: innerCt);
-
-            var conveyorCode = await OrderServiceHelper.ResolveConveyorCodeAsync(layouts, innerCt);
 
             order.StartPicking();
 
             var tasksWithClearance = new List<(TransferTask Task, IReadOnlyList<ClearanceStepPlan> Steps)>();
-            for (var i = 0; i < sourceLocations.Count; i++)
+            for (var i = 0; i < lineList.Count; i++)
             {
+                var line = lineList[i];
                 var sourceLoc = sourceLocations[i];
+                var conveyor = assignedConveyors[i];
                 var plan = plans[i];
+
+                line.AssignConveyor(conveyor.DeviceId);
 
                 var task = new TransferTask(
                     OrderNoGenerator.Next("TSK"),
                     TransferTaskType.Outbound,
                     DefaultOutboundPriority,
                     sourceLoc.Code,
-                    conveyorCode,
+                    conveyor.DeviceId,
                     order.OrderNo);
 
                 await tasks.AddAsync(task, innerCt);

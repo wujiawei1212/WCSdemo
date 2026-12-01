@@ -409,4 +409,50 @@ public sealed class LayoutAndSettingsServiceTests
         Assert.Equal(1, v1.Layers);
         Assert.Equal(1, v1.CurrentVersionNumber);
     }
+
+    [Fact]
+    public async Task SettingsService_AutoConfirmOutboundPickup_DefaultsTrue_PersistsFalse_AndSurvivesChargingPolicySync()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        var settingsSvc = CreateSettingsService(ctx);
+
+        // 默认值应为 true
+        var initial = await settingsSvc.GetSimulationSettingAsync();
+        Assert.True(initial.AutoConfirmOutboundPickup);
+
+        // 更新为 false 并持久化
+        var disabled = await settingsSvc.UpdateSimulationSettingAsync(
+            new SimulationSettingUpdate(
+                TravelSecondsPerCell: 1.0,
+                ForkSecondsPerOperation: 2.0,
+                ConveyorSecondsPerSegment: 1.5,
+                LiftSecondsPerLayer: 4.0,
+                BatteryDrainPerCell: 0.2,
+                ForkBatteryDrain: 0.5,
+                ChargeRatePerSecond: 0.5,
+                TargetChargeLevel: 90,
+                StatusReportIntervalSeconds: 5,
+                RandomFailureRate: 0.01,
+                FailOnTaskNumber: 0,
+                WaitTimeoutSeconds: 60,
+                RerouteLimit: 1,
+                AutoConfirmOutboundPickup: false),
+            "admin");
+        Assert.False(disabled.AutoConfirmOutboundPickup);
+        Assert.False((await settingsSvc.GetSimulationSettingAsync()).AutoConfirmOutboundPickup);
+
+        // 更新全局充电策略时，不得把 AutoConfirmOutboundPickup 误重置回 true
+        await settingsSvc.UpdateGlobalChargingPolicyAsync(
+            new ChargingPolicyUpdate(22, 10, 88, true, ChargingPriority.Normal),
+            "admin");
+        var afterPolicySync = await settingsSvc.GetSimulationSettingAsync();
+        Assert.Equal(88, afterPolicySync.TargetChargeLevel);
+        Assert.False(afterPolicySync.AutoConfirmOutboundPickup);
+
+        // 重新打开为 true
+        var reenabled = await settingsSvc.UpdateSimulationSettingAsync(
+            new SimulationSettingUpdate(1.0, 2.0, 1.5, 4.0, 0.2, 0.5, 0.5, 88, 5, 0.01, 0, 60, 1, AutoConfirmOutboundPickup: true),
+            "admin");
+        Assert.True(reenabled.AutoConfirmOutboundPickup);
+    }
 }

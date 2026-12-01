@@ -40,7 +40,8 @@ public sealed class LayoutsAndSettingsApiTests
         double RandomFailureRate,
         int FailOnTaskNumber,
         int WaitTimeoutSeconds,
-        int RerouteLimit);
+        int RerouteLimit,
+        bool AutoConfirmOutboundPickup);
 
     private static LayoutDraft CreateValidDraft(
         string warehouseName = "主仓库",
@@ -530,6 +531,93 @@ public sealed class LayoutsAndSettingsApiTests
         var logsBody = await logsResp.Content.ReadAsStringAsync();
         Assert.Contains("Layout", logsBody);
         Assert.Contains("admin", logsBody);
+    }
+
+    [Fact]
+    public async Task Settings_AutoConfirmOutboundPickup_RoundTripsThroughHttpEndpoints()
+    {
+        using var factory = new WcsWebApiFactory();
+        using var adminClient = await factory.CreateAuthenticatedClientAsync("admin", "Admin@123");
+
+        // 1. 默认读取应为 true
+        var initialEnvelope = await (await adminClient.GetAsync("/api/v1/settings/simulation"))
+            .Content.ReadFromJsonAsync<ApiEnvelope<SimulationSettingPayload>>(WcsWebApiFactory.JsonOptions);
+        Assert.NotNull(initialEnvelope?.Data);
+        Assert.True(initialEnvelope!.Data!.AutoConfirmOutboundPickup);
+
+        // 2. PUT 关闭 autoConfirmOutboundPickup = false
+        var disableResp = await adminClient.PutAsJsonAsync(
+            "/api/v1/settings/simulation",
+            new
+            {
+                travelSecondsPerCell = 1.0,
+                forkSecondsPerOperation = 2.0,
+                conveyorSecondsPerSegment = 1.5,
+                liftSecondsPerLayer = 4.0,
+                batteryDrainPerCell = 0.2,
+                forkBatteryDrain = 0.5,
+                chargeRatePerSecond = 0.5,
+                targetChargeLevel = 90.0,
+                statusReportIntervalSeconds = 5,
+                randomFailureRate = 0.01,
+                failOnTaskNumber = 0,
+                waitTimeoutSeconds = 60,
+                rerouteLimit = 1,
+                autoConfirmOutboundPickup = false,
+            },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, disableResp.StatusCode);
+        var disabledEnvelope = await disableResp.Content.ReadFromJsonAsync<ApiEnvelope<SimulationSettingPayload>>(
+            WcsWebApiFactory.JsonOptions);
+        Assert.False(disabledEnvelope!.Data!.AutoConfirmOutboundPickup);
+
+        var getAfterDisable = await (await adminClient.GetAsync("/api/v1/settings/simulation"))
+            .Content.ReadFromJsonAsync<ApiEnvelope<SimulationSettingPayload>>(WcsWebApiFactory.JsonOptions);
+        Assert.False(getAfterDisable!.Data!.AutoConfirmOutboundPickup);
+
+        // 3. 更新充电策略不应误覆盖 autoConfirmOutboundPickup
+        var policyResp = await adminClient.PutAsJsonAsync(
+            "/api/v1/settings/charging-policy",
+            new
+            {
+                lowBatteryThreshold = 20.0,
+                criticalBatteryThreshold = 10.0,
+                targetChargeLevel = 86.0,
+                allowChargeDuringTask = false,
+                chargeTaskPriority = ChargingPriority.High,
+            },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, policyResp.StatusCode);
+
+        var getAfterPolicy = await (await adminClient.GetAsync("/api/v1/settings/simulation"))
+            .Content.ReadFromJsonAsync<ApiEnvelope<SimulationSettingPayload>>(WcsWebApiFactory.JsonOptions);
+        Assert.Equal(86.0, getAfterPolicy!.Data!.TargetChargeLevel);
+        Assert.False(getAfterPolicy.Data.AutoConfirmOutboundPickup);
+
+        // 4. PUT 省略 autoConfirmOutboundPickup 时默认回落为 true（与旧请求向后兼容）
+        var defaultResp = await adminClient.PutAsJsonAsync(
+            "/api/v1/settings/simulation",
+            new
+            {
+                travelSecondsPerCell = 1.0,
+                forkSecondsPerOperation = 2.0,
+                conveyorSecondsPerSegment = 1.5,
+                liftSecondsPerLayer = 4.0,
+                batteryDrainPerCell = 0.2,
+                forkBatteryDrain = 0.5,
+                chargeRatePerSecond = 0.5,
+                targetChargeLevel = 86.0,
+                statusReportIntervalSeconds = 5,
+                randomFailureRate = 0.01,
+                failOnTaskNumber = 0,
+                waitTimeoutSeconds = 60,
+                rerouteLimit = 1,
+            },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, defaultResp.StatusCode);
+        var defaultEnvelope = await defaultResp.Content.ReadFromJsonAsync<ApiEnvelope<SimulationSettingPayload>>(
+            WcsWebApiFactory.JsonOptions);
+        Assert.True(defaultEnvelope!.Data!.AutoConfirmOutboundPickup);
     }
 
     private static async Task<HttpClient> CreateAuthenticatedClientAsync(
