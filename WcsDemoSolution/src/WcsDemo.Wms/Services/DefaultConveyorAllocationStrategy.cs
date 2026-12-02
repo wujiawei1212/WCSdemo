@@ -155,7 +155,7 @@ public sealed class DefaultConveyorAllocationStrategy(
             if (!sourceHoists.Contains(hoistOnSource) || !conveyorHoists.Contains(hoistOnConveyor))
                 continue;
 
-            var distToHoist = graph.FindEmptyShuttleDistance(sourceCoord, hoistOnSource);
+            var distToHoist = graph.FindEmptyShuttleDistance(sourceCoord, hoistOnSource, allowHoistAccessGoal: true);
             if (distToHoist is null)
                 continue;
 

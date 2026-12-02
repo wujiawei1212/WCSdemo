@@ -390,7 +390,8 @@ public sealed class ReachabilityService(
                 conveyorStarts,
                 convHoist,
                 state.BlockedLocationIds,
-                state.BlockedBufferIds);
+                state.BlockedBufferIds,
+                allowHoistAccessGoal: true);
             if (seg1 is not { Count: 0 })
                 continue;
 
@@ -498,7 +499,8 @@ public sealed class ReachabilityService(
                 conveyorStarts,
                 pair.ConveyorHoist,
                 state.BlockedLocationIds,
-                state.BlockedBufferIds);
+                state.BlockedBufferIds,
+                allowHoistAccessGoal: true);
             if (seg1 is null)
                 continue;
 
@@ -533,7 +535,8 @@ public sealed class ReachabilityService(
             hoistCode,
             unreachablePrefix: "提升机井道口",
             excludedPathLocationIds: null,
-            steps);
+            steps,
+            allowHoistAccessGoal: true);
 
         PlanSegmentOrThrow(
             state,
@@ -582,7 +585,8 @@ public sealed class ReachabilityService(
         string targetCode,
         string unreachablePrefix,
         IReadOnlySet<long>? excludedPathLocationIds,
-        List<ClearanceStepPlan> steps)
+        List<ClearanceStepPlan> steps,
+        bool allowHoistAccessGoal = false)
     {
         var searchAttempts = 0;
         var failure = TryPlanRecursive(
@@ -593,7 +597,8 @@ public sealed class ReachabilityService(
             layer,
             excludedPathLocationIds,
             steps,
-            ref searchAttempts);
+            ref searchAttempts,
+            allowHoistAccessGoal);
 
         switch (failure)
         {
@@ -616,14 +621,16 @@ public sealed class ReachabilityService(
         int layer,
         IReadOnlySet<long>? excludedPathLocationIds,
         List<ClearanceStepPlan> steps,
-        ref int searchAttempts)
+        ref int searchAttempts,
+        bool allowHoistAccessGoal = false)
     {
         var blockedForPath = BuildPathBlockedSet(state.BlockedLocationIds, excludedPathLocationIds);
         var chain = state.Graph.FindMinBlockerChain(
             starts,
             targetCoord,
             blockedForPath,
-            state.BlockedBufferIds);
+            state.BlockedBufferIds,
+            allowHoistAccessGoal);
 
         if (chain is null)
             return PlanFailure.Unreachable;
@@ -668,7 +675,8 @@ public sealed class ReachabilityService(
                 layer,
                 excludedPathLocationIds,
                 steps,
-                ref searchAttempts);
+                ref searchAttempts,
+                allowHoistAccessGoal);
 
             if (result == PlanFailure.None)
                 return PlanFailure.None;

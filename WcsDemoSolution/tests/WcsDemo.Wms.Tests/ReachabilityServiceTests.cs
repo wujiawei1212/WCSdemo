@@ -490,21 +490,21 @@ public sealed class ReachabilityServiceTests
             new(version.Id, 1, 3, 3, GridCellKind.Aisle, GridDirection.East | GridDirection.West),
             new(version.Id, 1, 3, 4, GridCellKind.Buffer, GridDirection.West),
 
-            // Layer 2：井道口 (1,1) -> (2,1) -> (2,2)，缓冲位在 (1,4)
+            // Layer 2：井道口 (1,1) -> (2,1) -> (2,2)，缓冲位在 (3,4)（经 Row 3 非井道过道到达）
             new(version.Id, 2, 1, 1, hoistKind, GridDirection.East | GridDirection.South),
             new(version.Id, 2, 1, 2, GridCellKind.Aisle, GridDirection.East | GridDirection.West),
             new(version.Id, 2, 1, 3, GridCellKind.ChargingStation, GridDirection.East | GridDirection.West),
-            new(version.Id, 2, 1, 4, GridCellKind.Buffer, GridDirection.West),
+            new(version.Id, 2, 1, 4, GridCellKind.Aisle, GridDirection.West),
 
-            new(version.Id, 2, 2, 1, GridCellKind.Location, GridDirection.North | GridDirection.East),
+            new(version.Id, 2, 2, 1, GridCellKind.Location, GridDirection.North | GridDirection.South | GridDirection.East),
             new(version.Id, 2, 2, 2, GridCellKind.Location, GridDirection.East | GridDirection.West),
             new(version.Id, 2, 2, 3, GridCellKind.Location, GridDirection.East | GridDirection.West),
             new(version.Id, 2, 2, 4, GridCellKind.Location, GridDirection.West),
 
-            new(version.Id, 2, 3, 1, GridCellKind.Aisle, GridDirection.East),
+            new(version.Id, 2, 3, 1, GridCellKind.Aisle, GridDirection.North | GridDirection.East),
             new(version.Id, 2, 3, 2, GridCellKind.Aisle, GridDirection.East | GridDirection.West),
             new(version.Id, 2, 3, 3, GridCellKind.Aisle, GridDirection.East | GridDirection.West),
-            new(version.Id, 2, 3, 4, GridCellKind.Aisle, GridDirection.West),
+            new(version.Id, 2, 3, 4, GridCellKind.Buffer, GridDirection.West),
         };
 
         var locations = new List<Location>();
@@ -523,7 +523,7 @@ public sealed class ReachabilityServiceTests
         await ctx.Layouts.AddBufferPositionsAsync(
         [
             new BufferPosition(version.Id, "BUF-L1-R3-C4", 1, 3, 4, 1),
-            new BufferPosition(version.Id, "BUF-L2-R1-C4", 2, 1, 4, 1),
+            new BufferPosition(version.Id, "BUF-L2-R3-C4", 2, 3, 4, 1),
         ]);
 
         var devices = new List<DeviceInstance>
@@ -789,5 +789,73 @@ public sealed class ReachabilityServiceTests
         var ex = await Assert.ThrowsAsync<DomainException>(() =>
             svc.PlanForInboundOrOutboundAsync(l2Loc24, conveyorCoord: convCoord));
         Assert.Contains("跨层出入库缺少可用的贯通提升机井道口", ex.Message);
+    }
+
+    [Fact]
+    public async Task SameLayerReachability_DoesNotTraverseThroughHoistAccess()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        var warehouse = new Warehouse("同层禁借道井道测试仓", 2, 4, 1);
+        await ctx.Layouts.AddWarehouseAsync(warehouse);
+        await ctx.Db.SaveChangesAsync();
+
+        var version = new LayoutVersion(warehouse.Id, 1, """{"version":1}""");
+        await ctx.Layouts.AddVersionAsync(version);
+        await ctx.Db.SaveChangesAsync();
+        warehouse.SetCurrentVersion(1);
+
+        // 1 层布局：
+        // Row 1: (1,1)Conveyor - (1,2)HoistAccess - (1,3)Location(目标) - (1,4)Buffer
+        // Row 2: (2,1)Location(源) - (2,2)Location(阻挡) - (2,3)ChargingStation - (2,4)Aisle
+        // 其中 Row 1 与 Row 2 仅在 C1 连接 ((1,1)-(2,1))，而 C2-C3 之间在 Row 1 必须经过 (1,2) HoistAccess，
+        // 在 Row 2 经 (2,2) 断开与 (2,3) 的连接，使 (2,1) 到 (1,3)/(1,4) 只能通过同层横穿 (1,2) HoistAccess。
+        var cells = new List<GridCell>
+        {
+            new(version.Id, 1, 1, 1, GridCellKind.Conveyor, GridDirection.East | GridDirection.South),
+            new(version.Id, 1, 1, 2, GridCellKind.HoistAccess, GridDirection.West | GridDirection.East),
+            new(version.Id, 1, 1, 3, GridCellKind.Location, GridDirection.West | GridDirection.East | GridDirection.South),
+            new(version.Id, 1, 1, 4, GridCellKind.Buffer, GridDirection.West),
+
+            new(version.Id, 1, 2, 1, GridCellKind.Location, GridDirection.North | GridDirection.East),
+            new(version.Id, 1, 2, 2, GridCellKind.Location, GridDirection.West),
+            new(version.Id, 1, 2, 3, GridCellKind.ChargingStation, GridDirection.North | GridDirection.East),
+            new(version.Id, 1, 2, 4, GridCellKind.Aisle, GridDirection.West),
+        };
+
+        var loc13 = new Location("R1-C03-L01", 1, 3, 1);
+        var loc21 = new Location("R2-C01-L01", 2, 1, 1);
+        var loc22 = new Location("R2-C02-L01", 2, 2, 1);
+        var buf14 = new BufferPosition(version.Id, "BUF-L1-R1-C4", 1, 1, 4, 1);
+
+        await ctx.Layouts.AddGridCellsAsync(cells);
+        await ctx.Layouts.AddChargingStationsAsync([new ChargingStation(version.Id, "CHG-L1", 1, 2, 3)]);
+        await ctx.Layouts.AddBufferPositionsAsync([buf14]);
+        await ctx.Layouts.AddDeviceInstancesAsync(
+        [
+            new DeviceInstance(version.Id, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 1, 1, 1, 90),
+            new DeviceInstance(version.Id, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 1, 1, 1),
+            new DeviceInstance(version.Id, "LIFT-01", DeviceKind.Lift, 5301, 1, 2, 1),
+        ]);
+        await ctx.Locations.AddRangeAsync([loc13, loc21, loc22]);
+        await ctx.Db.SaveChangesAsync();
+
+        var svc = CreateService(ctx);
+        var convCoord = new GridCoord(1, 1, 1);
+
+        // 1. 同层入库可达性不可借道 (1,2) HoistAccess 到达 (1,3)
+        Assert.False(await svc.IsLocationDirectlyReachableForInboundAsync(loc13, convCoord));
+
+        // 2. 同层移库 (2,1) -> (1,3) 不可借道 (1,2) HoistAccess
+        await SeedOccupiedAsync(ctx, loc21, "CTN-SRC");
+        var moveEx = await Assert.ThrowsAsync<DomainException>(() => svc.PlanForMoveAsync(loc21, loc13));
+        Assert.Contains("拓扑不可达", moveEx.Message);
+
+        // 3. 缓冲位恢复 (1,4) -> (2,1) 不可借道 (1,2) HoistAccess
+        Assert.False(await svc.CanRestoreFromBufferAsync(buf14.Id, loc21));
+
+        // 4. 同层清障（(2,1) 阻挡 (2,2)）不可借道 (1,2) HoistAccess 进入缓冲位 (1,4)
+        var clearEx = await Assert.ThrowsAsync<DomainException>(() =>
+            svc.PlanForInboundOrOutboundAsync(loc22, conveyorCoord: convCoord));
+        Assert.Contains("可用缓冲位不足或通路受阻", clearEx.Message);
     }
 }

@@ -169,7 +169,7 @@ public static class GridMapBuilder
             }
         }
 
-        // 反向校验：每个井道口格都必须对应某台提升机（设计文档 5.8.1 一一对应）。
+        // 反向校验：每个井道口格都必须对应某台提升机（设计文档 5.8.1 一一对应），且至少联通 1 个非井道口邻格。
         foreach (var cell in cells.Values.Where(c => c.Type == GridCellType.HoistAccess))
         {
             var hasLift = lifts.Any(l =>
@@ -177,7 +177,31 @@ public static class GridMapBuilder
             if (!hasLift)
                 throw new InvalidDataException(
                     $"井道口格 L{cell.Position.Layer}-R{cell.Position.Row}-C{cell.Position.Column} 无对应提升机");
+
+            if (!HasConnectedNonHoistNeighbor(cell, cells))
+                throw new InvalidDataException(
+                    $"井道口格 L{cell.Position.Layer}-R{cell.Position.Row}-C{cell.Position.Column} 必须至少联通 1 个非井道口邻格");
         }
+    }
+
+    private static bool HasConnectedNonHoistNeighbor(
+        GridCell cell,
+        IReadOnlyDictionary<(int Layer, int Row, int Column), GridCell> cells)
+    {
+        foreach (var (direction, rowOffset, columnOffset) in GridMap.Offsets)
+        {
+            if (!cell.Connections.HasFlag(GridMap.ToConnection(direction)))
+                continue;
+
+            var neighborKey = (cell.Position.Layer, cell.Position.Row + rowOffset, cell.Position.Column + columnOffset);
+            if (cells.TryGetValue(neighborKey, out var neighbor)
+                && neighbor.Type != GridCellType.HoistAccess)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void ValidateConveyors(
@@ -257,7 +281,7 @@ public static class GridMapBuilder
                          .Where(c => c.Position.Layer == layer && c.Type == GridCellType.Location))
             {
                 var reachable = anchors.Any(anchor =>
-                    map.FindPath(anchor, location.Position) is not null);
+                    map.FindPath(anchor, location.Position, p => map.IsHoistAccess(p.Layer, p.Row, p.Column)) is not null);
                 if (!reachable)
                     throw new InvalidDataException(
                         $"库位不可达：L{layer}-R{location.Position.Row}-C{location.Position.Column}");

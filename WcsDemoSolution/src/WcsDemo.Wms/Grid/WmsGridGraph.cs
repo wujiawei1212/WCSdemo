@@ -117,6 +117,10 @@ public sealed class WmsGridGraph
     /// <summary>判断指定坐标是否为输送线格。</summary>
     public bool IsConveyorCell(GridCoord coord) => _conveyorSet.Contains(coord);
 
+    /// <summary>判断指定坐标是否为提升机井道口格。</summary>
+    public bool IsHoistAccess(GridCoord coord) =>
+        _cells.TryGetValue(coord, out var cell) && cell.Kind == GridCellKind.HoistAccess;
+
     public bool TryGetLocationId(GridCoord coord, out long locationId) =>
         _locationIdByCoord.TryGetValue(coord, out locationId);
 
@@ -150,10 +154,15 @@ public sealed class WmsGridGraph
         }
     }
 
-    /// <summary>空车视角（不避让有货库位）BFS 寻路，用于布局可达校验与清障车前往阻挡格校验。</summary>
-    public bool CanEmptyShuttleReach(IReadOnlyList<GridCoord> starts, GridCoord target)
+    /// <summary>空车视角（不避让有货库位）BFS 寻路，用于布局可达校验与清障车前往阻挡格校验；永不借道同层 HoistAccess。</summary>
+    public bool CanEmptyShuttleReach(
+        IReadOnlyList<GridCoord> starts,
+        GridCoord target,
+        bool allowHoistAccessGoal = false)
     {
         if (starts.Count == 0 || !_cells.ContainsKey(target))
+            return false;
+        if (!allowHoistAccessGoal && IsHoistAccess(target))
             return false;
 
         var visited = new HashSet<GridCoord>();
@@ -173,6 +182,10 @@ public sealed class WmsGridGraph
             var current = queue.Dequeue();
             foreach (var next in GetNeighbors(current))
             {
+                if (next != target && IsHoistAccess(next))
+                    continue;
+                if (next == target && !allowHoistAccessGoal && IsHoistAccess(next))
+                    continue;
                 if (next == target)
                     return true;
                 if (visited.Add(next))
@@ -183,10 +196,15 @@ public sealed class WmsGridGraph
         return false;
     }
 
-    /// <summary>空车视角（不避让有货库位）同层 BFS 最短步数；坐标不存在或不可达时返回 null。</summary>
-    public int? FindEmptyShuttleDistance(GridCoord start, GridCoord target)
+    /// <summary>空车视角（不避让有货库位）同层 BFS 最短步数；坐标不存在或不可达时返回 null；永不借道同层 HoistAccess。</summary>
+    public int? FindEmptyShuttleDistance(
+        GridCoord start,
+        GridCoord target,
+        bool allowHoistAccessGoal = false)
     {
         if (start.Layer != target.Layer || !_cells.ContainsKey(start) || !_cells.ContainsKey(target))
+            return null;
+        if (!allowHoistAccessGoal && IsHoistAccess(target))
             return null;
         if (start == target)
             return 0;
@@ -201,6 +219,10 @@ public sealed class WmsGridGraph
             var nextDist = dist + 1;
             foreach (var next in GetNeighbors(current))
             {
+                if (next != target && IsHoistAccess(next))
+                    continue;
+                if (next == target && !allowHoistAccessGoal && IsHoistAccess(next))
+                    continue;
                 if (next == target)
                     return nextDist;
                 if (visited.Add(next))
@@ -213,6 +235,8 @@ public sealed class WmsGridGraph
 
     /// <summary>
     /// 空车视角跨层 BFS（经 HoistAccess 跨层跳跃）：返回从 <paramref name="starts"/> 出发可到达的全部网格坐标集合。
+    /// 同层移动进入 HoistAccess 后仅允许垂直跃迁至其他层配对井道口，禁止同层横向借道穿出；
+    /// 垂直跃迁落至目标层 HoistAccess 后方可走出至目标层非 HoistAccess 邻格。
     /// </summary>
     public HashSet<GridCoord> GetEmptyShuttleReachableAcrossLayers(IReadOnlyList<GridCoord> starts)
     {
@@ -220,24 +244,32 @@ public sealed class WmsGridGraph
         if (starts.Count == 0)
             return visited;
 
-        var queue = new Queue<GridCoord>();
+        var queue = new Queue<(GridCoord Coord, bool CanExitHorizontally)>();
         foreach (var start in starts)
         {
             if (_cells.ContainsKey(start) && visited.Add(start))
-                queue.Enqueue(start);
+                queue.Enqueue((start, true));
         }
 
         while (queue.Count > 0)
         {
-            var current = queue.Dequeue();
-            foreach (var next in GetNeighbors(current))
+            var (current, canExitHorizontally) = queue.Dequeue();
+            var currentIsHoist = IsHoistAccess(current);
+
+            if (canExitHorizontally)
             {
-                if (visited.Add(next))
-                    queue.Enqueue(next);
+                foreach (var next in GetNeighbors(current))
+                {
+                    var nextIsHoist = IsHoistAccess(next);
+                    if (currentIsHoist && nextIsHoist)
+                        continue;
+
+                    if (visited.Add(next))
+                        queue.Enqueue((next, !nextIsHoist));
+                }
             }
 
-            if (_cells.TryGetValue(current, out var currentCell)
-                && currentCell.Kind == GridCellKind.HoistAccess)
+            if (currentIsHoist)
             {
                 for (var layer = 1; layer <= Layers; layer++)
                 {
@@ -245,11 +277,9 @@ public sealed class WmsGridGraph
                         continue;
 
                     var liftTarget = new GridCoord(layer, current.Row, current.Column);
-                    if (_cells.TryGetValue(liftTarget, out var targetCell)
-                        && targetCell.Kind == GridCellKind.HoistAccess
-                        && visited.Add(liftTarget))
+                    if (IsHoistAccess(liftTarget) && visited.Add(liftTarget))
                     {
-                        queue.Enqueue(liftTarget);
+                        queue.Enqueue((liftTarget, true));
                     }
                 }
             }
@@ -261,15 +291,18 @@ public sealed class WmsGridGraph
     /// <summary>
     /// 0-1 BFS：计算载货穿梭车从 <paramref name="starts"/> 到 <paramref name="target"/>
     /// 最少需要清除的阻挡库位（按从起点到终点顺序返回 LocationId）。
-    /// 起点与终点自身不计为阻挡；有货缓冲位作为中间格时不可穿越；返回 null 表示拓扑不可达。
+    /// 起点与终点自身不计为阻挡；有货缓冲位作为中间格时不可穿越；同层永不借道 HoistAccess；返回 null 表示拓扑不可达。
     /// </summary>
     public IReadOnlyList<long>? FindMinBlockerChain(
         IReadOnlyList<GridCoord> starts,
         GridCoord target,
         IReadOnlySet<long> blockedLocationIds,
-        IReadOnlySet<long> blockedBufferIds)
+        IReadOnlySet<long> blockedBufferIds,
+        bool allowHoistAccessGoal = false)
     {
         if (starts.Count == 0 || !_cells.ContainsKey(target))
+            return null;
+        if (!allowHoistAccessGoal && IsHoistAccess(target))
             return null;
 
         var dist = new Dictionary<GridCoord, int>();
@@ -298,6 +331,10 @@ public sealed class WmsGridGraph
 
             foreach (var next in GetNeighbors(current))
             {
+                if (next != target && IsHoistAccess(next))
+                    continue;
+                if (next == target && !allowHoistAccessGoal && IsHoistAccess(next))
+                    continue;
                 if (next != target && blockedBufferIds.Contains(GetBufferOrZero(next)))
                     continue;
 

@@ -395,7 +395,33 @@ public static class WmsLayoutValidator
                 throw new DomainException(
                     $"井道口格 L{cell.Layer}-R{cell.Row}-C{cell.Column} 无对应提升机");
             }
+
+            if (!HasConnectedNonHoistNeighbor(cell, cellMap))
+            {
+                throw new DomainException(
+                    $"井道口格 L{cell.Layer}-R{cell.Row}-C{cell.Column} 必须至少联通 1 个非井道口邻格");
+            }
         }
+    }
+
+    private static bool HasConnectedNonHoistNeighbor(
+        LayoutCellDraft cell,
+        IReadOnlyDictionary<GridCoord, LayoutCellDraft> cellMap)
+    {
+        foreach (var (direction, _, dRow, dCol) in DirectionRules)
+        {
+            if (!cell.Connectivity.HasFlag(direction))
+                continue;
+
+            var neighborCoord = new GridCoord(cell.Layer, cell.Row + dRow, cell.Column + dCol);
+            if (cellMap.TryGetValue(neighborCoord, out var neighbor)
+                && neighbor.Kind != GridCellKind.HoistAccess)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static void ValidateConveyors(

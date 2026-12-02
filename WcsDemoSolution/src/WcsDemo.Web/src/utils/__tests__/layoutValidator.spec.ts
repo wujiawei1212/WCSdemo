@@ -172,4 +172,74 @@ describe('validateLayoutDraft 布局拓扑与设备校验', () => {
     expect(issues.some((i) => i.code === 'LOCATION_UNREACHABLE' && i.layer === 2)).toBe(true)
     expect(issues.some((i) => i.code === 'LOCATION_UNREACHABLE' && i.layer === 1)).toBe(false)
   })
+
+  it('当库位只能通过同层横穿 HoistAccess 到达时，报 LOCATION_UNREACHABLE', () => {
+    const draft = {
+      warehouseName: '禁同层借道井道仓',
+      rows: 2,
+      columns: 3,
+      layers: 2,
+      cells: [
+        // Layer 1: Conveyor(1,1) - HoistAccess(1,2) - Location(1,3)，Row 2 在 (2,2)-(2,3) 断开
+        { layer: 1, row: 1, column: 1, kind: 'Conveyor' as const, connectivity: GRID_DIR.East | GRID_DIR.South },
+        { layer: 1, row: 1, column: 2, kind: 'HoistAccess' as const, connectivity: GRID_DIR.West | GRID_DIR.East },
+        { layer: 1, row: 1, column: 3, kind: 'Location' as const, connectivity: GRID_DIR.West | GRID_DIR.South },
+        { layer: 1, row: 2, column: 1, kind: 'ChargingStation' as const, connectivity: GRID_DIR.North | GRID_DIR.East },
+        { layer: 1, row: 2, column: 2, kind: 'Aisle' as const, connectivity: GRID_DIR.West },
+        { layer: 1, row: 2, column: 3, kind: 'Aisle' as const, connectivity: GRID_DIR.North },
+        // Layer 2: 正常连通
+        { layer: 2, row: 1, column: 1, kind: 'Aisle' as const, connectivity: GRID_DIR.East | GRID_DIR.South },
+        { layer: 2, row: 1, column: 2, kind: 'HoistAccess' as const, connectivity: GRID_DIR.West | GRID_DIR.East },
+        { layer: 2, row: 1, column: 3, kind: 'Location' as const, connectivity: GRID_DIR.West | GRID_DIR.South },
+        { layer: 2, row: 2, column: 1, kind: 'ChargingStation' as const, connectivity: GRID_DIR.North | GRID_DIR.East },
+        { layer: 2, row: 2, column: 2, kind: 'Aisle' as const, connectivity: GRID_DIR.West | GRID_DIR.East },
+        { layer: 2, row: 2, column: 3, kind: 'Aisle' as const, connectivity: GRID_DIR.North | GRID_DIR.West },
+      ],
+      chargingStations: [
+        { code: 'CHG-L1', layer: 1, row: 2, column: 1 },
+        { code: 'CHG-L2', layer: 2, row: 2, column: 1 },
+      ],
+      buffers: [],
+      devices: [
+        { deviceId: 'SHUTTLE-01', kind: 'Shuttle' as const, port: 5101, layer: 1, row: 2, column: 1, initialBattery: 100 },
+        { deviceId: 'CONVEYOR-01', kind: 'Conveyor' as const, port: 5201, layer: 1, row: 1, column: 1, initialBattery: null },
+        { deviceId: 'LIFT-01', kind: 'Lift' as const, port: 5301, layer: 1, row: 1, column: 2, initialBattery: null },
+      ],
+    }
+
+    const issues = validateLayoutDraft(draft)
+    expect(
+      issues.some((i) => i.code === 'LOCATION_UNREACHABLE' && i.layer === 1 && i.row === 1 && i.column === 3),
+    ).toBe(true)
+  })
+
+  it('当 HoistAccess 格未联通任何非 HoistAccess 邻格时，报 HOIST_ACCESS_NO_NON_HOIST_NEIGHBOR', () => {
+    const draft = {
+      warehouseName: '无外侧邻格井道仓',
+      rows: 2,
+      columns: 3,
+      layers: 1,
+      cells: [
+        { layer: 1, row: 1, column: 1, kind: 'HoistAccess' as const, connectivity: GRID_DIR.East },
+        { layer: 1, row: 1, column: 2, kind: 'HoistAccess' as const, connectivity: GRID_DIR.West | GRID_DIR.South },
+        { layer: 1, row: 1, column: 3, kind: 'ChargingStation' as const, connectivity: GRID_DIR.South },
+        { layer: 1, row: 2, column: 1, kind: 'Conveyor' as const, connectivity: GRID_DIR.East },
+        { layer: 1, row: 2, column: 2, kind: 'Aisle' as const, connectivity: GRID_DIR.North | GRID_DIR.West | GRID_DIR.East },
+        { layer: 1, row: 2, column: 3, kind: 'Location' as const, connectivity: GRID_DIR.North | GRID_DIR.West },
+      ],
+      chargingStations: [{ code: 'CHG-L1', layer: 1, row: 1, column: 3 }],
+      buffers: [],
+      devices: [
+        { deviceId: 'SHUTTLE-01', kind: 'Shuttle' as const, port: 5101, layer: 1, row: 2, column: 2, initialBattery: 100 },
+        { deviceId: 'CONVEYOR-01', kind: 'Conveyor' as const, port: 5201, layer: 1, row: 2, column: 1, initialBattery: null },
+        { deviceId: 'LIFT-01', kind: 'Lift' as const, port: 5301, layer: 1, row: 1, column: 1, initialBattery: null },
+        { deviceId: 'LIFT-02', kind: 'Lift' as const, port: 5302, layer: 1, row: 1, column: 2, initialBattery: null },
+      ],
+    }
+
+    const issues = validateLayoutDraft(draft)
+    expect(
+      issues.some((i) => i.code === 'HOIST_ACCESS_NO_NON_HOIST_NEIGHBOR' && i.layer === 1 && i.row === 1 && i.column === 1),
+    ).toBe(true)
+  })
 })

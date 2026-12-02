@@ -278,4 +278,87 @@ public sealed class WmsLayoutValidatorTests
 
         Assert.Equal(2, validated.NormalizedDraft.Layers);
     }
+
+    [Fact]
+    public void Validate_LocationOnlyReachableByTraversingHoistAccessOnSameLayer_ThrowsDomainException()
+    {
+        // 2×3×2 布局：第 1 层 Conveyor 在 (1,1)，HoistAccess 在 (1,2)，Location 在 (1,3)
+        // Row 2 的 (2,2) 与 (2,3) 断开，使第 1 层库位 (1,3) 只能通过同层横穿 (1,2) HoistAccess 到达
+        var cells = new List<LayoutCellDraft>
+        {
+            // Layer 1
+            new(1, 1, 1, GridCellKind.Conveyor, GridDirection.East | GridDirection.South),
+            new(1, 1, 2, GridCellKind.HoistAccess, GridDirection.West | GridDirection.East),
+            new(1, 1, 3, GridCellKind.Location, GridDirection.West | GridDirection.South),
+            new(1, 2, 1, GridCellKind.ChargingStation, GridDirection.North | GridDirection.East),
+            new(1, 2, 2, GridCellKind.Aisle, GridDirection.West),
+            new(1, 2, 3, GridCellKind.Aisle, GridDirection.North),
+
+            // Layer 2（全层通过非井道口连通，唯一问题是第 1 层 (1,3) 需同层借道 (1,2)）
+            new(2, 1, 1, GridCellKind.Aisle, GridDirection.East | GridDirection.South),
+            new(2, 1, 2, GridCellKind.HoistAccess, GridDirection.West | GridDirection.East),
+            new(2, 1, 3, GridCellKind.Location, GridDirection.West | GridDirection.South),
+            new(2, 2, 1, GridCellKind.ChargingStation, GridDirection.North | GridDirection.East),
+            new(2, 2, 2, GridCellKind.Aisle, GridDirection.West | GridDirection.East),
+            new(2, 2, 3, GridCellKind.Aisle, GridDirection.North | GridDirection.West),
+        };
+
+        var draft = new LayoutDraft(
+            WarehouseName: "禁同层借道井道仓",
+            Rows: 2,
+            Columns: 3,
+            Layers: 2,
+            Cells: cells,
+            ChargingStations:
+            [
+                new LayoutChargingStationDraft("CHG-L1", 1, 2, 1),
+                new LayoutChargingStationDraft("CHG-L2", 2, 2, 1),
+            ],
+            Buffers: [],
+            Devices:
+            [
+                new LayoutDeviceDraft("SHUTTLE-01", DeviceKind.Shuttle, 5101, 2, 1, 1, 100),
+                new LayoutDeviceDraft("CONVEYOR-01", DeviceKind.Conveyor, 5201, 1, 1, 1, null),
+                new LayoutDeviceDraft("LIFT-01", DeviceKind.Lift, 5301, 1, 2, 1, null),
+            ]);
+
+        var ex = Assert.Throws<DomainException>(() => WmsLayoutValidator.Validate(draft));
+        Assert.Contains("不可达", ex.Message);
+        Assert.Contains("L1-R1-C3", ex.Message);
+    }
+
+    [Fact]
+    public void Validate_HoistAccessWithoutNonHoistNeighbor_ThrowsDomainException()
+    {
+        // (1,1) 与 (1,2) 均为 HoistAccess，且 (1,1) 仅向东连到 (1,2)（无任何非 HoistAccess 邻格）
+        var cells = new List<LayoutCellDraft>
+        {
+            new(1, 1, 1, GridCellKind.HoistAccess, GridDirection.East),
+            new(1, 1, 2, GridCellKind.HoistAccess, GridDirection.West | GridDirection.South),
+            new(1, 1, 3, GridCellKind.ChargingStation, GridDirection.South),
+            new(1, 2, 1, GridCellKind.Conveyor, GridDirection.East),
+            new(1, 2, 2, GridCellKind.Aisle, GridDirection.North | GridDirection.West | GridDirection.East),
+            new(1, 2, 3, GridCellKind.Location, GridDirection.North | GridDirection.West),
+        };
+
+        var draft = new LayoutDraft(
+            WarehouseName: "无外侧邻格井道仓",
+            Rows: 2,
+            Columns: 3,
+            Layers: 1,
+            Cells: cells,
+            ChargingStations: [new LayoutChargingStationDraft("CHG-L1", 1, 1, 3)],
+            Buffers: [],
+            Devices:
+            [
+                new LayoutDeviceDraft("SHUTTLE-01", DeviceKind.Shuttle, 5101, 2, 2, 1, 100),
+                new LayoutDeviceDraft("CONVEYOR-01", DeviceKind.Conveyor, 5201, 2, 1, 1, null),
+                new LayoutDeviceDraft("LIFT-01", DeviceKind.Lift, 5301, 1, 1, 1, null),
+                new LayoutDeviceDraft("LIFT-02", DeviceKind.Lift, 5302, 1, 2, 1, null),
+            ]);
+
+        var ex = Assert.Throws<DomainException>(() => WmsLayoutValidator.Validate(draft));
+        Assert.Contains("非井道口邻格", ex.Message);
+        Assert.Contains("L1-R1-C1", ex.Message);
+    }
 }

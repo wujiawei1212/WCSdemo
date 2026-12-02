@@ -112,7 +112,8 @@ internal sealed class InMemoryWmsTestContext : IAsyncDisposable
                 cells.Add(new GridCell(version.Id, layer, 2, 4, GridCellKind.Location, GridDirection.North | GridDirection.South | GridDirection.West));
             }
 
-            cells.Add(new GridCell(version.Id, layer, 3, 1, GridCellKind.Aisle,
+            cells.Add(new GridCell(version.Id, layer, 3, 1,
+                layer == 1 ? GridCellKind.Conveyor : GridCellKind.Aisle,
                 singleEntryRow2 ? GridDirection.East : GridDirection.North | GridDirection.East));
             cells.Add(new GridCell(version.Id, layer, 3, 2, GridCellKind.Aisle,
                 singleEntryRow2 ? GridDirection.East | GridDirection.West : GridDirection.North | GridDirection.East | GridDirection.West));
@@ -140,7 +141,7 @@ internal sealed class InMemoryWmsTestContext : IAsyncDisposable
         await Layouts.AddDeviceInstancesAsync(
         [
             new DeviceInstance(version.Id, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 1, 2, 1, 80),
-            new DeviceInstance(version.Id, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 1, 1, 1),
+            new DeviceInstance(version.Id, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 3, 1, 1),
             new DeviceInstance(version.Id, "LIFT-01", DeviceKind.Lift, 5301, 1, 1, 1),
             new DeviceInstance(version.Id, "LIFT-02", DeviceKind.Lift, 5302, 1, 4, 1),
         ]);
@@ -153,7 +154,7 @@ internal sealed class InMemoryWmsTestContext : IAsyncDisposable
 
     /// <summary>
     /// 初始化 2×4×1 盲巷道布局（缓冲位通路不受 Row 2 货物阻挡）：
-    /// Row 1: (1,1)HoistAccess - (1,2)Aisle/Buffer(当 buffersPerLayer>=2) - (1,3)ChargingStation - (1,4)Buffer(当 buffersPerLayer>=1)
+    /// Row 1: (1,1)Conveyor - (1,2)Aisle/Buffer(当 buffersPerLayer>=2) - (1,3)ChargingStation - (1,4)Buffer(当 buffersPerLayer>=1)
     /// Row 2: (2,1)Location 仅北连 (1,1)，向东串联 (2,2)-(2,3)-(2,4)
     /// </summary>
     public async Task<long> SeedBlindAlleyLayoutAsync(
@@ -171,7 +172,7 @@ internal sealed class InMemoryWmsTestContext : IAsyncDisposable
 
         var cells = new List<GridCell>
         {
-            new(version.Id, 1, 1, 1, GridCellKind.HoistAccess, GridDirection.East | GridDirection.South),
+            new(version.Id, 1, 1, 1, GridCellKind.Conveyor, GridDirection.East | GridDirection.South),
             new(version.Id, 1, 1, 2, buffersPerLayer >= 2 ? GridCellKind.Buffer : GridCellKind.Aisle,
                 GridDirection.East | GridDirection.West),
             new(version.Id, 1, 1, 3, GridCellKind.ChargingStation, GridDirection.East | GridDirection.West),
@@ -202,7 +203,6 @@ internal sealed class InMemoryWmsTestContext : IAsyncDisposable
         [
             new DeviceInstance(version.Id, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 1, 1, 1, 80),
             new DeviceInstance(version.Id, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 1, 1, 1),
-            new DeviceInstance(version.Id, "LIFT-01", DeviceKind.Lift, 5301, 1, 1, 1),
         ]);
         await Locations.AddRangeAsync(locations);
         await ChargingPolicies.AddAsync(new ChargingPolicy());

@@ -116,30 +116,43 @@ public sealed class GridMap
         return null;
     }
 
-    /// <summary>空车视角跨层 BFS（经同一井道 HoistAccess 跨层连通）：返回从起点集合出发可达的所有位置。</summary>
+    /// <summary>
+    /// 空车视角跨层 BFS（经同一井道 HoistAccess 跨层连通）：返回从起点集合出发可达的所有位置。
+    /// 同层移动进入 HoistAccess 后仅允许垂直跃迁至其他层配对井道口，禁止同层横向借道穿出；
+    /// 垂直跃迁落至目标层 HoistAccess 后方可走出至目标层非 HoistAccess 邻格。
+    /// </summary>
     internal HashSet<Position> GetReachableAcrossLayers(IReadOnlyList<Position> starts)
     {
         var visited = new HashSet<Position>();
         if (starts.Count == 0)
             return visited;
 
-        var queue = new Queue<Position>();
+        var queue = new Queue<(Position Pos, bool CanExitHorizontally)>();
         foreach (var start in starts)
         {
             if (Contains(start.Layer, start.Row, start.Column) && visited.Add(start))
-                queue.Enqueue(start);
+                queue.Enqueue((start, true));
         }
 
         while (queue.Count > 0)
         {
-            var current = queue.Dequeue();
-            foreach (var next in Neighbors(current))
+            var (current, canExitHorizontally) = queue.Dequeue();
+            var currentIsHoist = IsHoistAccess(current.Layer, current.Row, current.Column);
+
+            if (canExitHorizontally)
             {
-                if (visited.Add(next))
-                    queue.Enqueue(next);
+                foreach (var next in Neighbors(current))
+                {
+                    var nextIsHoist = IsHoistAccess(next.Layer, next.Row, next.Column);
+                    if (currentIsHoist && nextIsHoist)
+                        continue;
+
+                    if (visited.Add(next))
+                        queue.Enqueue((next, !nextIsHoist));
+                }
             }
 
-            if (Get(current.Layer, current.Row, current.Column).Type == GridCellType.HoistAccess)
+            if (currentIsHoist)
             {
                 for (var otherLayer = 1; otherLayer <= Layers; otherLayer++)
                 {
@@ -148,10 +161,10 @@ public sealed class GridMap
 
                     var liftTarget = new Position(current.Row, current.Column, otherLayer);
                     if (Contains(otherLayer, current.Row, current.Column)
-                        && Get(otherLayer, current.Row, current.Column).Type == GridCellType.HoistAccess
+                        && IsHoistAccess(otherLayer, current.Row, current.Column)
                         && visited.Add(liftTarget))
                     {
-                        queue.Enqueue(liftTarget);
+                        queue.Enqueue((liftTarget, true));
                     }
                 }
             }

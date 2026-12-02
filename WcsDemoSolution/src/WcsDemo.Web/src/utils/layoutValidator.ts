@@ -453,16 +453,33 @@ function validateDevicesAndHoists(
     }
   }
 
-  // 反向校验：每个 HoistAccess / Conveyor 格必须归属对应设备
+  // 反向校验：每个 HoistAccess / Conveyor 格必须归属对应设备，且每个 HoistAccess 至少联通 1 个非 HoistAccess 邻格
   for (const cell of cellMap.values()) {
-    if (cell.kind === 'HoistAccess' && !liftCoords.has(`${cell.row}:${cell.column}`)) {
-      issues.push({
-        code: 'HOIST_ACCESS_ORPHAN',
-        message: `井道口格 L${cell.layer}-R${cell.row}-C${cell.column} 无对应提升机`,
-        layer: cell.layer,
-        row: cell.row,
-        column: cell.column,
+    if (cell.kind === 'HoistAccess') {
+      if (!liftCoords.has(`${cell.row}:${cell.column}`)) {
+        issues.push({
+          code: 'HOIST_ACCESS_ORPHAN',
+          message: `井道口格 L${cell.layer}-R${cell.row}-C${cell.column} 无对应提升机`,
+          layer: cell.layer,
+          row: cell.row,
+          column: cell.column,
+        })
+      }
+
+      const hasNonHoistNeighbor = DIRECTION_LIST.some((dir) => {
+        if ((cell.connectivity & dir.flag) === 0) return false
+        const neighbor = cellMap.get(cellKey(cell.layer, cell.row + dir.dRow, cell.column + dir.dCol))
+        return neighbor !== undefined && neighbor.kind !== 'HoistAccess'
       })
+      if (!hasNonHoistNeighbor) {
+        issues.push({
+          code: 'HOIST_ACCESS_NO_NON_HOIST_NEIGHBOR',
+          message: `井道口格 L${cell.layer}-R${cell.row}-C${cell.column} 必须至少联通 1 个非井道口邻格`,
+          layer: cell.layer,
+          row: cell.row,
+          column: cell.column,
+        })
+      }
     }
     if (
       cell.kind === 'Conveyor' &&
@@ -499,29 +516,35 @@ function validateReachability(
     }
 
     const visited = new Set<string>()
-    const queue: LayoutCellModel[] = []
+    const queue: Array<{ cell: LayoutCellModel; canExitHorizontally: boolean }> = []
     for (const s of starts) {
       const key = cellKey(s.layer, s.row, s.column)
       if (!visited.has(key)) {
         visited.add(key)
-        queue.push(s)
+        queue.push({ cell: s, canExitHorizontally: true })
       }
     }
 
     while (queue.length > 0) {
-      const cur = queue.shift()!
-      for (const dir of DIRECTION_LIST) {
-        if ((cur.connectivity & dir.flag) === 0) continue
-        const nKey = cellKey(cur.layer, cur.row + dir.dRow, cur.column + dir.dCol)
-        if (visited.has(nKey)) continue
-        const next = cellMap.get(nKey)
-        if (next) {
+      const { cell: cur, canExitHorizontally } = queue.shift()!
+      const curIsHoist = cur.kind === 'HoistAccess'
+
+      if (canExitHorizontally) {
+        for (const dir of DIRECTION_LIST) {
+          if ((cur.connectivity & dir.flag) === 0) continue
+          const nKey = cellKey(cur.layer, cur.row + dir.dRow, cur.column + dir.dCol)
+          if (visited.has(nKey)) continue
+          const next = cellMap.get(nKey)
+          if (!next) continue
+          const nextIsHoist = next.kind === 'HoistAccess'
+          if (curIsHoist && nextIsHoist) continue
           visited.add(nKey)
-          queue.push(next)
+          queue.push({ cell: next, canExitHorizontally: !nextIsHoist })
         }
       }
-      // 经 HoistAccess 跨层跳转
-      if (cur.kind === 'HoistAccess') {
+
+      // 经 HoistAccess 跨层跳转（落到目标层后允许走出至目标层非 HoistAccess 邻格）
+      if (curIsHoist) {
         for (let targetLayer = 1; targetLayer <= draft.layers; targetLayer++) {
           if (targetLayer === cur.layer) continue
           const liftKey = cellKey(targetLayer, cur.row, cur.column)
@@ -529,7 +552,7 @@ function validateReachability(
           const liftCell = cellMap.get(liftKey)
           if (liftCell && liftCell.kind === 'HoistAccess') {
             visited.add(liftKey)
-            queue.push(liftCell)
+            queue.push({ cell: liftCell, canExitHorizontally: true })
           }
         }
       }
@@ -575,7 +598,8 @@ function validateReachability(
         const nKey = cellKey(cur.layer, cur.row + dir.dRow, cur.column + dir.dCol)
         if (visited.has(nKey)) continue
         const next = cellMap.get(nKey)
-        if (next) {
+        // 同层可达性禁止借道其他 HoistAccess 格
+        if (next && next.kind !== 'HoistAccess') {
           visited.add(nKey)
           queue.push(next)
         }
