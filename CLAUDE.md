@@ -25,11 +25,12 @@
 
 ## 当前阶段（2026年12月02日）
 
-阶段 1–9 已**全部完成并合并至 `main`**，离线全量 **712 个测试全绿**（后端 556 + 前端 156，另含 4 个真实 MySQL 8 集成测试在 CI / 本地 Docker 环境下运行，总计 **716 个用例**）。
-阶段 9 交付（实测反馈修复与建模交互增强）：
-- **输送线边界出入口与提升机彻底解耦**：三端新增 `Conveyor` 特殊格（强制仅限第 1 层网格边界、与 `DeviceKind.Conveyor` 双向一对一绑定且非孤立联通）；设备模拟器 `ConveyorSimulator` / `ShuttleSimulator` / `SimulationWorld` 实现完整载货交接生命周期（入库输送落货 `IsLoaded=true` → 穿梭车取货清空 → 出库穿梭车放货 `IsLoaded=true` → 出库输送送出货物消失 `IsLoaded=false`，并通过 `OnTick` 保持端口隔离推送）；WMS 新增 `IConveyorAllocationStrategy`（默认策略按同层/负载/同井道跨层距离择优自动分流），入库单绑定 `SourceConveyorId`、出库单明细自动分配 `TargetConveyorId`，`ReachabilityService` 支持单层无提升机直达及跨层同井道 `(Row, Column)` 配对双段清障；WCS 编排器彻底解耦提升机（同层直出入库、跨层载货乘提升机），`SimulationSetting.AutoConfirmOutboundPickup`（默认 `true` 自动确认）支持切换手动确认搬离模式（任务持久化为 `WaitingPickup`、立即释放穿梭车空闲、保留 `ConveyorPort` 独占锁且跨断线与重启恢复），新增 `POST /api/v1/tasks/{id}/confirm-pickup` 与 `/api/v1/devices/{deviceId}/confirm-pickup`；前端出库单提供主表高对比接货口列、开始拣货 8 秒强提示通知、详情顶栏横幅与监控大屏置顶待搬离提醒卡片。
-- **画布与仓库地图拖拽平移**：建模器与监控大屏共用 `WarehouseCanvas.vue` 支持左键拖拽平移（4px 点击阈值隔离）、`pan` 抓手工具、`Space + 拖拽`、中键/`Alt` 兼容、window 级拖拽捕获、O(1) `setViewport` 刷新与光标/中心锚点缩放。
-- **单层多充电桩支持**：EF Core 迁移 `AddConveyorPortsAndMultiChargingStations` 将 `ChargingStations` 唯一索引由 `(LayoutVersionId, Layer)` 改为 `(LayoutVersionId, Layer, Row, Column)`；三端校验放宽为每层 `>= 1` 且默认编码升级为坐标级 `CHG-L{layer}-R{row}-C{col}`；WCS 预约键升级为 `ChargingStation(layer,row,col)`，`BatteryChargeScheduler` 支持同层多桩防同轮撞桩并发调度，监控大屏按精确坐标高亮预约。
+阶段 1–10 已**全部完成并合并至 `main`**，离线全量 **783 个测试全绿**（后端 606 + 前端 177，另含 4 个真实 MySQL 8 集成测试在 CI / 本地 Docker 环境下运行，总计 **787 个用例**）。
+阶段 10 交付（人工介入恢复、提升机防坠机与三类任务异步节拍、冲突改道根治与建模器导入导出，零数据库迁移）：
+- **仓库建模器 JSON 导入导出（10.1）**：新增 `layoutPortability.ts` 与 `useLayoutStore().importDraft()`（支持 `Ctrl+Z` 撤销），无损导出 `wcs-demo-layout` v1 并兼容导入 4 种 JSON 格式（v1 信封 / 草稿或已发布 DTO / `ApiResponse` / 模拟器 `layout.json`）与严格结构校验；权限隔离（导出全角色可用，导入仅 `Admin`）。
+- **穿梭车冲突改道与预约泄漏根治（10.2）**：根治 7 处内存预约与计时器缺陷——`RegisterPhysicalCell` 原子清理同车旧物理格防幽灵墙；等待冲突前立即释放未用前瞻 `Window`；`RecordWaitingAsync` 变更冲突键不重置 60s 计时器；两级避障改道（全量占用 → 真实物理占位）+ 原路畅通快检 + 目标格被占保护；`HoistShaft` 申请失败回滚 `HoistTransfer` 与未用窗口；相邻充电桩切换自动释放旧桩锁。
+- **提升机防坠机、三类任务异步节拍与同层排除（10.3）**：`ShuttleSimulator` 拒绝普通 `MoveTo`/`Fetch`/`Store` 进出 `HoistAccess`（`HOIST_ACCESS_FORBIDDEN`），`EnterHoist`/`ExitHoist` 升级为外侧非 `HoistAccess` 邻格 1 格进出，`LiftSimulator` 新增 `HasCargo`（`IsLoaded` 仅反映载货）与轿厢内穿梭车作业互锁；WMS / 模拟器 / 前端三端校验与同层寻路全面禁止借道 `HoistAccess`；WCS 新增 `LiftTaskKind`（`EmptyMove` / `CarryShuttle` / 预留 `CarryCargo`）与 `HoistTaskPolicy`，支持 `TaskExecutionContext.InFlightSteps` 同任务并发双设备下发（穿梭车驶向外侧等候格与提升机空箱升降异步并行），并在外侧等候格物理被占或提升机受阻超时后自动切换同梯外侧格或重选空闲提升机。
+- **人工介入恢复能力（10.4）**：TCP 协议与模拟器新增 `ResetDevice` / `SetConveyorState`（提升机复位解绑轿厢穿梭车经 `_dirtyStatus + OnTick` 保持一机一端口隔离）；后端新增 `POST /api/v1/devices/{deviceId}/reset`、`PUT /api/v1/devices/{deviceId}/conveyor-state`、`PUT /api/v1/locations/{id}`，统一严格 `[Authorize(Policy = AuthPolicies.OperatorOrAbove)]`（仅 `Admin` / `Operator`，`Viewer` 返回 403）、带活跃任务/待搬离防护、走 `WcsEngine` 单循环命令队列并写入 `OperationLogs` 审计与 `ManualAdjust` 库存流水；前端设备管理页支持三类设备二次确认「恢复默认」，监控大屏支持编辑选中库位信息/状态与选中输送线站台状态（`v-if="isOperatorOrAbove"`）。
 后续方向：按需推送 `main` 触发 GitHub Actions CI 实测 MySQL 8 集成测试与 Docker 镜像构建；或推进演进路线（独立 Worker + Redis Stream、多设备并行调度、Three.js 3D 可视化、真实 PLC 驱动插件）。
 
 **进度、延后技术债与关键裁决见 `WcsDemoSolution/docs/progress.md`（每个阶段收尾时更新）。**

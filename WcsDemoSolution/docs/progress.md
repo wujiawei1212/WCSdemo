@@ -17,16 +17,17 @@
 | 7 | 前端业务页面 + 监控大屏 + 设备管理（移库单、清障时间线、载货/轿厢） | ✅ 完成（2026年11月30日，main `a0708cc`，前端 130 + 后端 443 = 573 全绿） |
 | 8 | 测试补齐 + Docker Compose + CI + README | ✅ 完成（2026年12月01日，main `c9d3e51`，离线 590 全绿 + 4 MySQL 集成测试 = 594） |
 | 9 | 实测反馈修复与建模交互增强（第 1 层边界输送线出入口与提升机解耦、自动/手动搬离确认、醒目出库接货引导、单层多充电桩、画布拖拽平移） | ✅ 完成（2026年12月02日，main `df74ae0`，离线 712 全绿 + 4 MySQL 集成测试 = 716） |
+| 10 | 人工介入恢复、提升机防坠机与三类任务异步节拍、冲突改道根治与建模器 JSON 导入导出（零数据库迁移） | ✅ 完成（2026年12月02日，main `3cc521f`，离线 783 全绿 + 4 MySQL 集成测试 = 787） |
 
 ## 当前状态（2026年12月02日）
 
-- 分支：`main`（阶段 9 已合并，`df74ae0`）
-- **阶段 9 已完成**（2026年12月02日，后端 `dotnet build` 0 警告 0 错误、556 通过 + 4 个真实 MySQL 集成测试离线跳过 + 0 失败；前端 `typecheck`/`lint`/`build` 0 错误、30 文件 156 个 Vitest 用例全绿；离线 **712 个用例全绿**，含 CI MySQL 共 **716 个用例**），交付要点：
-  - **画布与仓库地图拖拽平移（阶段 9.1）**：`geometry.ts` 新增 `zoomViewportAroundPoint` 与 4px 拖拽阈值；`renderer.ts` 解耦监控模式设备 `mousedown` 冒泡并支持 `shouldSuppressClick`；`WarehouseCanvas.vue` 与 `ModelerToolbar.vue` 支持左键拖拽平移、`pan` 抓手工具、`Space + 拖拽`、window 级捕获、O(1) `setViewport` 平滑刷新与光标/中心锚点缩放。
-  - **领域模型、单次 EF 迁移与模拟器升级（阶段 9.2）**：Domain 新增 `GridCellKind.Conveyor`、`InboundOrder.SourceConveyorId`、`OutboundOrderLine.TargetConveyorId`、`SimulationSetting.AutoConfirmOutboundPickup`（默认 `true`，EF 配置 `.HasDefaultValue(true).ValueGeneratedNever()`）、`TransferTaskStatus.WaitingPickup` / `TaskEventType.WaitingPickup` 及 `MarkWaitingPickup()` / `ConfirmPickup()`；单次迁移 `20261201133944_AddConveyorPortsAndMultiChargingStations` 将 `ChargingStations` 唯一索引改为 `(LayoutVersionId, Layer, Row, Column)` 并补齐 Up/Down 脚本与零漂移校验；设备模拟器新增 `GridCellType.Conveyor`（强制第 1 层边界 + 双向一对一 + 跨层可达性 BFS）、`ConveyorSimulator`/`ShuttleSimulator`/`SimulationWorld` 载货交接生命周期（`IsLoaded` 经 `OnTick` 推送保持端口隔离）及更新 `layout.json` 分离 `CONVEYOR-01` 与 `LIFT-01`。
-  - **WMS / WCS / WebApi 全链路重构（阶段 9.3）**：`WmsLayoutValidator` 强制输送线仅限第 1 层边界与单层多充电桩（`>= 1`，默认编码 `CHG-L{layer}-R{row}-C{col}`）；`ReachabilityService` 支持同层输送线直达（含无提升机单层仓）及跨层同井道 `(Row, Column)` 配对双段清障；新增 `IConveyorAllocationStrategy` / `DefaultConveyorAllocationStrategy` 自动均衡分配出库输送线；`InboundService` 支持并校验绑定 `SourceConveyorId`、`OutboundService` 逐行自动分配 `TargetConveyorId`；`WcsGridTopology` / `SpaceReservationManager` / `BatteryChargeScheduler` 升级为 `ChargingStation(layer,row,col)` 精确预约、`ConveyorPort(deviceId)` 独占锁与多桩防同轮撞桩调度；`TransferTaskOrchestrator` 与 `WcsEngine` 彻底解耦输送线与提升机、落地自动/手动确认搬离分支（手动模式立即释放穿梭车空闲、保留 `ConveyorPort` 锁且跨输送线瞬断与重启恢复）并新增 `POST /api/v1/tasks/{id}/confirm-pickup` 与 `/api/v1/devices/{deviceId}/confirm-pickup`。
-  - **前端建模器、醒目出库引导与监控大屏适配（阶段 9.4）**：建模器新增 `Conveyor` 格与设备双向联动及非第 1 层防呆禁用，`resizeLayoutDraft` 保留同层多充电桩；入库单新建弹窗支持选择绑定输送线（单条默认选中）；出库单提供主表高对比接货口列、开始拣货 8 秒强提示通知与详情顶栏高亮横幅；`SimulationSettingsDialog` 新增自动/手动搬离确认开关；`LiveMonitorView` / `TasksView` / `DevicesView` 支持输送线载货/待搬离画布渲染、置顶待搬离提醒卡片、一键确认搬离及精确多桩预约高亮。
-  - **测试统计**：后端 Contracts 30 + Domain 156 + Infrastructure 45（+4 MySQL 集成）+ Wms 102 + Wcs 63（含 10 真实 TCP E2E）+ WebApi 37 + DeviceSimulator 123 = **556 通过 / 560 总计**；前端 Vitest 30 文件 = **156 通过**；总计 **712 离线全绿 / 716 全量用例**，0 失败。
+- 分支：`main`（阶段 10 已合并，`3cc521f`）
+- **阶段 10 已完成**（2026年12月02日，后端 `dotnet build` 0 警告 0 错误、606 通过 + 4 个真实 MySQL 集成测试离线跳过 + 0 失败；前端 `typecheck`/`lint`/`build` 0 错误、31 文件 177 个 Vitest 用例全绿；离线 **783 个用例全绿**，含 CI MySQL 共 **787 个用例**），交付要点：
+  - **仓库建模器 JSON 导入导出（阶段 10.1）**：新增 `layoutPortability.ts`（`wcs-demo-layout` v1 无损导出与 4 种格式兼容解析、严格维度/坐标/联通性校验、`Map` 防原型链穿透）与 `useLayoutStore().importDraft()`（支持 `Ctrl+Z` 撤销）；`ModelerToolbar.vue` / `LayoutModelerView.vue` 新增导出（全角色）与导入（仅 `Admin`，5 MB 上限，支持重复选同名文件）。
+  - **穿梭车冲突改道与空间预约根治（阶段 10.2）**：`SpaceReservationManager` 新增 `RegisterPhysicalCell` 自动清理同车旧物理格、`GetPhysicalCellsByOthers`、`ReleaseChargingStationsExcept`、`ReleaseHoistAll`、`AdvanceMoveWindow(..., clearDirection)`；`RoutePlanner` 新增 `avoidGoalIfDynamicBlocked`；`WcsEngine` 根治 7 处预约与计时器缺陷（等待立即释放未用窗口、`RecordWaitingAsync` 换键不重置 60s 计时器、原路快检 + 目标格物理被占保护 + Tier 1/Tier 2 两级避障改道、`NeedAcquire` 井道争用回滚与延迟 `ClearWaiting`、相邻充电桩切桩释放）。
+  - **提升机防坠机、三类任务异步节拍与同层排除（阶段 10.3）**：`ShuttleSimulator` 拒绝普通 `MoveTo`/`Fetch`/`Store` 进出 `HoistAccess`（`HOIST_ACCESS_FORBIDDEN`），`EnterHoist`/`ExitHoist` 升级为外侧非 `HoistAccess` 邻格 1 格进出，`LiftSimulator` 新增 `HasCargo`（`IsLoaded = HasCargo`）与 `SHUTTLE_BUSY_IN_HOIST` 互锁；WMS / 模拟器 / Web 三端采用 `(coord, canExitHorizontally)` 跨层可达性 BFS 排除同层借道 `HoistAccess` 并校验每个井道口至少联通 1 个外侧格；WCS 新增 `LiftTaskKind`（`EmptyMove` / `CarryShuttle` / 预留 `CarryCargo`）、`HoistTaskPolicy`、`TaskExecutionContext.InFlightSteps` 多在途并发模型与 5 态 `HoistTransferStage`（穿梭车趋近外侧格与提升机 `EmptyMove` 空箱呼梯真正并行，支持外侧格被占切换同梯外侧格/重选备用提升机、出梯备选格目标可达性校验及双等待不乒乓刷库）。
+  - **人工介入恢复闭环（阶段 10.4）**：`Contracts` 与 `DeviceSimulator` 新增 `ResetDevice` / `SetConveyorState`（`LiftSimulator.ResetToDefault()` 经 `SimulationWorld.UnbindByHoist` + `ShuttleSimulator.ForceDetachFromHoist` + `_dirtyStatus/OnTick` 保持一机一端口隔离）；`Domain`/`WMS` 新增 `Location.SetStatusManually`、`Container.UpdateInfoManually`/`ClearFromLocationManually`、`InventoryTransactionType.ManualAdjust` 与 `LocationService.UpdateManuallyAsync`（活跃任务与暂存容器防护）；`WCS` 在 `WcsEngine` 单循环新增 `_resetDeviceQueue` 与 `_conveyorStateQueue`（提升机复位解绑已连接穿梭车置 `HasReported = false` 防止异步 TCP 竞态）；`WebApi` 新增 3 个 `[Authorize(Policy = AuthPolicies.OperatorOrAbove)]` 接口并落 `OperationLogs` 审计；前端 `DevicesView.vue` 与 `LiveMonitorView.vue` 落地三类设备二次确认「恢复默认」与选中库位/输送线站台编辑弹窗（`v-if="isOperatorOrAbove"`、数量 `:precision="0"`）。
+  - **测试统计**：后端 Contracts 32 + Domain 156 + Infrastructure 45（+4 MySQL 集成）+ Wms 109 + Wcs 90（含真实 TCP E2E）+ WebApi 38 + DeviceSimulator 136 = **606 通过 / 610 总计**；前端 Vitest 31 文件 = **177 通过**；总计 **783 离线全绿 / 787 全量用例**，0 失败。
 - **下一步**：可推送 `main` 触发 GitHub Actions CI 实测 MySQL 8 集成测试与 Docker 镜像构建，或按演进方向继续扩展。
 - 阶段 2 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-24-wcs-wms-phase-2-device-simulator.md`
 - 阶段 2.5 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-25-wcs-wms-phase-2-5-simulator-extension.md`（已完成）
@@ -37,6 +38,7 @@
 - 阶段 7 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-30-wcs-wms-phase-7-frontend-business-monitor-devices.md`（已完成）
 - 阶段 8 计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-01-wcs-wms-phase-8-testing-docker-ci-readme.md`（已完成）
 - 阶段 9 计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-01-wcs-wms-phase-9-conveyor-ports-multi-charger-canvas-pan.md`（已完成）
+- 阶段 10 计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-02-wcs-wms-phase-10-recovery-hoist-reroute-portability.md`（已完成）
 
 ## 待办 / 已延后的技术债（演进备忘）
 
@@ -163,6 +165,13 @@
 3. **出库自动分配策略与手动/自动搬离确认**：新增 `IConveyorAllocationStrategy`（默认策略按同层优先 → 活跃负载最少 → 同井道 `(Row, Column)` 跨层综合距离最近 → 编号字典序分流）；`SimulationSetting.AutoConfirmOutboundPickup`（默认 `true`，EF 配置 `.HasDefaultValue(true).ValueGeneratedNever()` 防止显式 `false` 插入被数据库默认值覆盖）控制自动/手动模式；手动模式下输送线动作完成后立即释放穿梭车空闲、仅保留 `ConveyorPort` 独占锁并将任务持久化为 `TransferTaskStatus.WaitingPickup`（断线不误清、重启自动恢复锁定），人工确认经 `WcsEngine` 单循环通道安全闭环。
 4. **单层多充电桩与精确坐标预约**：单次迁移 `AddConveyorPortsAndMultiChargingStations` 将 `ChargingStations` 唯一索引由 `(LayoutVersionId, Layer)` 改为 `(LayoutVersionId, Layer, Row, Column)`；校验放宽为每层 `>= 1`，坐标默认编码 `CHG-L{layer}-R{row}-C{col}`；WCS 预约键升级为 `ChargingStation(layer,row,col)`（前端解析器向下兼容 `ChargingStation(layer)`），`BatteryChargeScheduler` 支持同层多桩防同轮撞桩与防撞待命格并发调度。
 5. **画布平移与出库醒目接货引导**：建模器与监控大屏共用 `WarehouseCanvas.vue` 实现 4px 阈值左键拖拽平移、`pan` 工具、`Space + 拖拽`、O(1) `setViewport` 刷新与光标/中心锚点缩放；出库单页与监控大屏提供高对比接货口标签、开始拣货 8 秒强提醒、详情顶栏高亮横幅与置顶待搬离提醒卡片。
+
+## 关键裁决记录（阶段 10）
+
+1. **建模器 JSON 导入导出与权限隔离**：导出采用 `wcs-demo-layout` v1 信封（全登录角色可用），导入仅限 `Admin`（5 MB 上限、支持 `Ctrl+Z` 撤销），兼容 v1 信封 / `LayoutDraftDto` / `ApiResponse` / 模拟器 `layout.json` 四种格式，联通方向白名单采用 `Map` 杜绝原型链键名穿透。
+2. **空间预约零幽灵格与稳定等待计时**：`RegisterPhysicalCell` 在锁内原子清除同车残留旧 `Physical` 格且在已拥有时保留 `Direction`/`TaskId`；冲突等待前必须 `ReleaseUnusedWindow`；`RecordWaitingAsync` 变更冲突键时不重置 `ResourceWaitSince`，并采用两级避障改道（全量占用 → 物理占位）+ 原路畅通快检 + 目标格物理被占保护。
+3. **提升机防坠机与三类任务异步节拍**：模拟器与 WCS 双层禁止普通 `MoveTo`/`Fetch`/`Store` 进出或借道 `HoistAccess`，`EnterHoist`/`ExitHoist` 统一为外侧非 `HoistAccess` 邻格 1 格进出；`LiftSimulator.IsLoaded` 语义明确为独立载货 `HasCargo`（零协议破坏）；WCS 以 `InFlightSteps` 支持穿梭车驶向外侧等候格与提升机 `EmptyMove` 空箱升降并行，并在外侧格物理被占或提升机受阻超时后切换同梯外侧格/重选空闲提升机，出梯备选格同步校验到下阶段目标的同层可达性。
+4. **人工介入恢复的权限红线与跨端口异步一致性**：设备复位、输送线站台状态覆写、库位信息/状态手动编辑三大写接口统一强制 `[Authorize(Policy = AuthPolicies.OperatorOrAbove)]`（`Viewer` 返回 403）并写入 `OperationLogs` 审计与 `ManualAdjust` 流水（零 EF 迁移）；提升机复位解绑已连接穿梭车时，模拟器经 `ShuttleSimulator._dirtyStatus + OnTick` 保持一机一端口隔离，WCS 同步置该穿梭车 `HasReported = false` 且不在 `HoistAccess` 登记物理格，直至实报外侧坐标到达后再恢复派单。
 
 ## 新会话启动清单
 

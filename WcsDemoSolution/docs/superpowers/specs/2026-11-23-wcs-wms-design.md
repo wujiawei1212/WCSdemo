@@ -571,3 +571,14 @@ docker compose up -d
 | 库位可达性导致分配受限 | 可达性校验前置、清障兜底、缓冲位不足时明确失败告警 |
 
 **演进方向**（写入 README，不实现）：API 与调度引擎拆分为独立 Worker + Redis Stream；多设备并行调度；3D 可视化（Three.js）；对接真实 PLC 的驱动插件。
+
+---
+
+## 13. 阶段 10 设计修订（2026年12月02日）
+
+1. **仓库建模器 JSON 导入导出**：支持导出 `wcs-demo-layout` v1 信封（全登录角色可用）并兼容导入 v1 信封、草稿/已发布 DTO、`ApiResponse` 包装与模拟器 `layout.json`（仅 `Admin` 可用，导入压入撤销栈支持 `Ctrl+Z`）。
+2. **多车冲突改道与预约加固**：`RegisterPhysicalCell` 自动清理同车旧物理格；等待冲突前立即释放未用前瞻 `Window`；等待周期内冲突键变化不重置 60 秒改道计时器；改道采用两级避障（全量占用 → 物理占位）+ 原路快检 + 目标格物理被占保护。
+3. **提升机防坠机、三类任务异步节拍与同层排除**：
+   - 穿梭车禁止通过普通 `MoveTo`/`Fetch`/`Store` 进入或借道 `HoistAccess`（模拟器返回 `HOIST_ACCESS_FORBIDDEN`，WMS/模拟器/前端三端同层寻路与可达性校验同步排除水平穿行 `HoistAccess`）；跨层必须在外侧非 `HoistAccess` 等候格通过 1 格 `EnterHoist`/`ExitHoist` 进出轿厢。
+   - WCS 统一实现三类提升机任务前置条件（`EmptyMove` 空箱升降、`CarryShuttle` 载车升降、预留 `CarryCargo` 载货升降），`LiftSimulator.IsLoaded` 表达独立载货状态 `HasCargo`；通过 `InFlightSteps` 支持穿梭车前往外侧等候格与提升机空箱呼梯异步并发执行。
+4. **人工介入恢复与权限审计**：协议与模拟器扩展 `ResetDevice` / `SetConveyorState`；后端提供 `POST /api/v1/devices/{deviceId}/reset`、`PUT /api/v1/devices/{deviceId}/conveyor-state`、`PUT /api/v1/locations/{id}`，统一限定 `OperatorOrAbove`（`Admin` / `Operator`），带活跃任务/待搬离防护、写入 `OperationLogs` 审计与 `ManualAdjust` 流水（零数据库迁移）；前端设备管理页与监控大屏提供对应操作入口。
