@@ -232,4 +232,100 @@ public sealed class SpaceReservationAndRoutingTests
             avoidGoalIfDynamicBlocked: true);
         Assert.Null(blockedGoalPath);
     }
+
+    [Fact]
+    public void RoutePlanner_ExcludesHoistAccessByDefault_InSameLayerPathfinding()
+    {
+        var topology = TopologyAndStateStoreTests.CreateSampleTopology();
+        var planner = new RoutePlanner();
+
+        // 在示例拓扑中 (1,1,1) 为 HoistAccess，(1,2,1) -> (1,1,2) 若途经 (1,1,1) 仅 2 步，
+        // 但默认同层寻路必须排除 HoistAccess，绕行 (1,2,1)->(1,2,2)->(1,1,2)
+        var path = planner.FindPath(
+            topology,
+            start: new GridCoord(1, 2, 1),
+            goal: new GridCoord(1, 1, 2),
+            isLoaded: false,
+            blockedCargoCells: new HashSet<GridCoord>(),
+            occupiedChargingStations: new HashSet<GridCoord>());
+
+        Assert.NotNull(path);
+        Assert.DoesNotContain(new GridCoord(1, 1, 1), path);
+        Assert.Contains(new GridCoord(1, 2, 2), path);
+
+        // 终点为 HoistAccess 时，默认同层寻路必须返回 null
+        var toHoist = planner.FindPath(
+            topology,
+            start: new GridCoord(1, 2, 1),
+            goal: new GridCoord(1, 1, 1),
+            isLoaded: false,
+            blockedCargoCells: new HashSet<GridCoord>(),
+            occupiedChargingStations: new HashSet<GridCoord>());
+        Assert.Null(toHoist);
+
+        // 起点自身若已在 HoistAccess 上，允许迈出逃逸至非 HoistAccess 终点
+        var escapePath = planner.FindPath(
+            topology,
+            start: new GridCoord(1, 1, 1),
+            goal: new GridCoord(1, 2, 2),
+            isLoaded: false,
+            blockedCargoCells: new HashSet<GridCoord>(),
+            occupiedChargingStations: new HashSet<GridCoord>());
+        Assert.NotNull(escapePath);
+        Assert.Equal(new GridCoord(1, 1, 1), escapePath[0]);
+        Assert.Equal(new GridCoord(1, 2, 2), escapePath[^1]);
+        Assert.DoesNotContain(new GridCoord(1, 1, 4), escapePath);
+    }
+
+    [Fact]
+    public void HoistTaskPolicy_EnforcesEmptyMove_CarryShuttle_AndCarryCargoPreconditions()
+    {
+        var topology = TopologyAndStateStoreTests.CreateSampleTopology();
+        var time = new TestTimeProvider();
+        var store = new DeviceStateStore(time);
+        store.ResetForLayout(topology);
+        var reservations = new SpaceReservationManager(time);
+
+        // 初始：LIFT-01 空闲无货、SHUTTLE-01 在远处 (1,3,2)
+        store.ApplyStatusReport(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 2), IsLoaded: false));
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(3, 2, 1), 85, IsLoaded: false, InHoist: false));
+
+        // 1. EmptyMove：空闲、无车、无货 -> 允许（无论穿梭车是否在远处）
+        Assert.True(HoistTaskPolicy.CanDispatchLiftMove(LiftTaskKind.EmptyMove, "LIFT-01", "SHUTTLE-01", store, reservations, out var reason1));
+        Assert.Null(reason1);
+
+        // 1a. 提升机 Busy -> 拒绝 EmptyMove
+        store.ApplyStatusReport(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Busy, new Position(1, 1, 2), IsLoaded: false));
+        Assert.False(HoistTaskPolicy.CanDispatchLiftMove(LiftTaskKind.EmptyMove, "LIFT-01", "SHUTTLE-01", store, reservations, out _));
+
+        // 1b. 提升机有货 -> 拒绝 EmptyMove
+        store.ApplyStatusReport(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 2), IsLoaded: true));
+        Assert.False(HoistTaskPolicy.CanDispatchLiftMove(LiftTaskKind.EmptyMove, "LIFT-01", "SHUTTLE-01", store, reservations, out _));
+
+        // 2. CarryCargo（预留）：lift.IsLoaded == true 且无车且 Idle -> 允许
+        Assert.True(HoistTaskPolicy.CanDispatchLiftMove(LiftTaskKind.CarryCargo, "LIFT-01", null, store, reservations, out var reasonCargo));
+        Assert.Null(reasonCargo);
+
+        // 2a. CarryCargo：箱内有车 -> 拒绝
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(1, 1, 2), 85, InHoist: true, HoistId: "LIFT-01"));
+        Assert.False(HoistTaskPolicy.CanDispatchLiftMove(LiftTaskKind.CarryCargo, "LIFT-01", null, store, reservations, out _));
+
+        // 2b. CarryCargo：无货 -> 拒绝
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(3, 2, 1), 85, InHoist: false));
+        store.ApplyStatusReport(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 2), IsLoaded: false));
+        Assert.False(HoistTaskPolicy.CanDispatchLiftMove(LiftTaskKind.CarryCargo, "LIFT-01", null, store, reservations, out _));
+
+        // 3. CarryShuttle：穿梭车不在轿厢 -> 拒绝
+        Assert.False(HoistTaskPolicy.CanDispatchLiftMove(LiftTaskKind.CarryShuttle, "LIFT-01", "SHUTTLE-01", store, reservations, out _));
+
+        // 3a. 穿梭车在轿厢但 Busy -> 拒绝
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Busy, new Position(1, 1, 2), 85, InHoist: true, HoistId: "LIFT-01"));
+        Assert.False(HoistTaskPolicy.CanDispatchLiftMove(LiftTaskKind.CarryShuttle, "LIFT-01", "SHUTTLE-01", store, reservations, out _));
+
+        // 3b. 穿梭车在轿厢且 Idle、提升机 Idle -> 允许；同时 EmptyMove 应拒绝
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(1, 1, 2), 85, InHoist: true, HoistId: "LIFT-01"));
+        Assert.True(HoistTaskPolicy.CanDispatchLiftMove(LiftTaskKind.CarryShuttle, "LIFT-01", "SHUTTLE-01", store, reservations, out var reasonShuttle));
+        Assert.Null(reasonShuttle);
+        Assert.False(HoistTaskPolicy.CanDispatchLiftMove(LiftTaskKind.EmptyMove, "LIFT-01", "SHUTTLE-01", store, reservations, out _));
+    }
 }

@@ -15,7 +15,8 @@ public sealed class RoutePlanner
         IReadOnlySet<GridCoord>? dynamicAvoidCells = null,
         bool preferConflictFree = true,
         bool allowFallbackOnDynamicBlock = true,
-        bool avoidGoalIfDynamicBlocked = false)
+        bool avoidGoalIfDynamicBlocked = false,
+        bool allowHoistAccess = false)
     {
         ArgumentNullException.ThrowIfNull(topology);
         ArgumentNullException.ThrowIfNull(blockedCargoCells);
@@ -37,7 +38,8 @@ public sealed class RoutePlanner
                 blockedCargoCells,
                 occupiedChargingStations,
                 dynamicAvoidCells,
-                avoidGoalIfDynamicBlocked);
+                avoidGoalIfDynamicBlocked,
+                allowHoistAccess);
             if (conflictFree is not null || !allowFallbackOnDynamicBlock)
                 return conflictFree;
         }
@@ -50,7 +52,8 @@ public sealed class RoutePlanner
             blockedCargoCells,
             occupiedChargingStations,
             dynamicAvoidCells: null,
-            avoidGoalIfDynamicBlocked: false);
+            avoidGoalIfDynamicBlocked: false,
+            allowHoistAccess);
     }
 
     private static IReadOnlyList<GridCoord>? RunBfs(
@@ -61,7 +64,8 @@ public sealed class RoutePlanner
         IReadOnlySet<GridCoord> blockedCargoCells,
         IReadOnlySet<GridCoord> occupiedChargingStations,
         IReadOnlySet<GridCoord>? dynamicAvoidCells,
-        bool avoidGoalIfDynamicBlocked)
+        bool avoidGoalIfDynamicBlocked,
+        bool allowHoistAccess)
     {
         var queue = new Queue<GridCoord>();
         var visited = new HashSet<GridCoord> { start };
@@ -74,6 +78,10 @@ public sealed class RoutePlanner
             foreach (var next in topology.GetNeighbors(current))
             {
                 if (visited.Contains(next))
+                    continue;
+
+                // 默认同层寻路禁止经过或进入提升机井道格（起点自身若是井道格允许迈出逃逸）
+                if (!allowHoistAccess && topology.IsHoistAccess(next))
                     continue;
 
                 if (next != goal)

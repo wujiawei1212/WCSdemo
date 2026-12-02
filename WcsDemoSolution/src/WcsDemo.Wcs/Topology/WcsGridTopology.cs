@@ -314,6 +314,25 @@ public sealed partial class WcsGridTopology
     public GridCoord? GetHoistAccess(string hoistId, int layer) =>
         _hoistAccessByHoistLayer.TryGetValue((hoistId, layer), out var coord) ? coord : null;
 
+    /// <summary>判断指定网格坐标是否为提升机井道格。</summary>
+    public bool IsHoistAccess(GridCoord coord) =>
+        _cells.TryGetValue(coord, out var cell) && cell.Kind == GridCellKind.HoistAccess;
+
+    /// <summary>返回指定提升机在指定层与井道格双向联通的全部非井道外侧等候/出梯格（按行列稳定排序）。</summary>
+    public IReadOnlyList<GridCoord> GetHoistWaitingCells(string hoistId, int layer)
+    {
+        var access = GetHoistAccess(hoistId, layer);
+        if (!access.HasValue)
+            return [];
+
+        var accessCoord = access.Value;
+        return GetNeighbors(accessCoord)
+            .Where(n => !IsHoistAccess(n) && GetNeighbors(n).Contains(accessCoord))
+            .OrderBy(n => n.Row)
+            .ThenBy(n => n.Column)
+            .ToArray();
+    }
+
     public bool TryGetHoistIdAt(GridCoord coord, out string hoistId) =>
         _coordToHoistId.TryGetValue(coord, out hoistId!);
 

@@ -98,7 +98,7 @@ public sealed class TransferTaskOrchestrator
             {
                 var hoist = _hoistScheduler.SelectBestHoist(
                     topology, shuttle.DeviceId, shuttleCoord, shuttleCoord.Layer, taskAnchor.Layer,
-                    isLoaded: false, blockedCargoCells);
+                    isLoaded: false, blockedCargoCells, targetCoord: taskAnchor);
                 if (hoist is null)
                     continue;
                 distanceScore = 100 + hoist.Score;
@@ -178,14 +178,22 @@ public sealed class TransferTaskOrchestrator
         var stages = new List<ExecutionStage>();
         var currentCoord = state.Position.Value;
 
-        // 若重启时车仍在提升机轿厢内，先出轿厢到所在层井道口
+        // 若重启时车仍在提升机轿厢内，先 1 格出轿厢到所在层外侧非井道格
         if (state.InHoist && !string.IsNullOrWhiteSpace(state.HoistId))
         {
-            var exitAccess = topology.GetHoistAccess(state.HoistId, currentCoord.Layer);
-            if (!exitAccess.HasValue)
+            var waitingCells = topology.GetHoistWaitingCells(state.HoistId, currentCoord.Layer);
+            if (waitingCells.Count == 0)
                 return null;
-            stages.Add(new ShuttleExitHoistStage(shuttleId, state.HoistId, exitAccess.Value));
-            currentCoord = exitAccess.Value;
+
+            var occupiedStations = _reservations.GetOccupiedChargingStationCoords(shuttleId);
+            var exitCoord = waitingCells
+                .Cast<GridCoord?>()
+                .FirstOrDefault(c => (!state.IsLoaded || !blockedCargoCells.Contains(c!.Value))
+                    && !occupiedStations.Contains(c!.Value))
+                ?? waitingCells[0];
+
+            stages.Add(new ShuttleExitHoistStage(shuttleId, state.HoistId, exitCoord));
+            currentCoord = exitCoord;
         }
 
         switch (task.Type)
@@ -450,17 +458,23 @@ public sealed class TransferTaskOrchestrator
         }
 
         var hoist = _hoistScheduler.SelectBestHoist(
-            topology, shuttleId, from, from.Layer, to.Layer, isLoaded, blockedCargoCells);
+            topology, shuttleId, from, from.Layer, to.Layer, isLoaded, blockedCargoCells, targetCoord: to);
         if (hoist is null)
             return null;
 
-        if (from != hoist.SourceAccess)
-            stages.Add(new ShuttleMoveStage(shuttleId, hoist.SourceAccess, isLoaded));
-
+        // 跨层直接进入 HoistTransferStage：在 ApproachingAndCallingLift 中异步并发推进穿梭车到外侧等候格与提升机空箱呼梯
         stages.Add(new HoistTransferStage(
-            shuttleId, hoist.HoistId, from.Layer, to.Layer, hoist.SourceAccess, hoist.TargetAccess));
+            shuttleId,
+            hoist.HoistId,
+            from.Layer,
+            to.Layer,
+            hoist.SourceAccess,
+            hoist.SourceWaitingCoord,
+            hoist.TargetAccess,
+            hoist.TargetExitCoord,
+            isLoaded));
 
-        if (hoist.TargetAccess != to)
+        if (hoist.TargetExitCoord != to)
             stages.Add(new ShuttleMoveStage(shuttleId, to, isLoaded));
 
         return stages;

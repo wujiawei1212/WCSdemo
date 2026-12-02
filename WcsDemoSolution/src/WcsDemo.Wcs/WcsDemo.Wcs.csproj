@@ -12,6 +12,10 @@
     <ProjectReference Include="..\WcsDemo.Contracts\WcsDemo.Contracts.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="WcsDemo.Wcs.Tests" />
+  </ItemGroup>
+
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>

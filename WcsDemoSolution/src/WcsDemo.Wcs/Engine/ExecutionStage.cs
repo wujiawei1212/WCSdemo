@@ -1,4 +1,5 @@
 using WcsDemo.Domain.Wcs;
+using WcsDemo.Wcs.Routing;
 using WcsDemo.Wcs.Topology;
 
 namespace WcsDemo.Wcs.Engine;
@@ -14,12 +15,14 @@ public sealed record ConveyorTransferStage(
     GridCoord? VisualCoord,
     bool IsInbound = true) : ExecutionStage;
 
-/// <summary>提升机空载或独立移动至目标层阶段。</summary>
+/// <summary>提升机空箱、载车或独立载货（预留）移动至目标层阶段。</summary>
 public sealed record LiftMoveStage(
     string HoistId,
     int TargetLayer,
     GridCoord TargetAccessCoord,
-    string? AllowedShuttleAtTargetAccess) : ExecutionStage;
+    string? AllowedShuttleAtTargetAccess,
+    LiftTaskKind Kind = LiftTaskKind.EmptyMove,
+    string? ExpectedShuttleId = null) : ExecutionStage;
 
 /// <summary>穿梭车同层路径移动阶段。</summary>
 public sealed record ShuttleMoveStage(
@@ -35,31 +38,50 @@ public sealed record ShuttleForkStage(
     bool TargetIsBuffer,
     string? ConveyorId = null) : ExecutionStage;
 
-/// <summary>穿梭车乘提升机跨层阶段：进轿厢 → 提升机移动 → 出轿厢至目标层井道口。</summary>
+/// <summary>穿梭车乘提升机跨层阶段：外侧等候与异步呼梯 → 1 格进轿厢 → 载车升降 → 1 格出轿厢至目标层外侧格。</summary>
 public sealed record HoistTransferStage(
     string ShuttleId,
     string HoistId,
     int SourceLayer,
     int TargetLayer,
     GridCoord SourceAccess,
-    GridCoord TargetAccess) : ExecutionStage;
+    GridCoord SourceWaitingCoord,
+    GridCoord TargetAccess,
+    GridCoord TargetExitCoord,
+    bool IsLoaded) : ExecutionStage;
 
-/// <summary>WCS 重启恢复用：穿梭车当前仍在轿厢内时先驶出至所在层井道口。</summary>
+/// <summary>WCS 重启恢复用：穿梭车当前仍在轿厢内时先 1 格驶出至所在层外侧非井道格。</summary>
 public sealed record ShuttleExitHoistStage(
     string ShuttleId,
     string HoistId,
-    GridCoord ExitAccessCoord) : ExecutionStage;
+    GridCoord ExitCoord) : ExecutionStage;
 
-/// <summary>穿梭车乘提升机跨层子状态机。</summary>
+/// <summary>穿梭车乘提升机跨层 5 态子状态机。</summary>
 public enum HoistTransferSubState
 {
-    NeedAcquire,
-    CallingLiftToSource,
+    /// <summary>异步并发阶段：穿梭车靠近源层外侧等候格，同时提升机空箱升降到源层。</summary>
+    ApproachingAndCallingLift,
+
+    /// <summary>双到位后锁定轿厢并下发 1 格进梯指令。</summary>
     EnteringHoist,
+
+    /// <summary>穿梭车已入梯且空闲，锁定井道、目标层井道口及可用外侧出梯格。</summary>
     WaitingLiftAcquire,
+
+    /// <summary>提升机载车升降至目标层。</summary>
     MovingLift,
+
+    /// <summary>提升机到达并空闲后，穿梭车 1 格驶出至目标层外侧格。</summary>
     ExitingHoist,
 }
+
+/// <summary>单个在途设备指令步骤跟踪记录。</summary>
+public sealed record InFlightStep(
+    long StepId,
+    string DeviceId,
+    string CorrelationId,
+    string Command,
+    DateTimeOffset DispatchedAt);
 
 /// <summary>内存中的分段移动会话（对应设计 5.8.3）。</summary>
 public sealed class MoveSession
@@ -126,13 +148,31 @@ public sealed class TaskExecutionContext
 
     public HoistTransferSubState HoistSubState { get; set; }
 
-    public long? InFlightStepId { get; set; }
+    /// <summary>当前任务在途步骤集合（按 CorrelationId 索引，支持同一任务同时驱动穿梭车与提升机）。</summary>
+    public Dictionary<string, InFlightStep> InFlightSteps { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-    public string? InFlightDeviceId { get; set; }
+    public bool HasAnyInFlight => InFlightSteps.Count > 0;
 
-    public string? InFlightCorrelationId { get; set; }
+    public bool HasInFlightForDevice(string deviceId) =>
+        InFlightSteps.Values.Any(s => string.Equals(s.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
 
-    public DateTimeOffset? InFlightDispatchedAt { get; set; }
+    public bool TryGetInFlightByCorrelation(string correlationId, out InFlightStep step) =>
+        InFlightSteps.TryGetValue(correlationId, out step!);
+
+    public void AddInFlight(InFlightStep step) =>
+        InFlightSteps[step.CorrelationId] = step;
+
+    public bool RemoveInFlight(string correlationId, out InFlightStep? removed)
+    {
+        if (InFlightSteps.Remove(correlationId, out var step))
+        {
+            removed = step;
+            return true;
+        }
+
+        removed = null;
+        return false;
+    }
 
     public int NextSegmentIndex { get; set; }
 

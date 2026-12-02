@@ -189,7 +189,64 @@ public sealed class SpaceReservationManager
         }
     }
 
-    /// <summary>提升机换层原子预留：轿厢 + 目标层井道口 + 目标层井道口物理格。</summary>
+    /// <summary>尝试为穿梭车独占锁定提升机轿厢（用于进梯前防他车争抢）。</summary>
+    public bool TryAcquireHoistCabin(
+        string shuttleId,
+        long taskId,
+        string hoistId,
+        out string? conflictResourceKey)
+    {
+        conflictResourceKey = null;
+        var cabinKey = ReservationResourceKey.HoistCabin(hoistId);
+        var now = _timeProvider.GetUtcNow();
+
+        lock (_gate)
+        {
+            if (IsOccupiedByOther(cabinKey, shuttleId))
+            {
+                conflictResourceKey = cabinKey.ToKeyString();
+                return false;
+            }
+
+            _reservations[cabinKey] = new ReservationEntry(
+                cabinKey, shuttleId, taskId, ReservationKind.Exclusive, StepDirection.None, now);
+            return true;
+        }
+    }
+
+    /// <summary>释放由指定穿梭车持有的提升机轿厢独占锁。</summary>
+    public void ReleaseHoistCabin(string shuttleId, string hoistId)
+    {
+        var cabinKey = ReservationResourceKey.HoistCabin(hoistId);
+        lock (_gate)
+        {
+            if (_reservations.TryGetValue(cabinKey, out var entry)
+                && string.Equals(entry.DeviceId, shuttleId, StringComparison.OrdinalIgnoreCase))
+            {
+                _reservations.Remove(cabinKey);
+            }
+        }
+    }
+
+    /// <summary>释放指定穿梭车持有的全部轿厢独占锁（用于车已实报不在轿厢内时清理残留锁）。</summary>
+    public void ReleaseHoistCabinsForShuttle(string shuttleId)
+    {
+        if (string.IsNullOrWhiteSpace(shuttleId))
+            return;
+
+        lock (_gate)
+        {
+            var keys = _reservations
+                .Where(kv => kv.Key.Type == ReservationResourceType.HoistCabin
+                    && string.Equals(kv.Value.DeviceId, shuttleId, StringComparison.OrdinalIgnoreCase))
+                .Select(kv => kv.Key)
+                .ToList();
+            foreach (var key in keys)
+                _reservations.Remove(key);
+        }
+    }
+
+    /// <summary>提升机换层原子预留：轿厢 + 目标层井道口 + 目标层外侧出梯格。</summary>
     public bool TryAcquireHoistTransfer(
         string shuttleId,
         long taskId,
