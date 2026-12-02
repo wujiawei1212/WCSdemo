@@ -1,13 +1,14 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { nextTick } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessage } from 'element-plus'
 import LayoutModelerView from '@/views/LayoutModelerView.vue'
 import WarehouseCanvas from '@/components/warehouse-canvas/WarehouseCanvas.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useLayoutStore } from '@/stores/layout'
 import { createStarterLayout } from '@/utils/layoutTemplates'
+import { buildLayoutExportPayload } from '@/utils/layoutPortability'
 import * as layoutsApi from '@/api/layouts'
 
 const realtimeHandlers = new Map<string, Set<(payload: unknown) => void>>()
@@ -24,13 +25,17 @@ const onMock = vi.fn((event: string, handler: (payload: unknown) => void) => {
   }
 })
 
-vi.mock('@/api/layouts', () => ({
-  getCurrentLayoutApi: vi.fn(),
-  listLayoutVersionsApi: vi.fn(),
-  getLayoutVersionApi: vi.fn(),
-  publishLayoutApi: vi.fn(),
-  rollbackLayoutApi: vi.fn(),
-}))
+vi.mock('@/api/layouts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/layouts')>()
+  return {
+    ...actual,
+    getCurrentLayoutApi: vi.fn(),
+    listLayoutVersionsApi: vi.fn(),
+    getLayoutVersionApi: vi.fn(),
+    publishLayoutApi: vi.fn(),
+    rollbackLayoutApi: vi.fn(),
+  }
+})
 
 vi.mock('@/composables/useRealtime', () => ({
   useRealtime: () => ({
@@ -42,6 +47,12 @@ vi.mock('@/composables/useRealtime', () => ({
 }))
 
 describe('LayoutModelerView 仓库建模器页面', () => {
+  const activeSpies: Array<{ mockRestore: () => void }> = []
+  const trackSpy = <T extends { mockRestore: () => void }>(spy: T): T => {
+    activeSpies.push(spy)
+    return spy
+  }
+
   beforeEach(() => {
     setActivePinia(createPinia())
     localStorage.clear()
@@ -58,6 +69,12 @@ describe('LayoutModelerView 仓库建模器页面', () => {
     vi.mocked(layoutsApi.listLayoutVersionsApi).mockResolvedValue([
       { id: 2, versionNumber: 2, publishedAt: '2026-11-30T10:00:00Z' },
     ])
+  })
+
+  afterEach(() => {
+    while (activeSpies.length > 0) {
+      activeSpies.pop()?.mockRestore()
+    }
   })
 
   it('管理员加载当前布局后允许发布并调用 publishLayoutApi', async () => {
@@ -251,5 +268,267 @@ describe('LayoutModelerView 仓库建模器页面', () => {
     ).toBe(true)
     expect(store.getCell(1, conv3!.row, conv3!.column)?.kind).toBe('Conveyor')
     expect(store.validationIssues).toEqual([])
+  })
+
+  it('Admin 点击导出按钮触发 JSON Blob 下载，无校验错弹 success，存在校验问题仍允许导出并弹 warning', async () => {
+    const auth = useAuthStore()
+    auth.setSession({
+      token: 'jwt-admin',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      user: { id: '1', userName: 'admin', displayName: '管理员', isActive: true, roles: ['Admin'] },
+    })
+
+    const successSpy = trackSpy(
+      vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: vi.fn() })),
+    )
+    const warningSpy = trackSpy(
+      vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({ close: vi.fn() })),
+    )
+
+    const createdBlobs: Blob[] = []
+    const origCreateObjectUrl = URL.createObjectURL
+    const origRevokeObjectUrl = URL.revokeObjectURL
+    const createObjectUrlSpy = vi.fn((obj: Blob | MediaSource) => {
+      createdBlobs.push(obj as Blob)
+      return 'blob:layout-export-url'
+    })
+    const revokeObjectUrlSpy = vi.fn()
+    URL.createObjectURL = createObjectUrlSpy
+    URL.revokeObjectURL = revokeObjectUrlSpy
+    trackSpy({
+      mockRestore: () => {
+        URL.createObjectURL = origCreateObjectUrl
+        URL.revokeObjectURL = origRevokeObjectUrl
+      },
+    })
+
+    let lastDownloadName = ''
+    let anchorClickCount = 0
+    const origCreateElement = document.createElement.bind(document)
+    trackSpy(
+      vi.spyOn(document, 'createElement').mockImplementation(((
+        tagName: string,
+        options?: ElementCreationOptions,
+      ) => {
+        const el = origCreateElement(tagName, options)
+        if (tagName.toLowerCase() === 'a') {
+          vi.spyOn(el as HTMLAnchorElement, 'click').mockImplementation(() => {
+            anchorClickCount += 1
+            lastDownloadName = (el as HTMLAnchorElement).download
+          })
+        }
+        return el
+      }) as typeof document.createElement),
+    )
+
+    const wrapper = mount(LayoutModelerView, {
+      global: { plugins: [ElementPlus] },
+    })
+    await flushPromises()
+
+    const exportBtn = wrapper.get('button[data-testid="export-layout-btn"]')
+    expect(exportBtn.attributes('disabled')).toBeUndefined()
+
+    // 1. 无校验错误：正常下载并弹出 success
+    await exportBtn.trigger('click')
+    await flushPromises()
+
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1)
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:layout-export-url')
+    expect(anchorClickCount).toBe(1)
+    expect(lastDownloadName).toMatch(/\.json$/)
+    expect(createdBlobs[0]?.type).toContain('application/json')
+    expect(successSpy).toHaveBeenCalledTimes(1)
+    expect(warningSpy).not.toHaveBeenCalled()
+
+    // 2. 存在校验错误：仍允许导出并弹出 warning
+    const store = useLayoutStore()
+    store.draft.devices = []
+    await nextTick()
+    expect(store.validationIssues.length).toBeGreaterThan(0)
+
+    await exportBtn.trigger('click')
+    await flushPromises()
+
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(2)
+    expect(revokeObjectUrlSpy).toHaveBeenCalledTimes(2)
+    expect(anchorClickCount).toBe(2)
+    expect(warningSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('Admin 导入合法 JSON 更新草稿并弹成功提示，含拓扑告警弹 warning，非法 JSON 或超大文件弹 error 且不破坏现有草稿', async () => {
+    const auth = useAuthStore()
+    auth.setSession({
+      token: 'jwt-admin',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      user: { id: '1', userName: 'admin', displayName: '管理员', isActive: true, roles: ['Admin'] },
+    })
+
+    const successSpy = trackSpy(
+      vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: vi.fn() })),
+    )
+    const warningSpy = trackSpy(
+      vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({ close: vi.fn() })),
+    )
+    const errorSpy = trackSpy(
+      vi.spyOn(ElMessage, 'error').mockImplementation(() => ({ close: vi.fn() })),
+    )
+
+    const wrapper = mount(LayoutModelerView, {
+      global: { plugins: [ElementPlus] },
+    })
+    await flushPromises()
+
+    const store = useLayoutStore()
+    const importDraftSpy = vi.spyOn(store, 'importDraft')
+    const fileInput = wrapper.get('input[data-testid="import-layout-input"]')
+    const inputEl = fileInput.element as HTMLInputElement
+
+    const dispatchFile = async (file: File) => {
+      Object.defineProperty(inputEl, 'files', {
+        value: [file],
+        configurable: true,
+      })
+      await fileInput.trigger('change')
+      await flushPromises()
+    }
+
+    const createJsonFile = (content: string, name: string, overrideSize?: number) => {
+      const file = new File([content], name, { type: 'application/json' })
+      Object.defineProperty(file, 'text', {
+        value: () => Promise.resolve(content),
+        configurable: true,
+      })
+      if (overrideSize !== undefined) {
+        Object.defineProperty(file, 'size', {
+          value: overrideSize,
+          configurable: true,
+        })
+      }
+      return file
+    }
+
+    // 1. 合法无告警 JSON
+    const validDraft = createStarterLayout({ warehouseName: '导入目标仓' })
+    const validPayload = JSON.stringify(buildLayoutExportPayload(validDraft, 5))
+    await dispatchFile(createJsonFile(validPayload, 'valid.json'))
+
+    expect(importDraftSpy).toHaveBeenCalledTimes(1)
+    expect(store.draft.warehouseName).toBe('导入目标仓')
+    expect(store.validationIssues).toEqual([])
+    expect(successSpy).toHaveBeenCalledTimes(1)
+    expect(successSpy.mock.calls[0]?.[0]).toContain('Ctrl+Z')
+
+    // 2. 合法结构但含业务拓扑告警（移除全部设备）
+    const warnDraft = createStarterLayout({ warehouseName: '待修复仓' })
+    warnDraft.devices = []
+    const warnPayload = JSON.stringify(buildLayoutExportPayload(warnDraft, null))
+    await dispatchFile(createJsonFile(warnPayload, 'warn.json'))
+
+    expect(importDraftSpy).toHaveBeenCalledTimes(2)
+    expect(store.draft.warehouseName).toBe('待修复仓')
+    expect(store.validationIssues.length).toBeGreaterThan(0)
+    expect(warningSpy).toHaveBeenCalledTimes(1)
+    expect(warningSpy.mock.calls[0]?.[0]).toContain('待修复问题')
+
+    // 3. 非法 JSON：弹 error 且不破坏现有草稿
+    const draftBeforeError = store.draft.warehouseName
+    await dispatchFile(createJsonFile('{ invalid json', 'broken.json'))
+
+    expect(errorSpy).toHaveBeenCalledTimes(1)
+    expect(store.draft.warehouseName).toBe(draftBeforeError)
+    expect(importDraftSpy).toHaveBeenCalledTimes(2)
+
+    // 4. 超大文件（> 5MB）：弹 error 且不破坏现有草稿
+    await dispatchFile(createJsonFile('{}', 'huge.json', 5 * 1024 * 1024 + 1))
+
+    expect(errorSpy).toHaveBeenCalledTimes(2)
+    expect(errorSpy.mock.calls[1]?.[0]).toContain('5 MB')
+    expect(store.draft.warehouseName).toBe(draftBeforeError)
+    expect(importDraftSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('重复选择同一文件时清空 input.value 以支持再次触发导入', async () => {
+    const auth = useAuthStore()
+    auth.setSession({
+      token: 'jwt-admin',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      user: { id: '1', userName: 'admin', displayName: '管理员', isActive: true, roles: ['Admin'] },
+    })
+
+    trackSpy(vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: vi.fn() })))
+
+    const wrapper = mount(LayoutModelerView, {
+      global: { plugins: [ElementPlus] },
+    })
+    await flushPromises()
+
+    const store = useLayoutStore()
+    const importDraftSpy = vi.spyOn(store, 'importDraft')
+    const fileInput = wrapper.get('input[data-testid="import-layout-input"]')
+    const inputEl = fileInput.element as HTMLInputElement
+
+    const assignedValues: string[] = []
+    let currentValue = 'C:\\fakepath\\same-layout.json'
+    Object.defineProperty(inputEl, 'value', {
+      get: () => currentValue,
+      set: (val: string) => {
+        currentValue = val
+        assignedValues.push(val)
+      },
+      configurable: true,
+    })
+
+    const draftJson = JSON.stringify(buildLayoutExportPayload(createStarterLayout({ warehouseName: '重复导入仓' }), 1))
+    const sameFile = new File([draftJson], 'same-layout.json', { type: 'application/json' })
+    Object.defineProperty(sameFile, 'text', {
+      value: () => Promise.resolve(draftJson),
+      configurable: true,
+    })
+
+    Object.defineProperty(inputEl, 'files', {
+      value: [sameFile],
+      configurable: true,
+    })
+
+    await fileInput.trigger('change')
+    await flushPromises()
+
+    expect(inputEl.value).toBe('')
+    expect(assignedValues).toContain('')
+    expect(importDraftSpy).toHaveBeenCalledTimes(1)
+
+    // 模拟用户再次选择同名文件
+    currentValue = 'C:\\fakepath\\same-layout.json'
+    await fileInput.trigger('change')
+    await flushPromises()
+
+    expect(inputEl.value).toBe('')
+    expect(importDraftSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('Viewer 与 Operator 只读角色下允许点击导出按钮但禁用导入按钮', async () => {
+    for (const role of ['Viewer', 'Operator'] as const) {
+      setActivePinia(createPinia())
+      const auth = useAuthStore()
+      auth.setSession({
+        token: `jwt-${role.toLowerCase()}`,
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        user: { id: role, userName: role.toLowerCase(), displayName: role, isActive: true, roles: [role] },
+      })
+
+      const wrapper = mount(LayoutModelerView, {
+        global: { plugins: [ElementPlus] },
+      })
+      await flushPromises()
+
+      const exportBtn = wrapper.get('button[data-testid="export-layout-btn"]')
+      const importBtn = wrapper.get('button[data-testid="import-layout-btn"]')
+
+      expect(exportBtn.attributes('disabled')).toBeUndefined()
+      expect(importBtn.attributes('disabled')).toBeDefined()
+
+      wrapper.unmount()
+    }
   })
 })

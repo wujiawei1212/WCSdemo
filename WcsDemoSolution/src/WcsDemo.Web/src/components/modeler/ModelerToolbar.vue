@@ -12,6 +12,8 @@ const emit = defineEmits<{
   (e: 'open-resize'): void
   (e: 'open-versions'): void
   (e: 'publish'): void
+  (e: 'import-layout'): void
+  (e: 'export-layout'): void
 }>()
 
 const store = useLayoutStore()
@@ -120,6 +122,22 @@ const publishDisabled = computed(
         </el-button>
         <el-button size="small" :disabled="!isAdmin" @click="store.initFromTemplate()">
           重置模板
+        </el-button>
+        <el-button
+          size="small"
+          data-testid="import-layout-btn"
+          :disabled="!isAdmin || store.loading || store.publishing"
+          @click="emit('import-layout')"
+        >
+          导入 JSON
+        </el-button>
+        <el-button
+          size="small"
+          data-testid="export-layout-btn"
+          :disabled="store.loading"
+          @click="emit('export-layout')"
+        >
+          导出 JSON
         </el-button>
         <el-button size="small" @click="emit('open-versions')">
           版本历史

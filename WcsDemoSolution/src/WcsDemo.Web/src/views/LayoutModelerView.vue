@@ -6,6 +6,11 @@ import { useRealtime } from '@/composables/useRealtime'
 import { useLayoutStore } from '@/stores/layout'
 import type { DeviceKind } from '@/types/layout'
 import { findAvailableConveyorBoundaryCoord } from '@/utils/layoutTemplates'
+import {
+  buildLayoutExportPayload,
+  formatLayoutExportFileName,
+  parseImportedLayoutJson,
+} from '@/utils/layoutPortability'
 import type { LayoutValidationIssue } from '@/utils/layoutValidator'
 import WarehouseCanvas from '@/components/warehouse-canvas/WarehouseCanvas.vue'
 import ModelerToolbar from '@/components/modeler/ModelerToolbar.vue'
@@ -24,6 +29,81 @@ const versionsDrawerVisible = ref(false)
 const resizeDialogVisible = ref(false)
 const resizeForm = reactive({ rows: 3, columns: 4, layers: 2 })
 const externalUpdateNotice = ref<string | null>(null)
+const importInputRef = ref<HTMLInputElement | null>(null)
+
+const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024
+
+function stripExtension(fileName: string): string {
+  return fileName.replace(/\.[^.]+$/, '')
+}
+
+function handleExportLayout(): void {
+  const payload = buildLayoutExportPayload(store.draft, store.currentPublishedVersion)
+  const jsonText = JSON.stringify(payload, null, 2)
+  const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+
+  try {
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = formatLayoutExportFileName(
+      store.draft.warehouseName,
+      store.currentPublishedVersion,
+    )
+    document.body.appendChild(anchor)
+    anchor.click()
+    document.body.removeChild(anchor)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+
+  const issueCount = store.validationIssues.length
+  if (issueCount === 0) {
+    ElMessage.success('布局 JSON 导出成功')
+  } else {
+    ElMessage.warning(`布局 JSON 已导出，但当前草稿存在 ${issueCount} 项待修复问题`)
+  }
+}
+
+function triggerImportFile(): void {
+  if (!isAdmin.value) return
+  importInputRef.value?.click()
+}
+
+async function handleImportFileChange(evt: Event): Promise<void> {
+  const input = evt.target as HTMLInputElement | null
+  try {
+    if (!isAdmin.value) return
+    const file = input?.files?.[0]
+    if (!file) return
+
+    if (file.size > MAX_IMPORT_FILE_BYTES) {
+      ElMessage.error('导入文件大小不能超过 5 MB')
+      return
+    }
+
+    const text = await file.text()
+    const result = parseImportedLayoutJson(text, stripExtension(file.name))
+    if (!result.ok) {
+      ElMessage.error(result.error)
+      return
+    }
+
+    store.importDraft(result.draft)
+    const issueCount = store.validationIssues.length
+    if (issueCount === 0) {
+      ElMessage.success('导入成功，可按 Ctrl+Z 撤销，确认后点击发布布局生效')
+    } else {
+      ElMessage.warning(`已导入草稿，存在 ${issueCount} 项待修复问题，请在下方校验面板定位并修复`)
+    }
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '读取导入文件失败')
+  } finally {
+    if (input) {
+      input.value = ''
+    }
+  }
+}
 
 let unsubscribeLayoutEvent: (() => void) | null = null
 let isUnmounted = false
@@ -206,6 +286,17 @@ onBeforeUnmount(() => {
       @open-resize="openResizeDialog"
       @open-versions="versionsDrawerVisible = true"
       @publish="handlePublish"
+      @import-layout="triggerImportFile"
+      @export-layout="handleExportLayout"
+    />
+
+    <input
+      ref="importInputRef"
+      type="file"
+      accept=".json,application/json"
+      data-testid="import-layout-input"
+      class="hidden-file-input"
+      @change="handleImportFileChange"
     />
 
     <div class="modeler-workspace">
@@ -295,5 +386,9 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 0;
   min-height: 440px;
+}
+
+.hidden-file-input {
+  display: none;
 }
 </style>
