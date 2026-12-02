@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
 import DevicesView from '@/views/DevicesView.vue'
 import { useAuthStore } from '@/stores/auth'
 import * as devicesApi from '@/api/devices'
@@ -18,6 +18,8 @@ vi.mock('@/api/devices', () => ({
   clearDeviceFaultApi: vi.fn(),
   queryDeviceStatusApi: vi.fn(),
   confirmDevicePickupApi: vi.fn(),
+  resetDeviceApi: vi.fn(),
+  updateConveyorStateApi: vi.fn(),
 }))
 vi.mock('@/api/settings', () => ({
   listChargingPoliciesApi: vi.fn(),
@@ -42,6 +44,7 @@ describe('DevicesView 设备管理页', () => {
     vi.clearAllMocks()
     connectMock.mockResolvedValue(undefined)
     vi.mocked(tasksApi.listTasksApi).mockResolvedValue([])
+    vi.mocked(devicesApi.listReservationsApi).mockResolvedValue([])
   })
 
   it('展示穿梭车电量、坐标、载货与在轿厢徽标，并允许操作员清故障与查状态', async () => {
@@ -268,6 +271,162 @@ describe('DevicesView 设备管理页', () => {
     await flushPromises()
 
     expect(devicesApi.confirmDevicePickupApi).toHaveBeenCalledWith('CONVEYOR-01')
+    wrapper.unmount()
+  })
+
+  it('Operator 与 Admin 角色下穿梭车/提升机/输送线卡片均展示恢复默认按钮，确认后调用 resetDeviceApi 并弹出提示', async () => {
+    const auth = useAuthStore()
+    auth.setSession({
+      token: 'jwt-op',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      user: { id: '2', userName: 'op1', displayName: '操作员', isActive: true, roles: ['Operator'] },
+    })
+
+    vi.mocked(devicesApi.listDevicesApi).mockResolvedValue([
+      {
+        deviceId: 'SHUTTLE-01',
+        kind: 'Shuttle',
+        port: 5101,
+        isConnected: true,
+        state: 'Fault',
+        batteryLevel: 50,
+        chargingState: 'NotCharging',
+        row: 2,
+        column: 3,
+        layer: 1,
+        isLoaded: true,
+        inHoist: false,
+        hoistId: null,
+        updatedAt: '2026-12-02T10:00:00Z',
+      },
+      {
+        deviceId: 'LIFT-01',
+        kind: 'Lift',
+        port: 5301,
+        isConnected: true,
+        state: 'Busy',
+        batteryLevel: null,
+        chargingState: 'NotCharging',
+        row: 1,
+        column: 1,
+        layer: 2,
+        isLoaded: false,
+        inHoist: false,
+        hoistId: null,
+        updatedAt: '2026-12-02T10:00:00Z',
+      },
+      {
+        deviceId: 'CONVEYOR-01',
+        kind: 'Conveyor',
+        port: 5401,
+        isConnected: true,
+        state: 'Idle',
+        batteryLevel: null,
+        chargingState: 'NotCharging',
+        row: 3,
+        column: 1,
+        layer: 1,
+        isLoaded: true,
+        inHoist: false,
+        hoistId: null,
+        updatedAt: '2026-12-02T10:00:00Z',
+      },
+    ])
+    vi.mocked(devicesApi.resetDeviceApi).mockResolvedValue('设备 SHUTTLE-01 已恢复默认状态')
+    vi.mocked(settingsApi.listChargingPoliciesApi).mockResolvedValue([])
+
+    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+    const successSpy = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: vi.fn() }) as never)
+
+    const wrapper = mount(DevicesView, {
+      global: { plugins: [ElementPlus] },
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="reset-device-SHUTTLE-01"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="reset-device-LIFT-01"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="reset-device-CONVEYOR-01"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="reset-device-SHUTTLE-01"]').trigger('click')
+    await flushPromises()
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(devicesApi.resetDeviceApi).toHaveBeenCalledWith('SHUTTLE-01')
+    expect(devicesApi.listReservationsApi).toHaveBeenCalled()
+    expect(successSpy).toHaveBeenCalledWith('设备 SHUTTLE-01 已恢复默认状态')
+
+    wrapper.unmount()
+  })
+
+  it('Viewer 角色下不渲染任何恢复默认按钮', async () => {
+    const auth = useAuthStore()
+    auth.setSession({
+      token: 'jwt-viewer',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      user: { id: '3', userName: 'viewer1', displayName: '访客', isActive: true, roles: ['Viewer'] },
+    })
+
+    vi.mocked(devicesApi.listDevicesApi).mockResolvedValue([
+      {
+        deviceId: 'SHUTTLE-01',
+        kind: 'Shuttle',
+        port: 5101,
+        isConnected: true,
+        state: 'Idle',
+        batteryLevel: 90,
+        chargingState: 'NotCharging',
+        row: 1,
+        column: 1,
+        layer: 1,
+        isLoaded: false,
+        inHoist: false,
+        hoistId: null,
+        updatedAt: '2026-12-02T10:00:00Z',
+      },
+      {
+        deviceId: 'LIFT-01',
+        kind: 'Lift',
+        port: 5301,
+        isConnected: true,
+        state: 'Idle',
+        batteryLevel: null,
+        chargingState: 'NotCharging',
+        row: 1,
+        column: 1,
+        layer: 1,
+        isLoaded: false,
+        inHoist: false,
+        hoistId: null,
+        updatedAt: '2026-12-02T10:00:00Z',
+      },
+      {
+        deviceId: 'CONVEYOR-01',
+        kind: 'Conveyor',
+        port: 5401,
+        isConnected: true,
+        state: 'Idle',
+        batteryLevel: null,
+        chargingState: 'NotCharging',
+        row: 3,
+        column: 1,
+        layer: 1,
+        isLoaded: false,
+        inHoist: false,
+        hoistId: null,
+        updatedAt: '2026-12-02T10:00:00Z',
+      },
+    ])
+    vi.mocked(settingsApi.listChargingPoliciesApi).mockResolvedValue([])
+
+    const wrapper = mount(DevicesView, {
+      global: { plugins: [ElementPlus] },
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="reset-device-SHUTTLE-01"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="reset-device-LIFT-01"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="reset-device-CONVEYOR-01"]').exists()).toBe(false)
+
     wrapper.unmount()
   })
 })

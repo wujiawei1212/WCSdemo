@@ -5,6 +5,9 @@ import {
   listDevicesApi,
   listReservationsApi,
   queryDeviceStatusApi,
+  resetDeviceApi,
+  updateConveyorStateApi,
+  type UpdateConveyorStateRequest,
 } from '@/api/devices'
 import { listChargingPoliciesApi } from '@/api/settings'
 import { useRealtime, type RealtimeClient, type RealtimeStatus } from '@/composables/useRealtime'
@@ -272,6 +275,21 @@ export const useDeviceStore = defineStore('devices', () => {
     return msg
   }
 
+  async function resetDevice(deviceId: string): Promise<string> {
+    const msg = await resetDeviceApi(deviceId)
+    await Promise.all([loadDevices(), loadReservations()])
+    return msg
+  }
+
+  async function updateConveyorState(
+    deviceId: string,
+    payload: UpdateConveyorStateRequest,
+  ): Promise<string> {
+    const msg = await updateConveyorStateApi(deviceId, payload)
+    await Promise.all([loadDevices(), loadReservations()])
+    return msg
+  }
+
   function reset(): void {
     for (const off of unsubs) off()
     unsubs = []
@@ -308,6 +326,8 @@ export const useDeviceStore = defineStore('devices', () => {
     applyDeviceStatusChanged,
     clearFault,
     queryStatus,
+    resetDevice,
+    updateConveyorState,
     recordAlert,
     clearAlerts,
     reset,

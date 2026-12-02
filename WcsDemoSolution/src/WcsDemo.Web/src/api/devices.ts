@@ -28,10 +28,33 @@ export function queryDeviceStatusApi(deviceId: string): Promise<string> {
   )
 }
 
+export interface UpdateConveyorStateRequest {
+  state: 'Idle' | 'Fault'
+  isLoaded: boolean
+}
+
 export function confirmDevicePickupApi(deviceId: string): Promise<TransferTaskDto> {
   return unwrapData(
     httpClient.post<ApiResponse<TransferTaskDto>>(
       `/v1/devices/${encodeURIComponent(deviceId)}/confirm-pickup`,
+    ),
+  )
+}
+
+export function resetDeviceApi(deviceId: string): Promise<string> {
+  return unwrapVoid(
+    httpClient.post<ApiResponse<unknown>>(`/v1/devices/${encodeURIComponent(deviceId)}/reset`),
+  )
+}
+
+export function updateConveyorStateApi(
+  deviceId: string,
+  payload: UpdateConveyorStateRequest,
+): Promise<string> {
+  return unwrapVoid(
+    httpClient.put<ApiResponse<unknown>>(
+      `/v1/devices/${encodeURIComponent(deviceId)}/conveyor-state`,
+      payload,
     ),
   )
 }

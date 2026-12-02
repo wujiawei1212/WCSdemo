@@ -14,6 +14,7 @@ import type { RealtimeStatus } from '@/composables/useRealtime'
 import * as layoutsApi from '@/api/layouts'
 import * as locationsApi from '@/api/locations'
 import * as inventoryApi from '@/api/inventory'
+import * as itemsApi from '@/api/items'
 import * as devicesApi from '@/api/devices'
 import * as settingsApi from '@/api/settings'
 import * as tasksApi from '@/api/tasks'
@@ -36,13 +37,19 @@ const onMock = vi.fn((event: string, handler: (payload: unknown) => void) => {
 })
 
 vi.mock('@/api/layouts', () => ({ getCurrentLayoutApi: vi.fn() }))
-vi.mock('@/api/locations', () => ({ listLocationsApi: vi.fn() }))
+vi.mock('@/api/locations', () => ({
+  listLocationsApi: vi.fn(),
+  updateLocationManualApi: vi.fn(),
+}))
 vi.mock('@/api/inventory', () => ({ listContainersApi: vi.fn() }))
+vi.mock('@/api/items', () => ({ listItemsApi: vi.fn() }))
 vi.mock('@/api/devices', () => ({
   listDevicesApi: vi.fn(),
   listReservationsApi: vi.fn(),
   clearDeviceFaultApi: vi.fn(),
   queryDeviceStatusApi: vi.fn(),
+  resetDeviceApi: vi.fn(),
+  updateConveyorStateApi: vi.fn(),
 }))
 vi.mock('@/api/settings', () => ({ listChargingPoliciesApi: vi.fn() }))
 vi.mock('@/api/tasks', () => ({
@@ -669,6 +676,259 @@ describe('LiveMonitorView 实时监控大屏', () => {
     await confirmBtn.trigger('click')
     await flushPromises()
     expect(tasksApi.confirmTaskPickupApi).toHaveBeenCalledWith(801)
+
+    wrapper.unmount()
+  })
+
+  it('Operator 选中库位后展示修改库位按钮，提交后调用 updateLocationManualApi 并刷新快照', async () => {
+    setAuthenticatedSession('Operator')
+    const starter = createStarterLayout()
+    vi.mocked(layoutsApi.getCurrentLayoutApi).mockResolvedValue({
+      ...starter,
+      warehouseId: 1,
+      currentVersionNumber: 1,
+      publishedAt: '2026-12-02T10:00:00Z',
+    })
+    vi.mocked(locationsApi.listLocationsApi).mockResolvedValue([
+      { id: 101, code: 'R1-C01-L1', row: 1, column: 1, layer: 1, status: 'Occupied' },
+    ])
+    vi.mocked(inventoryApi.listContainersApi).mockResolvedValue([
+      {
+        id: 10,
+        barcode: 'CNT-001',
+        itemId: 1,
+        sku: 'SKU-A',
+        itemName: '测试物料A',
+        quantity: 5,
+        status: 'InStock',
+        locationId: 101,
+        locationCode: 'R1-C01-L1',
+        row: 1,
+        column: 1,
+        layer: 1,
+        stagingBufferId: null,
+        originalLocationId: null,
+        stagedByTaskId: null,
+      },
+    ])
+    vi.mocked(itemsApi.listItemsApi).mockResolvedValue([
+      { id: 1, sku: 'SKU-A', name: '测试物料A', specification: null },
+      { id: 2, sku: 'SKU-B', name: '测试物料B', specification: null },
+    ])
+    vi.mocked(devicesApi.listDevicesApi).mockResolvedValue([])
+    vi.mocked(devicesApi.listReservationsApi).mockResolvedValue([])
+    vi.mocked(settingsApi.listChargingPoliciesApi).mockResolvedValue([])
+    vi.mocked(locationsApi.updateLocationManualApi).mockResolvedValue({
+      id: 101,
+      code: 'R1-C01-L1',
+      row: 1,
+      column: 1,
+      layer: 1,
+      status: 'Occupied',
+    })
+
+    const router = createTestRouter()
+    await router.push('/warehouse/monitor')
+    await router.isReady()
+
+    const wrapper = mount(LiveMonitorView, {
+      attachTo: document.body,
+      global: { plugins: [ElementPlus, router] },
+    })
+    try {
+      await flushPromises()
+
+      // 选中库位 (1,1,1)
+      wrapper.getComponent(WarehouseCanvas).vm.$emit('select-cell', { layer: 1, row: 1, column: 1 })
+      await flushPromises()
+
+      const editBtn = wrapper.find('[data-testid="edit-location-btn"]')
+      expect(editBtn.exists()).toBe(true)
+
+      await editBtn.trigger('click')
+      await flushPromises()
+      expect(itemsApi.listItemsApi).toHaveBeenCalledTimes(1)
+
+      const barcodeInput = document.body.querySelector<HTMLInputElement>(
+        '[data-testid="location-barcode-input"] input, input[data-testid="location-barcode-input"]',
+      )
+      expect(barcodeInput).not.toBeNull()
+      barcodeInput!.value = 'CNT-NEW-99'
+      barcodeInput!.dispatchEvent(new Event('input', { bubbles: true }))
+      await flushPromises()
+
+      const submitBtn = document.body.querySelector<HTMLButtonElement>(
+        '[data-testid="submit-location-manual-btn"]',
+      )
+      expect(submitBtn).not.toBeNull()
+      submitBtn!.click()
+      await flushPromises()
+
+      expect(locationsApi.updateLocationManualApi).toHaveBeenCalledWith(101, {
+        status: 'Occupied',
+        hasContainer: true,
+        containerBarcode: 'CNT-NEW-99',
+        itemId: 1,
+        quantity: 5,
+        remark: null,
+      })
+      // 提交后刷新快照
+      expect(locationsApi.listLocationsApi).toHaveBeenCalledTimes(2)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('Operator 通过点击输送线格 select-cell 选中输送线并展示修改站台状态按钮，提交后调用 updateConveyorStateApi', async () => {
+    setAuthenticatedSession('Operator')
+    const starter = createStarterLayout()
+    const conveyor = starter.devices.find((d) => d.kind === 'Conveyor')!
+    vi.mocked(layoutsApi.getCurrentLayoutApi).mockResolvedValue({
+      ...starter,
+      warehouseId: 1,
+      currentVersionNumber: 1,
+      publishedAt: '2026-12-02T10:00:00Z',
+    })
+    vi.mocked(locationsApi.listLocationsApi).mockResolvedValue([])
+    vi.mocked(inventoryApi.listContainersApi).mockResolvedValue([])
+    vi.mocked(devicesApi.listDevicesApi).mockResolvedValue([
+      {
+        deviceId: conveyor.deviceId,
+        kind: 'Conveyor',
+        port: conveyor.port,
+        isConnected: true,
+        state: 'Idle',
+        batteryLevel: null,
+        chargingState: 'NotCharging',
+        row: conveyor.row,
+        column: conveyor.column,
+        layer: conveyor.layer,
+        isLoaded: false,
+        inHoist: false,
+        hoistId: null,
+        updatedAt: '2026-12-02T10:05:00Z',
+      },
+    ])
+    vi.mocked(devicesApi.listReservationsApi).mockResolvedValue([])
+    vi.mocked(settingsApi.listChargingPoliciesApi).mockResolvedValue([])
+    vi.mocked(devicesApi.updateConveyorStateApi).mockResolvedValue(`输送线 ${conveyor.deviceId} 状态已更新`)
+
+    const router = createTestRouter()
+    await router.push('/warehouse/monitor')
+    await router.isReady()
+
+    const wrapper = mount(LiveMonitorView, {
+      attachTo: document.body,
+      global: { plugins: [ElementPlus, router] },
+    })
+    try {
+      await flushPromises()
+
+      // 点击输送线格（触发 select-cell 而非 select-device）
+      wrapper.getComponent(WarehouseCanvas).vm.$emit('select-cell', {
+        layer: conveyor.layer,
+        row: conveyor.row,
+        column: conveyor.column,
+      })
+      await flushPromises()
+
+      const editConvBtn = wrapper.find('[data-testid="edit-conveyor-btn"]')
+      expect(editConvBtn.exists()).toBe(true)
+
+      await editConvBtn.trigger('click')
+      await flushPromises()
+
+      // 切换为 Fault 与 站台有货
+      const faultRadio = document.body.querySelector<HTMLInputElement>(
+        '[data-testid="conveyor-state-Fault"] input[type="radio"]',
+      )
+      const loadedRadio = document.body.querySelector<HTMLInputElement>(
+        '[data-testid="conveyor-loaded-true"] input[type="radio"]',
+      )
+      expect(faultRadio).not.toBeNull()
+      expect(loadedRadio).not.toBeNull()
+      faultRadio!.click()
+      loadedRadio!.click()
+      await flushPromises()
+
+      const submitBtn = document.body.querySelector<HTMLButtonElement>(
+        '[data-testid="submit-conveyor-state-btn"]',
+      )
+      expect(submitBtn).not.toBeNull()
+      submitBtn!.click()
+      await flushPromises()
+
+      expect(devicesApi.updateConveyorStateApi).toHaveBeenCalledWith(conveyor.deviceId, {
+        state: 'Fault',
+        isLoaded: true,
+      })
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('Viewer 角色选中库位或输送线时均不渲染修改库位与修改站台状态按钮', async () => {
+    setAuthenticatedSession('Viewer')
+    const starter = createStarterLayout()
+    const conveyor = starter.devices.find((d) => d.kind === 'Conveyor')!
+    vi.mocked(layoutsApi.getCurrentLayoutApi).mockResolvedValue({
+      ...starter,
+      warehouseId: 1,
+      currentVersionNumber: 1,
+      publishedAt: '2026-12-02T10:00:00Z',
+    })
+    vi.mocked(locationsApi.listLocationsApi).mockResolvedValue([
+      { id: 101, code: 'R1-C01-L1', row: 1, column: 1, layer: 1, status: 'Free' },
+    ])
+    vi.mocked(inventoryApi.listContainersApi).mockResolvedValue([])
+    vi.mocked(devicesApi.listDevicesApi).mockResolvedValue([
+      {
+        deviceId: conveyor.deviceId,
+        kind: 'Conveyor',
+        port: conveyor.port,
+        isConnected: true,
+        state: 'Idle',
+        batteryLevel: null,
+        chargingState: 'NotCharging',
+        row: conveyor.row,
+        column: conveyor.column,
+        layer: conveyor.layer,
+        isLoaded: false,
+        inHoist: false,
+        hoistId: null,
+        updatedAt: '2026-12-02T10:05:00Z',
+      },
+    ])
+    vi.mocked(devicesApi.listReservationsApi).mockResolvedValue([])
+    vi.mocked(settingsApi.listChargingPoliciesApi).mockResolvedValue([])
+
+    const router = createTestRouter()
+    await router.push('/warehouse/monitor')
+    await router.isReady()
+
+    const wrapper = mount(LiveMonitorView, {
+      global: { plugins: [ElementPlus, router] },
+    })
+    await flushPromises()
+
+    // 选中库位
+    wrapper.getComponent(WarehouseCanvas).vm.$emit('select-cell', { layer: 1, row: 1, column: 1 })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="edit-location-btn"]').exists()).toBe(false)
+
+    // 选中输送线设备
+    wrapper.getComponent(WarehouseCanvas).vm.$emit('select-device', conveyor.deviceId)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="edit-conveyor-btn"]').exists()).toBe(false)
+
+    // 点击输送线格
+    wrapper.getComponent(WarehouseCanvas).vm.$emit('select-cell', {
+      layer: conveyor.layer,
+      row: conveyor.row,
+      column: conveyor.column,
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="edit-conveyor-btn"]').exists()).toBe(false)
 
     wrapper.unmount()
   })

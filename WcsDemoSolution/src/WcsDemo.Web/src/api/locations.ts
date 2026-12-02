@@ -1,6 +1,6 @@
 import { httpClient, unwrapData } from './http'
 import type { ApiResponse } from '@/types/api'
-import type { LocationDto, LocationStatus } from '@/types/wms'
+import type { LocationDto, LocationStatus, UpdateLocationManualRequest } from '@/types/wms'
 
 export interface ListLocationsQuery {
   status?: LocationStatus | null
@@ -20,4 +20,11 @@ export function enableLocationApi(id: number): Promise<LocationDto> {
 
 export function disableLocationApi(id: number): Promise<LocationDto> {
   return unwrapData(httpClient.post<ApiResponse<LocationDto>>(`/v1/locations/${id}/disable`))
+}
+
+export function updateLocationManualApi(
+  id: number,
+  payload: UpdateLocationManualRequest,
+): Promise<LocationDto> {
+  return unwrapData(httpClient.put<ApiResponse<LocationDto>>(`/v1/locations/${id}`, payload))
 }

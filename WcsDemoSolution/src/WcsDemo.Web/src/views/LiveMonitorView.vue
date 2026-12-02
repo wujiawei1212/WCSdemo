@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { getCurrentLayoutApi } from '@/api/layouts'
-import { listLocationsApi } from '@/api/locations'
+import { listLocationsApi, updateLocationManualApi } from '@/api/locations'
 import { listContainersApi } from '@/api/inventory'
+import { listItemsApi } from '@/api/items'
 import { confirmTaskPickupApi, listTasksApi } from '@/api/tasks'
 import { useAuthStore } from '@/stores/auth'
 import { useDeviceStore } from '@/stores/devices'
@@ -20,7 +21,7 @@ import type {
 import { ApiError } from '@/types/api'
 import type { PublishedLayoutModel } from '@/types/layout'
 import type { TransferTaskDto } from '@/types/wcs'
-import type { ContainerViewDto, LocationDto } from '@/types/wms'
+import type { ContainerViewDto, ItemDto, LocationDto, LocationStatus } from '@/types/wms'
 import type { SelectedCellCoord } from '@/stores/layout'
 import {
   DEVICE_KIND_LABELS,
@@ -47,6 +48,36 @@ const waitingPickupTasks = ref<TransferTaskDto[]>([])
 const confirmingTaskId = ref<number | null>(null)
 const selectedCell = ref<SelectedCellCoord | null>(null)
 const selectedDeviceId = ref<string | null>(null)
+
+// 人工恢复编辑弹窗状态
+const items = ref<ItemDto[]>([])
+const itemsLoaded = ref(false)
+const itemsLoading = ref(false)
+
+const locationDialogOpen = ref(false)
+const locationSubmitting = ref(false)
+const locationForm = reactive({
+  status: 'Free' as LocationStatus,
+  containerBarcode: '',
+  itemId: null as number | null,
+  quantity: 1,
+  remark: '',
+})
+
+const conveyorDialogOpen = ref(false)
+const conveyorSubmitting = ref(false)
+const conveyorForm = reactive({
+  state: 'Idle' as 'Idle' | 'Fault',
+  isLoaded: false,
+})
+
+const locationStatusOptions: Array<{ value: LocationStatus; label: string }> = [
+  { value: 'Free', label: '空闲 (Free)' },
+  { value: 'Occupied', label: '占用 (Occupied)' },
+  { value: 'Locked', label: '锁定 (Locked)' },
+  { value: 'Reserved', label: '预留 (Reserved)' },
+  { value: 'Disabled', label: '禁用 (Disabled)' },
+]
 
 let extraUnsubs: Array<() => void> = []
 let refreshTimer: ReturnType<typeof setInterval> | null = null
@@ -242,10 +273,38 @@ const selectedDevice = computed(() =>
     : null,
 )
 
-const selectedDeviceWaitingTask = computed(() => {
-  if (!selectedDevice.value || selectedDevice.value.kind !== 'Conveyor') return null
-  return waitingPickupByConveyor.value.get(selectedDevice.value.deviceId.toUpperCase()) ?? null
+const selectedConveyorDevice = computed(() => {
+  if (selectedDevice.value?.kind === 'Conveyor') {
+    return selectedDevice.value
+  }
+  const cell = selectedCell.value
+  if (!cell || !layout.value) return null
+  const layoutConveyor = layout.value.devices.find(
+    (d) =>
+      d.kind === 'Conveyor' &&
+      d.layer === cell.layer &&
+      d.row === cell.row &&
+      d.column === cell.column,
+  )
+  if (!layoutConveyor) return null
+  return (
+    deviceStore.devices.find(
+      (d) => d.deviceId.toUpperCase() === layoutConveyor.deviceId.toUpperCase(),
+    ) ?? null
+  )
 })
+
+const activeSelectedDevice = computed(() => selectedDevice.value ?? selectedConveyorDevice.value)
+
+const selectedDeviceWaitingTask = computed(() => {
+  const dev = activeSelectedDevice.value
+  if (!dev || dev.kind !== 'Conveyor') return null
+  return waitingPickupByConveyor.value.get(dev.deviceId.toUpperCase()) ?? null
+})
+
+const locationNeedsContainer = computed(
+  () => locationForm.status === 'Occupied' || locationForm.status === 'Reserved',
+)
 
 const selectedLocation = computed(() => {
   const cell = selectedCell.value
@@ -353,6 +412,105 @@ function handleSelectCell(coord: SelectedCellCoord | null): void {
 function handleSelectDevice(deviceId: string | null): void {
   selectedDeviceId.value = deviceId
   if (deviceId) selectedCell.value = null
+}
+
+async function ensureItemsLoaded(): Promise<void> {
+  if (itemsLoaded.value || itemsLoading.value) return
+  itemsLoading.value = true
+  try {
+    items.value = await listItemsApi()
+    itemsLoaded.value = true
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '加载物料列表失败')
+  } finally {
+    itemsLoading.value = false
+  }
+}
+
+function openLocationDialog(): void {
+  const loc = selectedLocation.value
+  if (!loc) return
+  locationForm.status = loc.status
+  if (selectedContainer.value) {
+    locationForm.containerBarcode = selectedContainer.value.barcode
+    locationForm.itemId = selectedContainer.value.itemId
+    locationForm.quantity = selectedContainer.value.quantity
+  } else {
+    locationForm.containerBarcode = ''
+    locationForm.itemId = null
+    locationForm.quantity = 1
+  }
+  locationForm.remark = ''
+  locationDialogOpen.value = true
+  void ensureItemsLoaded()
+}
+
+async function handleSubmitLocationManual(): Promise<void> {
+  const loc = selectedLocation.value
+  if (!loc || locationSubmitting.value) return
+
+  const needsContainer = locationNeedsContainer.value
+  const trimmedBarcode = locationForm.containerBarcode.trim()
+  if (needsContainer) {
+    if (!trimmedBarcode) {
+      ElMessage.warning('请填写容器条码')
+      return
+    }
+    if (locationForm.itemId == null) {
+      ElMessage.warning('请选择物料')
+      return
+    }
+    if (!locationForm.quantity || locationForm.quantity <= 0) {
+      ElMessage.warning('数量必须大于 0')
+      return
+    }
+  }
+
+  locationSubmitting.value = true
+  try {
+    await updateLocationManualApi(loc.id, {
+      status: locationForm.status,
+      hasContainer: needsContainer,
+      containerBarcode: needsContainer ? trimmedBarcode : null,
+      itemId: needsContainer ? locationForm.itemId : null,
+      quantity: needsContainer ? locationForm.quantity : null,
+      remark: locationForm.remark.trim() || null,
+    })
+    ElMessage.success(`库位 ${loc.code} 已手动更新`)
+    locationDialogOpen.value = false
+    await refreshSnapshot()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '修改库位失败')
+  } finally {
+    locationSubmitting.value = false
+  }
+}
+
+function openConveyorDialog(): void {
+  const conv = selectedConveyorDevice.value
+  if (!conv) return
+  conveyorForm.state = conv.state === 'Fault' ? 'Fault' : 'Idle'
+  conveyorForm.isLoaded = conv.isLoaded
+  conveyorDialogOpen.value = true
+}
+
+async function handleSubmitConveyorState(): Promise<void> {
+  const conv = selectedConveyorDevice.value
+  if (!conv || conveyorSubmitting.value) return
+  conveyorSubmitting.value = true
+  try {
+    const msg = await deviceStore.updateConveyorState(conv.deviceId, {
+      state: conveyorForm.state,
+      isLoaded: conveyorForm.isLoaded,
+    })
+    ElMessage.success(msg || `输送线 ${conv.deviceId} 状态已更新`)
+    conveyorDialogOpen.value = false
+    await refreshSnapshot()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '修改站台状态失败')
+  } finally {
+    conveyorSubmitting.value = false
+  }
 }
 
 function refreshReservationsSilently(): void {
@@ -558,41 +716,41 @@ onBeforeUnmount(() => {
             </div>
           </template>
 
-          <div v-if="selectedDevice" class="detail-list">
+          <div v-if="activeSelectedDevice" class="detail-list">
             <div class="detail-row">
               <span class="label">设备编号</span>
-              <strong>{{ selectedDevice.deviceId }}</strong>
+              <strong>{{ activeSelectedDevice.deviceId }}</strong>
             </div>
             <div class="detail-row">
               <span class="label">类型 / 状态</span>
               <span>
-                {{ DEVICE_KIND_LABELS[selectedDevice.kind] }}
-                <el-tag size="small" :type="DEVICE_STATE_META[selectedDevice.state].type">
-                  {{ DEVICE_STATE_META[selectedDevice.state].label }}
+                {{ DEVICE_KIND_LABELS[activeSelectedDevice.kind] }}
+                <el-tag size="small" :type="DEVICE_STATE_META[activeSelectedDevice.state].type">
+                  {{ DEVICE_STATE_META[activeSelectedDevice.state].label }}
                 </el-tag>
               </span>
             </div>
             <div class="detail-row">
               <span class="label">实时位置</span>
-              <span>{{ formatDeviceLocation(selectedDevice) }}</span>
+              <span>{{ formatDeviceLocation(activeSelectedDevice) }}</span>
             </div>
-            <div v-if="selectedDevice.kind === 'Shuttle'" class="detail-row">
+            <div v-if="activeSelectedDevice.kind === 'Shuttle'" class="detail-row">
               <span class="label">电量 / 载货</span>
               <span>
-                {{ selectedDevice.batteryLevel?.toFixed(1) ?? '--' }}% ·
-                {{ selectedDevice.isLoaded ? '载货中' : '空车' }}
-                {{ selectedDevice.inHoist ? `· 在轿厢(${selectedDevice.hoistId})` : '' }}
+                {{ activeSelectedDevice.batteryLevel?.toFixed(1) ?? '--' }}% ·
+                {{ activeSelectedDevice.isLoaded ? '载货中' : '空车' }}
+                {{ activeSelectedDevice.inHoist ? `· 在轿厢(${activeSelectedDevice.hoistId})` : '' }}
               </span>
             </div>
-            <div v-if="selectedDevice.kind === 'Conveyor'" class="detail-row">
+            <div v-if="activeSelectedDevice.kind === 'Conveyor'" class="detail-row">
               <span class="label">站台状态</span>
               <span>
                 <el-tag
                   size="small"
-                  :type="selectedDevice.isLoaded ? 'warning' : 'info'"
-                  :effect="selectedDevice.isLoaded ? 'dark' : 'plain'"
+                  :type="activeSelectedDevice.isLoaded ? 'warning' : 'info'"
+                  :effect="activeSelectedDevice.isLoaded ? 'dark' : 'plain'"
                 >
-                  {{ selectedDevice.isLoaded ? '站台有货' : '空闲无货' }}
+                  {{ activeSelectedDevice.isLoaded ? '站台有货' : '空闲无货' }}
                 </el-tag>
                 <el-tag
                   v-if="selectedDeviceWaitingTask"
@@ -622,8 +780,19 @@ onBeforeUnmount(() => {
                 确认已搬离
               </el-button>
             </div>
-            <div v-if="isOperatorOrAbove && selectedDevice.state === 'Fault'" class="detail-actions">
-              <el-button type="danger" size="small" @click="handleClearFault(selectedDevice.deviceId)">
+            <div v-if="isOperatorOrAbove && activeSelectedDevice.kind === 'Conveyor'" class="detail-actions">
+              <el-button
+                type="primary"
+                plain
+                size="small"
+                data-testid="edit-conveyor-btn"
+                @click="openConveyorDialog"
+              >
+                修改站台状态
+              </el-button>
+            </div>
+            <div v-if="isOperatorOrAbove && activeSelectedDevice.state === 'Fault'" class="detail-actions">
+              <el-button type="danger" size="small" @click="handleClearFault(activeSelectedDevice.deviceId)">
                 发送清故障复位
               </el-button>
             </div>
@@ -643,6 +812,17 @@ onBeforeUnmount(() => {
             <div v-if="selectedContainer" class="detail-row">
               <span class="label">容器 / 物料</span>
               <span>{{ selectedContainer.barcode }} ({{ selectedContainer.sku }} × {{ selectedContainer.quantity }})</span>
+            </div>
+            <div v-if="isOperatorOrAbove" class="detail-actions">
+              <el-button
+                type="primary"
+                plain
+                size="small"
+                data-testid="edit-location-btn"
+                @click="openLocationDialog"
+              >
+                修改库位
+              </el-button>
             </div>
           </div>
 
@@ -722,6 +902,132 @@ onBeforeUnmount(() => {
         </el-card>
       </aside>
     </div>
+
+    <el-dialog
+      v-model="locationDialogOpen"
+      :title="`修改库位 · ${selectedLocation?.code ?? ''}`"
+      width="460px"
+      destroy-on-close
+    >
+      <el-form label-width="92px" size="default">
+        <el-form-item label="库位状态">
+          <el-select v-model="locationForm.status" style="width: 100%" data-testid="location-status-select">
+            <el-option
+              v-for="opt in locationStatusOptions"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+            />
+          </el-select>
+        </el-form-item>
+
+        <el-alert
+          v-if="!locationNeedsContainer"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="将清理该库位当前在库容器关联"
+          style="margin-bottom: 16px"
+        />
+
+        <template v-if="locationNeedsContainer">
+          <el-form-item label="容器条码" required>
+            <el-input
+              v-model="locationForm.containerBarcode"
+              placeholder="例如 CNT-001"
+              data-testid="location-barcode-input"
+            />
+          </el-form-item>
+          <el-form-item label="物料 SKU" required>
+            <el-select
+              v-model="locationForm.itemId"
+              filterable
+              :loading="itemsLoading"
+              placeholder="请选择物料"
+              style="width: 100%"
+              data-testid="location-item-select"
+            >
+              <el-option
+                v-for="item in items"
+                :key="item.id"
+                :label="`${item.sku} - ${item.name}`"
+                :value="item.id"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="数量" required>
+            <el-input-number
+              v-model="locationForm.quantity"
+              :min="1"
+              :step="1"
+              controls-position="right"
+              style="width: 100%"
+              data-testid="location-qty-input"
+            />
+          </el-form-item>
+        </template>
+
+        <el-form-item label="备注">
+          <el-input
+            v-model="locationForm.remark"
+            placeholder="可选，记录人工介入原因"
+            data-testid="location-remark-input"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="locationDialogOpen = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="locationSubmitting"
+          data-testid="submit-location-manual-btn"
+          @click="handleSubmitLocationManual"
+        >
+          保存修改
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="conveyorDialogOpen"
+      :title="`修改站台状态 · ${selectedConveyorDevice?.deviceId ?? ''}`"
+      width="420px"
+      destroy-on-close
+    >
+      <el-alert
+        v-if="selectedDeviceWaitingTask"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="存在待搬离出库任务，如需清货闭环请点击「确认已搬离」"
+        style="margin-bottom: 16px"
+      />
+      <el-form label-width="88px" size="default">
+        <el-form-item label="运行状态">
+          <el-radio-group v-model="conveyorForm.state">
+            <el-radio value="Idle" data-testid="conveyor-state-Idle">空闲 Idle</el-radio>
+            <el-radio value="Fault" data-testid="conveyor-state-Fault">故障 Fault</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="站台货物">
+          <el-radio-group v-model="conveyorForm.isLoaded">
+            <el-radio :value="false" data-testid="conveyor-loaded-false">空闲无货</el-radio>
+            <el-radio :value="true" data-testid="conveyor-loaded-true">站台有货</el-radio>
+          </el-radio-group>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="conveyorDialogOpen = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="conveyorSubmitting"
+          data-testid="submit-conveyor-state-btn"
+          @click="handleSubmitConveyorState"
+        >
+          保存修改
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 

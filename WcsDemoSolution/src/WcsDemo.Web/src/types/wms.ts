@@ -37,6 +37,15 @@ export interface LocationDto {
   status: LocationStatus
 }
 
+export interface UpdateLocationManualRequest {
+  status: LocationStatus
+  hasContainer: boolean
+  containerBarcode: string | null
+  itemId: number | null
+  quantity: number | null
+  remark: string | null
+}
+
 export interface ContainerViewDto {
   id: number
   barcode: string

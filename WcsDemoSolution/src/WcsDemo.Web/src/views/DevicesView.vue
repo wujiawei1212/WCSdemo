@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Setting, Lightning } from '@element-plus/icons-vue'
 import { confirmDevicePickupApi } from '@/api/devices'
 import { listTasksApi } from '@/api/tasks'
@@ -100,6 +100,33 @@ async function handleConfirmPickup(deviceId: string): Promise<void> {
     await refreshAll()
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : '确认搬离失败')
+  } finally {
+    busyDeviceId.value = null
+  }
+}
+
+async function handleResetDevice(deviceId: string): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      '恢复默认将重置设备至布局初始位置与空闲无货状态，并中止该设备当前运行中任务，是否继续？',
+      '恢复默认状态',
+      {
+        type: 'warning',
+        confirmButtonText: '确认恢复',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch {
+    return
+  }
+
+  busyDeviceId.value = deviceId
+  try {
+    const msg = await deviceStore.resetDevice(deviceId)
+    ElMessage.success(msg || `设备 ${deviceId} 已恢复默认状态`)
+    await refreshWaitingPickupSilently()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '恢复默认失败')
   } finally {
     busyDeviceId.value = null
   }
@@ -312,6 +339,17 @@ onBeforeUnmount(() => {
               查状态
             </el-button>
             <el-button
+              v-if="isOperatorOrAbove"
+              size="small"
+              type="warning"
+              plain
+              :loading="busyDeviceId === dev.deviceId"
+              :data-testid="`reset-device-${dev.deviceId}`"
+              @click="handleResetDevice(dev.deviceId)"
+            >
+              恢复默认
+            </el-button>
+            <el-button
               v-if="isAdmin && dev.kind === 'Shuttle'"
               size="small"
               link
@@ -435,6 +473,7 @@ onBeforeUnmount(() => {
 }
 .card-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   padding-top: 6px;
   border-top: 1px solid var(--wcs-border);
