@@ -2255,7 +2255,7 @@ public sealed class WcsEngineTests
             await Task.Delay(20);
         }
 
-        // X=(2,2,1) 绝不残留幽灵物理格；车 B 从 (2,1,1) 经过 X=(2,2,1) 到 (3,2,1) 完全畅通
+        // X=(2,2,1) 绝不残留幽灵物理格；车 B 从 (2,1,1) 前往 X=(2,2,1) 完全畅通
         Assert.DoesNotContain(xCoord, reservations.GetOccupiedCellsByOthers("SHUTTLE-02"));
         Assert.Contains(yCoord, reservations.GetPhysicalCellsByOthers("SHUTTLE-02"));
 
@@ -2446,6 +2446,7 @@ public sealed class WcsEngineTests
 
         var reroute = Assert.Single(notifier.ReroutedEvents);
         Assert.True(reroute.Succeeded);
+        Assert.Contains("二级避障改道成功", reroute.Detail);
 
         await engine.StopAsync(CancellationToken.None);
     }
@@ -2460,6 +2461,7 @@ public sealed class WcsEngineTests
         await using var sp = BuildProvider(dbName, time, fake, notifier);
         await SeedLayoutAsync(sp, twoShuttles: true);
 
+        long taskId;
         using (var scope = sp.CreateScope())
         {
             var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
@@ -2468,6 +2470,7 @@ public sealed class WcsEngineTests
             var task = new TransferTask("TSK-HR-1", TransferTaskType.LeaveCharger, 90, "R1-C01-L01", "R2-C02-L02", "SHUTTLE-01");
             await tasks.AddAsync(task);
             await db.SaveChangesAsync();
+            taskId = task.Id;
         }
 
         var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
@@ -2509,6 +2512,28 @@ public sealed class WcsEngineTests
         Assert.DoesNotContain(snap, e =>
             e.DeviceId == "SHUTTLE-01" && e.Resource.Type == WcsDemo.Wcs.Routing.ReservationResourceType.HoistAccess);
         Assert.DoesNotContain(targetAccess, reservations.GetOccupiedCellsByOthers("SHUTTLE-02"));
+
+        // 推进 6s 并触发多次 tick：验证井道冲突等待计时器不被 ClearWaiting 重置，且不重复刷库写入 TaskEvent
+        time.Advance(TimeSpan.FromSeconds(6));
+        fake.PostWakeup("hoist-rollback-tick-1");
+        await Task.Delay(50);
+        fake.PostWakeup("hoist-rollback-tick-2");
+
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline
+            && !notifier.WaitingEvents.Any(e => e.DeviceId == "LIFT-01" && e.WaitedSeconds >= 6))
+        {
+            await Task.Delay(20);
+        }
+        Assert.Contains(notifier.WaitingEvents, e => e.DeviceId == "LIFT-01" && e.WaitedSeconds >= 6);
+
+        using (var verifyScope = sp.CreateScope())
+        {
+            var db = verifyScope.ServiceProvider.GetRequiredService<WcsDbContext>();
+            var waitEventCount = await db.TaskEvents.CountAsync(
+                e => e.TransferTaskId == taskId && e.Type == TaskEventType.ReservationWait);
+            Assert.Equal(1, waitEventCount);
+        }
 
         await engine.StopAsync(CancellationToken.None);
     }

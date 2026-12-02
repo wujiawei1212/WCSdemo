@@ -978,8 +978,6 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                     return;
                 }
 
-                ClearWaiting(ctx);
-
                 // 若提升机不在源层，先空轿厢移动到源层接车
                 if (liftState.Position?.Layer != hoist.SourceLayer)
                 {
@@ -996,6 +994,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                         return;
                     }
 
+                    ClearWaiting(ctx);
                     ctx.HoistSubState = HoistTransferSubState.CallingLiftToSource;
                     await DispatchStepAsync(
                         ctx,
@@ -1009,6 +1008,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                     return;
                 }
 
+                ClearWaiting(ctx);
                 ctx.HoistSubState = HoistTransferSubState.EnteringHoist;
                 await DispatchEnterHoistAsync(ctx, hoist, shuttleState, ct);
                 break;
