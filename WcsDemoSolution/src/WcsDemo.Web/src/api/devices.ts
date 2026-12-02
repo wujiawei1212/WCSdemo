@@ -1,6 +1,6 @@
 import { httpClient, unwrapData, unwrapVoid } from './http'
 import type { ApiResponse } from '@/types/api'
-import type { DeviceViewDto, ReservationViewDto } from '@/types/wcs'
+import type { DeviceViewDto, ReservationViewDto, TransferTaskDto } from '@/types/wcs'
 
 export function listDevicesApi(): Promise<DeviceViewDto[]> {
   return unwrapData(httpClient.get<ApiResponse<DeviceViewDto[]>>('/v1/devices'))
@@ -25,5 +25,13 @@ export function clearDeviceFaultApi(deviceId: string): Promise<string> {
 export function queryDeviceStatusApi(deviceId: string): Promise<string> {
   return unwrapVoid(
     httpClient.post<ApiResponse<null>>(`/v1/devices/${encodeURIComponent(deviceId)}/query-status`),
+  )
+}
+
+export function confirmDevicePickupApi(deviceId: string): Promise<TransferTaskDto> {
+  return unwrapData(
+    httpClient.post<ApiResponse<TransferTaskDto>>(
+      `/v1/devices/${encodeURIComponent(deviceId)}/confirm-pickup`,
+    ),
   )
 }

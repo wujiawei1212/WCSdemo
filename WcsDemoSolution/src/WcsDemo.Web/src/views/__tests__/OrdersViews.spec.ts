@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
-import ElementPlus, { ElMessageBox } from 'element-plus'
+import ElementPlus, { ElMessageBox, ElNotification } from 'element-plus'
 import InboundOrdersView from '@/views/InboundOrdersView.vue'
 import OutboundOrdersView from '@/views/OutboundOrdersView.vue'
 import MoveOrdersView from '@/views/MoveOrdersView.vue'
@@ -11,6 +11,8 @@ import * as ordersApi from '@/api/orders'
 import * as itemsApi from '@/api/items'
 import * as locationsApi from '@/api/locations'
 import * as inventoryApi from '@/api/inventory'
+import * as layoutsApi from '@/api/layouts'
+import * as tasksApi from '@/api/tasks'
 
 vi.mock('@/api/orders', () => ({
   listInboundOrdersApi: vi.fn(),
@@ -34,6 +36,13 @@ vi.mock('@/api/locations', () => ({
 }))
 vi.mock('@/api/inventory', () => ({
   listContainersApi: vi.fn(),
+}))
+vi.mock('@/api/layouts', () => ({
+  getCurrentLayoutApi: vi.fn(),
+}))
+vi.mock('@/api/tasks', () => ({
+  listTasksApi: vi.fn(),
+  confirmTaskPickupApi: vi.fn(),
 }))
 
 function setRoleSession(role: 'Operator' | 'Viewer' | 'Admin' = 'Operator') {
@@ -108,6 +117,39 @@ describe('业务单据管理页（入库 / 出库 / 移库）', () => {
         stagedByTaskId: null,
       },
     ])
+    vi.mocked(layoutsApi.getCurrentLayoutApi).mockResolvedValue({
+      warehouseId: 1,
+      warehouseName: '演示仓',
+      currentVersionNumber: 1,
+      publishedAt: '2026-11-30T09:00:00Z',
+      rows: 3,
+      columns: 4,
+      layers: 2,
+      cells: [],
+      buffers: [],
+      chargingStations: [],
+      devices: [
+        {
+          deviceId: 'CONVEYOR-01',
+          kind: 'Conveyor',
+          port: 5401,
+          row: 3,
+          column: 1,
+          layer: 1,
+          initialBattery: null,
+        },
+        {
+          deviceId: 'CONVEYOR-02',
+          kind: 'Conveyor',
+          port: 5402,
+          row: 3,
+          column: 4,
+          layer: 1,
+          initialBattery: null,
+        },
+      ],
+    })
+    vi.mocked(tasksApi.listTasksApi).mockResolvedValue([])
   })
 
   afterEach(() => {
@@ -124,6 +166,7 @@ describe('业务单据管理页（入库 / 出库 / 移库）', () => {
         id: 1,
         orderNo: 'IN-20261130-001',
         status: 'Created',
+        sourceConveyorId: 'CONVEYOR-01',
         createdAt: '2026-11-30T10:00:00Z',
         lines: [{ id: 10, itemId: 1, quantity: 5, targetLocationId: null }],
       },
@@ -138,6 +181,7 @@ describe('业务单据管理页（入库 / 出库 / 移库）', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('IN-20261130-001')
+    expect(wrapper.text()).toContain('CONVEYOR-01')
     const receiveBtn = wrapper.get('[data-testid="receive-IN-20261130-001"]')
     await receiveBtn.trigger('click')
     await flushPromises()
@@ -151,13 +195,52 @@ describe('业务单据管理页（入库 / 出库 / 移库）', () => {
       id: 1,
       orderNo: 'IN-20261130-001',
       status: 'Receiving',
+      sourceConveyorId: 'CONVEYOR-01',
       createdAt: '2026-11-30T10:00:00Z',
       lines: [{ id: 10, itemId: 1, quantity: 5, targetLocationId: 12 }],
     })
     await flushPromises()
   })
 
-  it('OutboundOrdersView 支持整托分配与开始拣货流转并防止重复点击', async () => {
+  it('InboundOrdersView 新建入库单默认选中第 1 条入库输送线并随请求提交 sourceConveyorId', async () => {
+    vi.mocked(ordersApi.listInboundOrdersApi).mockResolvedValue([])
+    vi.mocked(ordersApi.createInboundOrderApi).mockResolvedValue({
+      id: 9,
+      orderNo: 'IN-NEW-001',
+      status: 'Created',
+      sourceConveyorId: 'CONVEYOR-01',
+      createdAt: '2026-11-30T10:10:00Z',
+      lines: [{ id: 90, itemId: 1, quantity: 10, targetLocationId: null }],
+    })
+
+    const wrapper = mountView(InboundOrdersView)
+    await flushPromises()
+
+    const openBtn = wrapper.findAll('button').find((b) => b.text().includes('新建入库单'))
+    expect(openBtn).toBeDefined()
+    await openBtn!.trigger('click')
+    await flushPromises()
+
+    expect(document.body.textContent).toContain('入库输送线')
+    expect(document.body.querySelector('[data-testid="inbound-source-conveyor-select"]')).toBeTruthy()
+
+    const submitBtn = Array.from(document.body.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '创建入库单',
+    )
+    expect(submitBtn).toBeDefined()
+    submitBtn!.click()
+    await flushPromises()
+
+    expect(ordersApi.createInboundOrderApi).toHaveBeenCalledWith({
+      orderNo: null,
+      sourceConveyorId: 'CONVEYOR-01',
+      lines: [{ itemId: 1, quantity: 10 }],
+    })
+  })
+
+  it('OutboundOrdersView 支持整托分配与开始拣货流转，并在拣货后强通知展示分配的出库输送线', async () => {
+    const notifySpy = vi.spyOn(ElNotification, 'success').mockImplementation(() => ({ close: vi.fn() }) as never)
+    const notifyFnSpy = vi.spyOn(ElNotification, 'info').mockImplementation(() => ({ close: vi.fn() }) as never)
     let resolveAllocate!: (value: Awaited<ReturnType<typeof ordersApi.allocateOutboundOrderApi>>) => void
     vi.mocked(ordersApi.listOutboundOrdersApi).mockResolvedValue([
       {
@@ -165,14 +248,14 @@ describe('业务单据管理页（入库 / 出库 / 移库）', () => {
         orderNo: 'OUT-001',
         status: 'Created',
         createdAt: '2026-11-30T10:00:00Z',
-        lines: [{ id: 20, itemId: 1, quantity: 10, containerId: null, sourceLocationId: null }],
+        lines: [{ id: 20, itemId: 1, quantity: 10, containerId: null, sourceLocationId: null, targetConveyorId: null }],
       },
       {
         id: 3,
         orderNo: 'OUT-002',
         status: 'Allocated',
         createdAt: '2026-11-30T10:01:00Z',
-        lines: [{ id: 21, itemId: 1, quantity: 10, containerId: 21, sourceLocationId: 11 }],
+        lines: [{ id: 21, itemId: 1, quantity: 10, containerId: 21, sourceLocationId: 11, targetConveyorId: null }],
       },
     ])
     vi.mocked(ordersApi.allocateOutboundOrderApi).mockReturnValue(
@@ -185,7 +268,9 @@ describe('业务单据管理页（入库 / 出库 / 移库）', () => {
       orderNo: 'OUT-002',
       status: 'Picking',
       createdAt: '2026-11-30T10:01:00Z',
-      lines: [],
+      lines: [
+        { id: 21, itemId: 1, quantity: 10, containerId: 21, sourceLocationId: 11, targetConveyorId: 'CONVEYOR-01' },
+      ],
     })
 
     const wrapper = mountView(OutboundOrdersView)
@@ -210,6 +295,92 @@ describe('业务单据管理页（入库 / 出库 / 移库）', () => {
     await wrapper.get('[data-testid="pick-OUT-002"]').trigger('click')
     await flushPromises()
     expect(ordersApi.pickOutboundOrderApi).toHaveBeenCalledWith('OUT-002')
+    expect(notifySpy.mock.calls.length + notifyFnSpy.mock.calls.length).toBeGreaterThanOrEqual(1)
+    const callArg = (notifySpy.mock.calls[0]?.[0] ?? notifyFnSpy.mock.calls[0]?.[0]) as {
+      title?: string
+      message?: string
+    }
+    expect(callArg?.title).toContain('已分配出库输送线')
+    expect(callArg?.message).toContain('CONVEYOR-01')
+    expect(callArg?.message).toContain('1层 R3-C1')
+  })
+
+  it('OutboundOrdersView 醒目展示主表出库输送线标签、详情横幅与待搬离快捷确认按钮', async () => {
+    vi.mocked(ordersApi.listOutboundOrdersApi).mockResolvedValue([
+      {
+        id: 15,
+        orderNo: 'OUT-GUIDE-01',
+        status: 'Picking',
+        createdAt: '2026-11-30T10:02:00Z',
+        lines: [
+          { id: 41, itemId: 1, quantity: 5, containerId: 21, sourceLocationId: 11, targetConveyorId: 'CONVEYOR-01' },
+        ],
+      },
+    ])
+    vi.mocked(tasksApi.listTasksApi).mockResolvedValue([
+      {
+        id: 701,
+        taskNo: 'TSK-701',
+        type: 'Outbound',
+        priority: 10,
+        status: 'WaitingPickup',
+        sourceCode: 'R1-C01-L1',
+        targetCode: 'CONVEYOR-01',
+        orderNo: 'OUT-GUIDE-01',
+        parentTaskId: null,
+        rerouteCount: 0,
+        waitingForClearance: false,
+        errorCode: null,
+        createdAt: '2026-11-30T10:02:00Z',
+        startedAt: '2026-11-30T10:02:05Z',
+        finishedAt: null,
+      },
+    ])
+    vi.mocked(tasksApi.confirmTaskPickupApi).mockResolvedValue({
+      id: 701,
+      taskNo: 'TSK-701',
+      type: 'Outbound',
+      priority: 10,
+      status: 'Completed',
+      sourceCode: 'R1-C01-L1',
+      targetCode: 'CONVEYOR-01',
+      orderNo: 'OUT-GUIDE-01',
+      parentTaskId: null,
+      rerouteCount: 0,
+      waitingForClearance: false,
+      errorCode: null,
+      createdAt: '2026-11-30T10:02:00Z',
+      startedAt: '2026-11-30T10:02:05Z',
+      finishedAt: '2026-11-30T10:03:00Z',
+    })
+
+    const wrapper = mountView(OutboundOrdersView)
+    await flushPromises()
+
+    const tag = wrapper.find('.conveyor-highlight-tag')
+    expect(tag.exists()).toBe(true)
+    expect(tag.text()).toContain('CONVEYOR-01')
+    expect(tag.text()).toContain('1层 R3-C1')
+    expect(wrapper.text()).toContain('待搬离')
+
+    // 打开详情抽屉，检查顶部醒目接货横幅与快捷确认按钮
+    const detailBtn = wrapper.findAll('button').find((b) => b.text().trim() === '详情')
+    expect(detailBtn).toBeDefined()
+    await detailBtn!.trigger('click')
+    await flushPromises()
+
+    const banner = document.body.querySelector('[data-testid="outbound-conveyor-banner"]')
+    expect(banner).toBeTruthy()
+    expect(banner?.textContent).toContain('CONVEYOR-01')
+    expect(banner?.textContent).toContain('1层 R3-C1')
+
+    const confirmBtn = document.body.querySelector(
+      '[data-testid="drawer-confirm-pickup-701"]',
+    ) as HTMLButtonElement
+    expect(confirmBtn).toBeTruthy()
+    confirmBtn.click()
+    await flushPromises()
+    expect(tasksApi.confirmTaskPickupApi).toHaveBeenCalledWith(701)
   })
 
   it('OutboundOrdersView 仅在 Created / Allocated 状态渲染取消按钮，Picking 状态禁止取消', async () => {
@@ -219,21 +390,21 @@ describe('业务单据管理页（入库 / 出库 / 移库）', () => {
         orderNo: 'OUT-CREATED',
         status: 'Created',
         createdAt: '2026-11-30T10:00:00Z',
-        lines: [{ id: 30, itemId: 1, quantity: 5, containerId: null, sourceLocationId: null }],
+        lines: [{ id: 30, itemId: 1, quantity: 5, containerId: null, sourceLocationId: null, targetConveyorId: null }],
       },
       {
         id: 12,
         orderNo: 'OUT-ALLOCATED',
         status: 'Allocated',
         createdAt: '2026-11-30T10:01:00Z',
-        lines: [{ id: 31, itemId: 1, quantity: 5, containerId: 21, sourceLocationId: 11 }],
+        lines: [{ id: 31, itemId: 1, quantity: 5, containerId: 21, sourceLocationId: 11, targetConveyorId: null }],
       },
       {
         id: 13,
         orderNo: 'OUT-PICKING',
         status: 'Picking',
         createdAt: '2026-11-30T10:02:00Z',
-        lines: [{ id: 32, itemId: 1, quantity: 5, containerId: 21, sourceLocationId: 11 }],
+        lines: [{ id: 32, itemId: 1, quantity: 5, containerId: 21, sourceLocationId: 11, targetConveyorId: 'CONVEYOR-01' }],
       },
     ])
 
@@ -336,6 +507,7 @@ describe('业务单据管理页（入库 / 出库 / 移库）', () => {
         id: 1,
         orderNo: 'IN-20261130-001',
         status: 'Created',
+        sourceConveyorId: 'CONVEYOR-01',
         createdAt: '2026-11-30T10:00:00Z',
         lines: [{ id: 10, itemId: 1, quantity: 5, targetLocationId: null }],
       },
@@ -346,7 +518,7 @@ describe('业务单据管理页（入库 / 出库 / 移库）', () => {
         orderNo: 'OUT-001',
         status: 'Created',
         createdAt: '2026-11-30T10:00:00Z',
-        lines: [{ id: 20, itemId: 1, quantity: 10, containerId: null, sourceLocationId: null }],
+        lines: [{ id: 20, itemId: 1, quantity: 10, containerId: null, sourceLocationId: null, targetConveyorId: null }],
       },
     ])
     vi.mocked(ordersApi.listMoveOrdersApi).mockResolvedValue([])

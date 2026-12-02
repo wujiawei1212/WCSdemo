@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import {
   allocateOutboundOrderApi,
@@ -11,9 +11,13 @@ import {
   pickOutboundOrderApi,
 } from '@/api/orders'
 import { listItemsApi } from '@/api/items'
+import { getCurrentLayoutApi } from '@/api/layouts'
 import { listLocationsApi } from '@/api/locations'
 import { listContainersApi } from '@/api/inventory'
+import { confirmTaskPickupApi, listTasksApi } from '@/api/tasks'
 import { useAuth } from '@/composables/useAuth'
+import type { LayoutDeviceModel } from '@/types/layout'
+import type { TransferTaskDto } from '@/types/wcs'
 import type {
   ContainerViewDto,
   ItemDto,
@@ -34,6 +38,9 @@ const orders = ref<OutboundOrderDto[]>([])
 const items = ref<ItemDto[]>([])
 const locations = ref<LocationDto[]>([])
 const containers = ref<ContainerViewDto[]>([])
+const conveyors = ref<LayoutDeviceModel[]>([])
+const waitingPickupTasks = ref<TransferTaskDto[]>([])
+const confirmingTaskId = ref<number | null>(null)
 const busyOrders = ref<Record<string, boolean>>({})
 
 const createDialogOpen = ref(false)
@@ -48,6 +55,17 @@ const createForm = reactive({
 const itemMap = computed(() => new Map(items.value.map((i) => [i.id, i])))
 const locationMap = computed(() => new Map(locations.value.map((l) => [l.id, l])))
 const containerMap = computed(() => new Map(containers.value.map((c) => [c.id, c])))
+const conveyorMap = computed(() => new Map(conveyors.value.map((c) => [c.deviceId.toUpperCase(), c])))
+const waitingTasksByOrderNo = computed(() => {
+  const map = new Map<string, TransferTaskDto[]>()
+  for (const task of waitingPickupTasks.value) {
+    if (!task.orderNo) continue
+    const list = map.get(task.orderNo) ?? []
+    list.push(task)
+    map.set(task.orderNo, list)
+  }
+  return map
+})
 
 function isOrderBusy(orderNo: string): boolean {
   return Boolean(busyOrders.value[orderNo])
@@ -66,16 +84,24 @@ function setOrderBusy(orderNo: string, busy: boolean): void {
 async function loadAll(): Promise<void> {
   loading.value = true
   try {
-    const [orderList, itemList, locList, containerList] = await Promise.all([
+    const [orderList, itemList, locList, containerList, layout, waitingTasks] = await Promise.all([
       listOutboundOrdersApi(statusFilter.value || null),
       listItemsApi(),
       listLocationsApi(),
       listContainersApi(),
+      getCurrentLayoutApi().catch(() => null),
+      listTasksApi({ status: 'WaitingPickup' }).catch(() => []),
     ])
     orders.value = orderList
     items.value = itemList
     locations.value = locList
     containers.value = containerList
+    conveyors.value = layout ? layout.devices.filter((d) => d.kind === 'Conveyor') : []
+    waitingPickupTasks.value = waitingTasks
+    if (currentOrder.value) {
+      const refreshed = orderList.find((o) => o.orderNo === currentOrder.value!.orderNo)
+      if (refreshed) currentOrder.value = refreshed
+    }
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : '加载出库单失败')
   } finally {
@@ -148,8 +174,17 @@ async function handlePick(order: OutboundOrderDto): Promise<void> {
     } catch {
       return
     }
-    await pickOutboundOrderApi(order.orderNo)
-    ElMessage.success(`出库单 ${order.orderNo} 已开始拣货并生成出库任务`)
+    const pickedOrder = await pickOutboundOrderApi(order.orderNo)
+    const assignedConveyors = getOrderConveyors(pickedOrder)
+    const conveyorGuide =
+      assignedConveyors.length > 0
+        ? `出库单 ${pickedOrder.orderNo} 已开始拣货，请前往 ${assignedConveyors.map(formatConveyorWithCoord).join('、')} 等待搬运`
+        : `出库单 ${pickedOrder.orderNo} 已开始拣货并生成出库任务`
+    ElNotification.success({
+      title: '已分配出库输送线（请前往接货）',
+      message: conveyorGuide,
+      duration: 8000,
+    })
     await loadAll()
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : '开始拣货失败')
@@ -201,6 +236,47 @@ function locationDisplay(locationId: number | null): string {
   return locationMap.value.get(locationId)?.code ?? `库位 #${locationId}`
 }
 
+function getOrderConveyors(order: OutboundOrderDto): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const line of order.lines) {
+    const cid = line.targetConveyorId?.trim()
+    if (cid && !seen.has(cid.toUpperCase())) {
+      seen.add(cid.toUpperCase())
+      result.push(cid)
+    }
+  }
+  return result
+}
+
+function formatConveyorTag(deviceId: string): string {
+  const conv = conveyorMap.value.get(deviceId.toUpperCase())
+  return conv ? `${deviceId} · ${conv.layer}层 R${conv.row}-C${conv.column}` : deviceId
+}
+
+function formatConveyorWithCoord(deviceId: string): string {
+  const conv = conveyorMap.value.get(deviceId.toUpperCase())
+  return conv ? `${deviceId} (${conv.layer}层 R${conv.row}-C${conv.column})` : deviceId
+}
+
+function getOrderWaitingTasks(orderNo: string): TransferTaskDto[] {
+  return waitingTasksByOrderNo.value.get(orderNo) ?? []
+}
+
+async function handleConfirmPickup(task: TransferTaskDto): Promise<void> {
+  if (confirmingTaskId.value !== null) return
+  confirmingTaskId.value = task.id
+  try {
+    await confirmTaskPickupApi(task.id)
+    ElMessage.success(`已确认 ${task.targetCode} 货物搬离，输送线通道已释放`)
+    await loadAll()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '确认搬离失败')
+  } finally {
+    confirmingTaskId.value = null
+  }
+}
+
 onMounted(() => void loadAll())
 </script>
 
@@ -229,7 +305,42 @@ onMounted(() => void loadAll())
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="明细汇总" min-width="240">
+      <el-table-column label="出库输送线（接货口）" min-width="255">
+        <template #default="{ row }">
+          <div class="conveyor-cell">
+            <template v-if="getOrderConveyors(row).length > 0">
+              <el-tag
+                v-for="cid in getOrderConveyors(row)"
+                :key="cid"
+                effect="dark"
+                :type="row.status === 'Picking' ? 'warning' : 'success'"
+                class="conveyor-highlight-tag"
+              >
+                {{ formatConveyorTag(cid) }}
+              </el-tag>
+            </template>
+            <span v-else class="conveyor-empty">--</span>
+
+            <template v-if="getOrderWaitingTasks(row.orderNo).length > 0">
+              <el-tag effect="dark" type="danger" size="small" class="waiting-pickup-badge">
+                待搬离 {{ getOrderWaitingTasks(row.orderNo).length }}
+              </el-tag>
+              <el-button
+                v-for="wt in isOperatorOrAbove ? getOrderWaitingTasks(row.orderNo) : []"
+                :key="wt.id"
+                size="small"
+                type="warning"
+                :loading="confirmingTaskId === wt.id"
+                :data-testid="`confirm-pickup-task-${wt.id}`"
+                @click="handleConfirmPickup(wt)"
+              >
+                确认已搬离
+              </el-button>
+            </template>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column label="明细汇总" min-width="220">
         <template #default="{ row }">{{ summarizeLines(row.lines) }}</template>
       </el-table-column>
       <el-table-column label="创建时间" width="170">
@@ -316,8 +427,41 @@ onMounted(() => void loadAll())
       </template>
     </el-dialog>
 
-    <el-drawer v-model="detailDrawerOpen" :title="currentOrder ? `出库单：${currentOrder.orderNo}` : '出库单详情'" size="560px">
+    <el-drawer v-model="detailDrawerOpen" :title="currentOrder ? `出库单：${currentOrder.orderNo}` : '出库单详情'" size="660px">
       <template v-if="currentOrder">
+        <div
+          v-if="getOrderConveyors(currentOrder).length > 0"
+          class="conveyor-guide-banner"
+          data-testid="outbound-conveyor-banner"
+        >
+          <div class="banner-head">
+            <span class="banner-badge">出库接货口</span>
+            <strong class="banner-conveyors">
+              {{ getOrderConveyors(currentOrder).map(formatConveyorWithCoord).join('、') }}
+            </strong>
+          </div>
+          <div class="banner-desc">请现场人员前往上述出库输送线口等待货物送达并及时搬离。</div>
+          <div
+            v-if="getOrderWaitingTasks(currentOrder.orderNo).length > 0"
+            class="banner-waiting-bar"
+          >
+            <el-tag effect="dark" type="danger" size="small">货物已到达站台 · 待确认搬离</el-tag>
+            <div v-if="isOperatorOrAbove" class="banner-actions">
+              <el-button
+                v-for="wt in getOrderWaitingTasks(currentOrder.orderNo)"
+                :key="wt.id"
+                type="warning"
+                size="small"
+                :loading="confirmingTaskId === wt.id"
+                :data-testid="`drawer-confirm-pickup-${wt.id}`"
+                @click="handleConfirmPickup(wt)"
+              >
+                确认已搬离（释放 {{ wt.targetCode }}）
+              </el-button>
+            </div>
+          </div>
+        </div>
+
         <el-descriptions :column="2" border size="small" style="margin-bottom: 14px">
           <el-descriptions-item label="单号">{{ currentOrder.orderNo }}</el-descriptions-item>
           <el-descriptions-item label="状态">{{ OUTBOUND_STATUS_META[currentOrder.status].label }}</el-descriptions-item>
@@ -327,12 +471,25 @@ onMounted(() => void loadAll())
           <el-table-column label="物料">
             <template #default="{ row }">{{ itemDisplay(row.itemId) }}</template>
           </el-table-column>
-          <el-table-column prop="quantity" label="数量" width="75" />
-          <el-table-column label="分配容器" width="120">
+          <el-table-column prop="quantity" label="数量" width="70" />
+          <el-table-column label="分配容器" width="115">
             <template #default="{ row }">{{ containerDisplay(row.containerId) }}</template>
           </el-table-column>
-          <el-table-column label="源库位" width="115">
+          <el-table-column label="源库位" width="110">
             <template #default="{ row }">{{ locationDisplay(row.sourceLocationId) }}</template>
+          </el-table-column>
+          <el-table-column label="出库输送线" min-width="180">
+            <template #default="{ row }">
+              <el-tag
+                v-if="row.targetConveyorId"
+                effect="dark"
+                :type="currentOrder.status === 'Picking' ? 'warning' : 'success'"
+                class="conveyor-highlight-tag"
+              >
+                {{ formatConveyorTag(row.targetConveyorId) }}
+              </el-tag>
+              <span v-else>--</span>
+            </template>
           </el-table-column>
         </el-table>
       </template>
@@ -346,4 +503,39 @@ onMounted(() => void loadAll())
 .filters, .actions { display: flex; gap: 10px; align-items: center; }
 .lines-editor { width: 100%; display: flex; flex-direction: column; gap: 8px; }
 .line-row { display: flex; gap: 8px; align-items: center; }
+.conveyor-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.conveyor-highlight-tag { font-weight: 700; letter-spacing: 0.2px; }
+.conveyor-empty { color: var(--wcs-text-muted); }
+.waiting-pickup-badge { font-weight: 600; }
+.conveyor-guide-banner {
+  margin-bottom: 14px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 2px solid #ea580c;
+  background: linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.banner-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.banner-badge {
+  background: #ea580c;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+.banner-conveyors { font-size: 17px; color: #9a3412; letter-spacing: 0.3px; }
+.banner-desc { font-size: 13px; color: #7c2d12; }
+.banner-waiting-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #fdba74;
+}
+.banner-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 </style>

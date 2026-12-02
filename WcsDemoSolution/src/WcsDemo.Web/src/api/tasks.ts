@@ -34,3 +34,9 @@ export function listTaskEventsApi(taskId: number): Promise<TaskEventDto[]> {
 export function requeueTaskApi(taskId: number): Promise<TransferTaskDto> {
   return unwrapData(httpClient.post<ApiResponse<TransferTaskDto>>(`/v1/tasks/${taskId}/requeue`))
 }
+
+export function confirmTaskPickupApi(taskId: number): Promise<TransferTaskDto> {
+  return unwrapData(
+    httpClient.post<ApiResponse<TransferTaskDto>>(`/v1/tasks/${taskId}/confirm-pickup`),
+  )
+}

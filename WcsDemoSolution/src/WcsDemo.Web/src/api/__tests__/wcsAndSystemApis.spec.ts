@@ -6,6 +6,7 @@ import {
   listReservationsApi,
   clearDeviceFaultApi,
   queryDeviceStatusApi,
+  confirmDevicePickupApi,
 } from '@/api/devices'
 import {
   getTaskByNoApi,
@@ -13,6 +14,7 @@ import {
   listTaskStepsApi,
   listTaskEventsApi,
   requeueTaskApi,
+  confirmTaskPickupApi,
 } from '@/api/tasks'
 import {
   listChargingPoliciesApi,
@@ -89,6 +91,10 @@ describe('WCS、参数配置与系统管理 API 客户端', () => {
     expect(getSpy).toHaveBeenCalledWith('/v1/tasks/5/events')
     await requeueTaskApi(5)
     expect(postSpy).toHaveBeenCalledWith('/v1/tasks/5/requeue')
+    await confirmTaskPickupApi(8)
+    expect(postSpy).toHaveBeenCalledWith('/v1/tasks/8/confirm-pickup')
+    await confirmDevicePickupApi('CONVEYOR-01')
+    expect(postSpy).toHaveBeenCalledWith('/v1/devices/CONVEYOR-01/confirm-pickup')
 
     await listChargingPoliciesApi()
     expect(getSpy).toHaveBeenCalledWith('/v1/settings/charging-policies')
@@ -124,8 +130,12 @@ describe('WCS、参数配置与系统管理 API 客户端', () => {
       failOnTaskNumber: 0,
       waitTimeoutSeconds: 60,
       rerouteLimit: 0,
+      autoConfirmOutboundPickup: false,
     })
-    expect(putSpy).toHaveBeenCalledWith('/v1/settings/simulation', expect.any(Object))
+    expect(putSpy).toHaveBeenCalledWith(
+      '/v1/settings/simulation',
+      expect.objectContaining({ autoConfirmOutboundPickup: false }),
+    )
 
     await listUsersApi()
     expect(getSpy).toHaveBeenCalledWith('/v1/users')

@@ -35,6 +35,7 @@ export interface CanvasLiveDevice {
   hoistLayer?: number | null
   isLowBattery?: boolean
   isWaitingAlert?: boolean
+  waitingPickup?: boolean
 }
 
 /** 阶段 7 监控大屏空间预约格叠加信息 */

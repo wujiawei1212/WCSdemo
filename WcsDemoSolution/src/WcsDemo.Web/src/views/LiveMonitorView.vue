@@ -6,6 +6,7 @@ import { Refresh } from '@element-plus/icons-vue'
 import { getCurrentLayoutApi } from '@/api/layouts'
 import { listLocationsApi } from '@/api/locations'
 import { listContainersApi } from '@/api/inventory'
+import { confirmTaskPickupApi, listTasksApi } from '@/api/tasks'
 import { useAuthStore } from '@/stores/auth'
 import { useDeviceStore } from '@/stores/devices'
 import { useRealtime } from '@/composables/useRealtime'
@@ -18,6 +19,7 @@ import type {
 } from '@/components/warehouse-canvas/types'
 import { ApiError } from '@/types/api'
 import type { PublishedLayoutModel } from '@/types/layout'
+import type { TransferTaskDto } from '@/types/wcs'
 import type { ContainerViewDto, LocationDto } from '@/types/wms'
 import type { SelectedCellCoord } from '@/stores/layout'
 import {
@@ -41,6 +43,8 @@ const currentLayer = ref(1)
 const showReservations = ref(true)
 const locations = ref<LocationDto[]>([])
 const containers = ref<ContainerViewDto[]>([])
+const waitingPickupTasks = ref<TransferTaskDto[]>([])
+const confirmingTaskId = ref<number | null>(null)
 const selectedCell = ref<SelectedCellCoord | null>(null)
 const selectedDeviceId = ref<string | null>(null)
 
@@ -115,11 +119,37 @@ const locationOverlays = computed<CanvasLocationOverlay[]>(() => {
   return overlays
 })
 
+const waitingPickupByConveyor = computed(() => {
+  const map = new Map<string, TransferTaskDto>()
+  for (const task of waitingPickupTasks.value) {
+    if (task.targetCode) {
+      map.set(task.targetCode.toUpperCase(), task)
+    }
+  }
+  return map
+})
+
+const layoutDeviceById = computed(() => {
+  const map = new Map<string, PublishedLayoutModel['devices'][number]>()
+  for (const dev of layout.value?.devices ?? []) {
+    map.set(dev.deviceId.toUpperCase(), dev)
+  }
+  return map
+})
+
+function formatConveyorCoord(deviceId: string): string {
+  const dev = layoutDeviceById.value.get(deviceId.toUpperCase())
+  return dev ? `${dev.layer}层 R${dev.row}-C${dev.column}` : ''
+}
+
+function getConveyorWaitingTask(deviceId: string): TransferTaskDto | null {
+  return waitingPickupByConveyor.value.get(deviceId.toUpperCase()) ?? null
+}
+
 const liveDevices = computed<CanvasLiveDevice[]>(() => {
   if (!layout.value) return []
-  const layoutDeviceById = new Map(layout.value.devices.map((d) => [d.deviceId, d]))
   return deviceStore.devices.map((d) => {
-    const spec = layoutDeviceById.get(d.deviceId)
+    const spec = layoutDeviceById.value.get(d.deviceId.toUpperCase())
     const isLow =
       d.kind === 'Shuttle' &&
       d.batteryLevel !== null &&
@@ -139,6 +169,8 @@ const liveDevices = computed<CanvasLiveDevice[]>(() => {
       hoistLayer: d.kind === 'Lift' ? (d.layer ?? 1) : null,
       isLowBattery: isLow,
       isWaitingAlert: deviceStore.waitingDeviceIds.has(d.deviceId),
+      waitingPickup:
+        d.kind === 'Conveyor' && waitingPickupByConveyor.value.has(d.deviceId.toUpperCase()),
     }
   })
 })
@@ -157,11 +189,32 @@ const currentLayerReservations = computed<CanvasReservationOverlay[]>(() => {
         kind: res.kind,
       })
     } else if (parsed.type === 'ChargingStation' && parsed.layer === currentLayer.value) {
-      const station = layout.value.chargingStations.find((s) => s.layer === currentLayer.value)
-      if (station) {
+      if (parsed.row != null && parsed.column != null) {
         list.push({
-          row: station.row,
-          column: station.column,
+          row: parsed.row,
+          column: parsed.column,
+          deviceId: res.deviceId,
+          kind: 'Exclusive',
+        })
+      } else {
+        const station = layout.value.chargingStations.find((s) => s.layer === currentLayer.value)
+        if (station) {
+          list.push({
+            row: station.row,
+            column: station.column,
+            deviceId: res.deviceId,
+            kind: 'Exclusive',
+          })
+        }
+      }
+    } else if (parsed.type === 'ConveyorPort') {
+      const conveyor = layout.value.devices.find(
+        (d) => d.kind === 'Conveyor' && d.deviceId.toUpperCase() === parsed.deviceId.toUpperCase(),
+      )
+      if (conveyor && conveyor.layer === currentLayer.value) {
+        list.push({
+          row: conveyor.row,
+          column: conveyor.column,
           deviceId: res.deviceId,
           kind: 'Exclusive',
         })
@@ -188,6 +241,11 @@ const selectedDevice = computed(() =>
     ? deviceStore.devices.find((d) => d.deviceId === selectedDeviceId.value) ?? null
     : null,
 )
+
+const selectedDeviceWaitingTask = computed(() => {
+  if (!selectedDevice.value || selectedDevice.value.kind !== 'Conveyor') return null
+  return waitingPickupByConveyor.value.get(selectedDevice.value.deviceId.toUpperCase()) ?? null
+})
 
 const selectedLocation = computed(() => {
   const cell = selectedCell.value
@@ -241,9 +299,10 @@ async function refreshSnapshot(): Promise<void> {
       }
     }
 
-    const [locList, containerList] = await Promise.all([
+    const [locList, containerList, waitingTasks] = await Promise.all([
       listLocationsApi(),
       listContainersApi(),
+      listTasksApi({ status: 'WaitingPickup' }).catch(() => []),
       deviceStore.loadDevices(),
       deviceStore.loadReservations(),
       deviceStore.loadLowBatteryThreshold(),
@@ -251,6 +310,7 @@ async function refreshSnapshot(): Promise<void> {
     if (isUnmounted) return
     locations.value = locList
     containers.value = containerList
+    waitingPickupTasks.value = waitingTasks
   } catch (err) {
     if (!isUnmounted) {
       ElMessage.error(err instanceof Error ? err.message : '加载监控数据失败')
@@ -271,6 +331,20 @@ async function handleClearFault(deviceId: string): Promise<void> {
   }
 }
 
+async function handleConfirmPickup(task: TransferTaskDto): Promise<void> {
+  if (confirmingTaskId.value !== null) return
+  confirmingTaskId.value = task.id
+  try {
+    await confirmTaskPickupApi(task.id)
+    ElMessage.success(`已确认输送线 ${task.targetCode} 货物搬离，通道已释放`)
+    await refreshSnapshot()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '确认搬离失败')
+  } finally {
+    confirmingTaskId.value = null
+  }
+}
+
 function handleSelectCell(coord: SelectedCellCoord | null): void {
   selectedCell.value = coord
   if (coord) selectedDeviceId.value = null
@@ -286,6 +360,17 @@ function refreshReservationsSilently(): void {
   void deviceStore.loadReservations().catch(() => {
     // 预约轮询与进度推送允许静默失败，避免未捕获 Promise 拒绝
   })
+}
+
+function refreshWaitingPickupTasksSilently(): void {
+  if (isUnmounted || !authStore.isAuthenticated) return
+  void listTasksApi({ status: 'WaitingPickup' })
+    .then((list) => {
+      if (!isUnmounted) waitingPickupTasks.value = list
+    })
+    .catch(() => {
+      // 待搬离任务轮询允许静默失败
+    })
 }
 
 onMounted(async () => {
@@ -305,6 +390,11 @@ onMounted(async () => {
   extraUnsubs = [
     realtime.on('TaskProgress', () => {
       refreshReservationsSilently()
+      refreshWaitingPickupTasksSilently()
+    }),
+    realtime.on('TaskWaiting', () => {
+      refreshReservationsSilently()
+      refreshWaitingPickupTasksSilently()
     }),
     realtime.on('TaskCompleted', () => {
       void refreshSnapshot()
@@ -350,6 +440,15 @@ onBeforeUnmount(() => {
         </el-tag>
         <el-tag v-if="deviceStore.lowBatteryDevices.length > 0" size="small" type="warning">
           低电量 {{ deviceStore.lowBatteryDevices.length }}
+        </el-tag>
+        <el-tag
+          v-if="waitingPickupTasks.length > 0"
+          size="small"
+          type="warning"
+          effect="dark"
+          data-testid="toolbar-waiting-pickup-tag"
+        >
+          待搬离 {{ waitingPickupTasks.length }}
         </el-tag>
       </div>
 
@@ -408,6 +507,47 @@ onBeforeUnmount(() => {
       </div>
 
       <aside class="monitor-sidebar">
+        <el-card
+          v-if="waitingPickupTasks.length > 0"
+          shadow="never"
+          class="side-card waiting-pickup-card"
+          data-testid="waiting-pickup-card"
+        >
+          <template #header>
+            <div class="card-header waiting-card-header">
+              <span>出库待搬离提醒 ({{ waitingPickupTasks.length }})</span>
+              <el-tag size="small" type="danger" effect="dark">请前往接货</el-tag>
+            </div>
+          </template>
+          <div class="waiting-pickup-list">
+            <div v-for="wt in waitingPickupTasks" :key="wt.id" class="waiting-pickup-item">
+              <div class="waiting-item-top">
+                <el-tag effect="dark" type="warning" size="small" class="waiting-conveyor-tag">
+                  {{ wt.targetCode }}
+                  <template v-if="formatConveyorCoord(wt.targetCode)">
+                    · {{ formatConveyorCoord(wt.targetCode) }}
+                  </template>
+                </el-tag>
+              </div>
+              <div class="waiting-item-meta">
+                <span>出库单：<strong>{{ wt.orderNo || '--' }}</strong></span>
+                <span>任务：{{ wt.taskNo }}</span>
+              </div>
+              <div v-if="isOperatorOrAbove" class="waiting-item-actions">
+                <el-button
+                  type="warning"
+                  size="small"
+                  :loading="confirmingTaskId === wt.id"
+                  :data-testid="`monitor-confirm-pickup-${wt.id}`"
+                  @click="handleConfirmPickup(wt)"
+                >
+                  确认已搬离
+                </el-button>
+              </div>
+            </div>
+          </div>
+        </el-card>
+
         <el-card shadow="never" class="side-card">
           <template #header>
             <div class="card-header">
@@ -443,6 +583,44 @@ onBeforeUnmount(() => {
                 {{ selectedDevice.isLoaded ? '载货中' : '空车' }}
                 {{ selectedDevice.inHoist ? `· 在轿厢(${selectedDevice.hoistId})` : '' }}
               </span>
+            </div>
+            <div v-if="selectedDevice.kind === 'Conveyor'" class="detail-row">
+              <span class="label">站台状态</span>
+              <span>
+                <el-tag
+                  size="small"
+                  :type="selectedDevice.isLoaded ? 'warning' : 'info'"
+                  :effect="selectedDevice.isLoaded ? 'dark' : 'plain'"
+                >
+                  {{ selectedDevice.isLoaded ? '站台有货' : '空闲无货' }}
+                </el-tag>
+                <el-tag
+                  v-if="selectedDeviceWaitingTask"
+                  size="small"
+                  type="danger"
+                  effect="dark"
+                  style="margin-left: 4px"
+                >
+                  待搬离
+                </el-tag>
+              </span>
+            </div>
+            <div v-if="selectedDeviceWaitingTask" class="detail-row">
+              <span class="label">关联出库单</span>
+              <strong>{{ selectedDeviceWaitingTask.orderNo || selectedDeviceWaitingTask.taskNo }}</strong>
+            </div>
+            <div
+              v-if="isOperatorOrAbove && selectedDeviceWaitingTask"
+              class="detail-actions"
+            >
+              <el-button
+                type="warning"
+                size="small"
+                :loading="confirmingTaskId === selectedDeviceWaitingTask.id"
+                @click="handleConfirmPickup(selectedDeviceWaitingTask)"
+              >
+                确认已搬离
+              </el-button>
             </div>
             <div v-if="isOperatorOrAbove && selectedDevice.state === 'Fault'" class="detail-actions">
               <el-button type="danger" size="small" @click="handleClearFault(selectedDevice.deviceId)">
@@ -489,6 +667,14 @@ onBeforeUnmount(() => {
               <div class="mini-top">
                 <strong>{{ dev.deviceId }}</strong>
                 <div class="mini-tags">
+                  <el-tag
+                    v-if="dev.kind === 'Conveyor' && waitingPickupByConveyor.has(dev.deviceId.toUpperCase())"
+                    size="small"
+                    type="danger"
+                    effect="dark"
+                  >
+                    待搬离
+                  </el-tag>
                   <el-tag v-if="dev.isLoaded" size="small" type="warning" effect="dark">载货</el-tag>
                   <el-tag v-if="dev.inHoist" size="small" type="primary" effect="plain">轿厢</el-tag>
                   <el-tag size="small" :type="DEVICE_STATE_META[dev.state].type">
@@ -498,7 +684,16 @@ onBeforeUnmount(() => {
               </div>
               <div class="mini-sub">
                 <span>{{ formatDeviceLocation(dev) }}</span>
-                <span v-if="dev.batteryLevel !== null">电量 {{ dev.batteryLevel.toFixed(0) }}%</span>
+                <el-button
+                  v-if="isOperatorOrAbove && dev.kind === 'Conveyor' && getConveyorWaitingTask(dev.deviceId)"
+                  size="small"
+                  type="warning"
+                  link
+                  @click.stop="handleConfirmPickup(getConveyorWaitingTask(dev.deviceId)!)"
+                >
+                  确认已搬离
+                </el-button>
+                <span v-else-if="dev.batteryLevel !== null">电量 {{ dev.batteryLevel.toFixed(0) }}%</span>
               </div>
             </div>
           </div>
@@ -721,5 +916,39 @@ onBeforeUnmount(() => {
   color: var(--wcs-text-muted);
   font-size: 12px;
   padding: 16px 0;
+}
+.waiting-pickup-card {
+  border: 2px solid #ea580c;
+  background: #fff7ed;
+}
+.waiting-card-header {
+  color: #9a3412;
+}
+.waiting-pickup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.waiting-pickup-item {
+  border: 1px solid #fdba74;
+  background: #ffffff;
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.waiting-conveyor-tag {
+  font-weight: 700;
+}
+.waiting-item-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #7c2d12;
+}
+.waiting-item-actions {
+  display: flex;
+  justify-content: flex-end;
 }
 </style>

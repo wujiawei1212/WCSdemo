@@ -90,12 +90,14 @@ export interface InboundOrderDto {
   id: number
   orderNo: string
   status: InboundOrderStatus
+  sourceConveyorId: string | null
   createdAt: string
   lines: InboundOrderLineDto[]
 }
 
 export interface CreateInboundOrderRequest {
   orderNo?: string | null
+  sourceConveyorId?: string | null
   lines: CreateOrderLineRequest[]
 }
 
@@ -105,6 +107,7 @@ export interface OutboundOrderLineDto {
   quantity: number
   containerId: number | null
   sourceLocationId: number | null
+  targetConveyorId: string | null
 }
 
 export interface OutboundOrderDto {

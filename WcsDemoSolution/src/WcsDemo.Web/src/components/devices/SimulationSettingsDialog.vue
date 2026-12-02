@@ -32,6 +32,7 @@ const form = reactive<UpdateSimulationSettingRequest>({
   failOnTaskNumber: 0,
   waitTimeoutSeconds: 60,
   rerouteLimit: 0,
+  autoConfirmOutboundPickup: true,
 })
 
 async function loadSetting(): Promise<void> {
@@ -52,6 +53,7 @@ async function loadSetting(): Promise<void> {
       failOnTaskNumber: data.failOnTaskNumber,
       waitTimeoutSeconds: data.waitTimeoutSeconds,
       rerouteLimit: data.rerouteLimit,
+      autoConfirmOutboundPickup: data.autoConfirmOutboundPickup ?? true,
     })
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : '加载仿真参数失败')
@@ -182,6 +184,21 @@ async function handleSave(): Promise<void> {
           </el-form-item>
         </el-col>
       </el-row>
+
+      <el-divider content-position="left">输送线出库搬离确认</el-divider>
+      <el-form-item label="出库搬离模式">
+        <div class="pickup-switch-wrap">
+          <el-switch
+            v-model="form.autoConfirmOutboundPickup"
+            data-testid="auto-confirm-pickup-switch"
+            active-text="自动确认（默认）"
+            inactive-text="手动确认"
+          />
+          <div class="pickup-hint">
+            开启后货物送达出库输送线即自动放行完成；关闭后需人工确认已搬离才释放输送线口。
+          </div>
+        </div>
+      </el-form-item>
     </el-form>
 
     <template #footer>
@@ -198,3 +215,16 @@ async function handleSave(): Promise<void> {
     </template>
   </el-dialog>
 </template>
+
+<style scoped>
+.pickup-switch-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pickup-hint {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--wcs-text-muted);
+}
+</style>

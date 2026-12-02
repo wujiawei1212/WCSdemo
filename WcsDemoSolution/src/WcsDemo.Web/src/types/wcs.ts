@@ -14,10 +14,17 @@ export type ReservationResourceType =
   | 'HoistAccess'
   | 'HoistCabin'
   | 'HoistShaft'
+  | 'ConveyorPort'
 
 export type ReservationKind = 'Physical' | 'Window' | 'Exclusive'
 
-export type TaskEventType = 'ReservationWait' | 'Reroute' | 'Clearance' | 'Restore' | 'Fault'
+export type TaskEventType =
+  | 'ReservationWait'
+  | 'Reroute'
+  | 'Clearance'
+  | 'Restore'
+  | 'Fault'
+  | 'WaitingPickup'
 
 export type ChargingPriority = 'Low' | 'Normal' | 'High'
 
@@ -128,6 +135,7 @@ export interface SimulationSettingDto {
   failOnTaskNumber: number
   waitTimeoutSeconds: number
   rerouteLimit: number
+  autoConfirmOutboundPickup: boolean
 }
 
 export type UpdateSimulationSettingRequest = Omit<SimulationSettingDto, 'id'>

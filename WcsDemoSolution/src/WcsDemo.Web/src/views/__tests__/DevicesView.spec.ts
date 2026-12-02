@@ -6,6 +6,7 @@ import DevicesView from '@/views/DevicesView.vue'
 import { useAuthStore } from '@/stores/auth'
 import * as devicesApi from '@/api/devices'
 import * as settingsApi from '@/api/settings'
+import * as tasksApi from '@/api/tasks'
 
 const unsubscribeSpy = vi.fn()
 const connectMock = vi.fn().mockResolvedValue(undefined)
@@ -16,10 +17,14 @@ vi.mock('@/api/devices', () => ({
   listReservationsApi: vi.fn(),
   clearDeviceFaultApi: vi.fn(),
   queryDeviceStatusApi: vi.fn(),
+  confirmDevicePickupApi: vi.fn(),
 }))
 vi.mock('@/api/settings', () => ({
   listChargingPoliciesApi: vi.fn(),
   getSimulationSettingApi: vi.fn(),
+}))
+vi.mock('@/api/tasks', () => ({
+  listTasksApi: vi.fn(),
 }))
 vi.mock('@/composables/useRealtime', () => ({
   useRealtime: () => ({
@@ -36,6 +41,7 @@ describe('DevicesView 设备管理页', () => {
     localStorage.clear()
     vi.clearAllMocks()
     connectMock.mockResolvedValue(undefined)
+    vi.mocked(tasksApi.listTasksApi).mockResolvedValue([])
   })
 
   it('展示穿梭车电量、坐标、载货与在轿厢徽标，并允许操作员清故障与查状态', async () => {
@@ -180,6 +186,88 @@ describe('DevicesView 设备管理页', () => {
 
     expect(onMock).not.toHaveBeenCalled()
     expect(connectMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('输送线卡片展示站台载货与待搬离提醒并支持调用 confirmDevicePickupApi', async () => {
+    const auth = useAuthStore()
+    auth.setSession({
+      token: 'jwt-op',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      user: { id: '2', userName: 'op1', displayName: '操作员', isActive: true, roles: ['Operator'] },
+    })
+
+    vi.mocked(devicesApi.listDevicesApi).mockResolvedValue([
+      {
+        deviceId: 'CONVEYOR-01',
+        kind: 'Conveyor',
+        port: 5401,
+        isConnected: true,
+        state: 'Idle',
+        batteryLevel: null,
+        chargingState: 'NotCharging',
+        row: 3,
+        column: 1,
+        layer: 1,
+        isLoaded: true,
+        inHoist: false,
+        hoistId: null,
+        updatedAt: '2026-11-30T10:00:00Z',
+      },
+    ])
+    vi.mocked(tasksApi.listTasksApi).mockResolvedValue([
+      {
+        id: 501,
+        taskNo: 'TSK-501',
+        type: 'Outbound',
+        priority: 10,
+        status: 'WaitingPickup',
+        sourceCode: 'R1-C02-L1',
+        targetCode: 'CONVEYOR-01',
+        orderNo: 'OUT-501',
+        parentTaskId: null,
+        rerouteCount: 0,
+        waitingForClearance: false,
+        errorCode: null,
+        createdAt: '2026-11-30T10:00:00Z',
+        startedAt: '2026-11-30T10:00:05Z',
+        finishedAt: null,
+      },
+    ])
+    vi.mocked(devicesApi.confirmDevicePickupApi).mockResolvedValue({
+      id: 501,
+      taskNo: 'TSK-501',
+      type: 'Outbound',
+      priority: 10,
+      status: 'Completed',
+      sourceCode: 'R1-C02-L1',
+      targetCode: 'CONVEYOR-01',
+      orderNo: 'OUT-501',
+      parentTaskId: null,
+      rerouteCount: 0,
+      waitingForClearance: false,
+      errorCode: null,
+      createdAt: '2026-11-30T10:00:00Z',
+      startedAt: '2026-11-30T10:00:05Z',
+      finishedAt: '2026-11-30T10:02:00Z',
+    })
+    vi.mocked(settingsApi.listChargingPoliciesApi).mockResolvedValue([])
+
+    const wrapper = mount(DevicesView, {
+      global: { plugins: [ElementPlus] },
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('CONVEYOR-01')
+    expect(wrapper.text()).toContain('站台有货')
+    expect(wrapper.text()).toContain('待确认搬离')
+    expect(wrapper.text()).toContain('OUT-501')
+
+    const confirmBtn = wrapper.get('[data-testid="confirm-pickup-CONVEYOR-01"]')
+    await confirmBtn.trigger('click')
+    await flushPromises()
+
+    expect(devicesApi.confirmDevicePickupApi).toHaveBeenCalledWith('CONVEYOR-01')
     wrapper.unmount()
   })
 })

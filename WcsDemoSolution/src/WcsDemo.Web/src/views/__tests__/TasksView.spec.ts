@@ -18,6 +18,7 @@ vi.mock('@/api/tasks', () => ({
   listTaskStepsApi: vi.fn(),
   listTaskEventsApi: vi.fn(),
   requeueTaskApi: vi.fn(),
+  confirmTaskPickupApi: vi.fn(),
 }))
 vi.mock('@/composables/useRealtime', () => ({
   useRealtime: () => ({
@@ -485,5 +486,54 @@ describe('TasksView 任务中心与清障恢复时间线', () => {
     expect(document.body.textContent).toContain('SHUTTLE-02')
     expect(document.body.textContent).not.toContain('过期任务 A 事件')
     expect(document.body.textContent).not.toContain('STALE-SHUTTLE-A')
+  })
+
+  it('WaitingPickup 出库任务高亮展示目标输送线并支持操作员确认搬离', async () => {
+    setRoleSession('Operator')
+
+    const waitingTask: TransferTaskDto = {
+      id: 401,
+      taskNo: 'TSK-401',
+      type: 'Outbound',
+      priority: 10,
+      status: 'WaitingPickup',
+      sourceCode: 'R1-C04-L1',
+      targetCode: 'CONVEYOR-02',
+      orderNo: 'OUT-401',
+      parentTaskId: null,
+      rerouteCount: 0,
+      waitingForClearance: false,
+      errorCode: null,
+      createdAt: '2026-11-30T10:00:00Z',
+      startedAt: '2026-11-30T10:00:05Z',
+      finishedAt: null,
+    }
+
+    vi.mocked(tasksApi.listTasksApi).mockResolvedValue([waitingTask])
+    vi.mocked(tasksApi.confirmTaskPickupApi).mockResolvedValue({
+      ...waitingTask,
+      status: 'Completed',
+      finishedAt: '2026-11-30T10:01:00Z',
+    })
+
+    const router = createTestRouter()
+    await router.push('/operations/tasks')
+    await router.isReady()
+
+    const wrapper = mount(TasksView, {
+      global: { plugins: [ElementPlus, router] },
+      attachTo: document.body,
+    })
+    mountedWrappers.push(wrapper)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('待确认搬离')
+    expect(wrapper.find('.task-conveyor-tag').text()).toContain('CONVEYOR-02')
+
+    const confirmBtn = wrapper.get('[data-testid="confirm-pickup-task-401"]')
+    await confirmBtn.trigger('click')
+    await flushPromises()
+
+    expect(tasksApi.confirmTaskPickupApi).toHaveBeenCalledWith(401)
   })
 })

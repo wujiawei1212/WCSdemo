@@ -2,12 +2,16 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Setting, Lightning } from '@element-plus/icons-vue'
+import { confirmDevicePickupApi } from '@/api/devices'
+import { listTasksApi } from '@/api/tasks'
 import { useAuthStore } from '@/stores/auth'
 import { useDeviceStore } from '@/stores/devices'
 import { useAuth } from '@/composables/useAuth'
+import { useRealtime } from '@/composables/useRealtime'
 import ChargingPolicyDialog from '@/components/devices/ChargingPolicyDialog.vue'
 import SimulationSettingsDialog from '@/components/devices/SimulationSettingsDialog.vue'
 import type { DeviceKind } from '@/types/layout'
+import type { TransferTaskDto } from '@/types/wcs'
 import {
   CHARGING_STATE_META,
   DEVICE_KIND_LABELS,
@@ -25,9 +29,11 @@ const chargingDialogOpen = ref(false)
 const chargingTargetDevice = ref<string | null>(null)
 const simulationDialogOpen = ref(false)
 const busyDeviceId = ref<string | null>(null)
+const waitingPickupTasks = ref<TransferTaskDto[]>([])
 
 let isUnmounted = false
 let realtimeStarted = false
+let extraUnsubs: Array<() => void> = []
 
 const filteredDevices = computed(() => {
   if (kindFilter.value === 'All') return deviceStore.devices
@@ -35,6 +41,20 @@ const filteredDevices = computed(() => {
 })
 
 const shuttleIds = computed(() => deviceStore.shuttles.map((s) => s.deviceId))
+
+const waitingTaskByConveyor = computed(() => {
+  const map = new Map<string, TransferTaskDto>()
+  for (const task of waitingPickupTasks.value) {
+    if (task.targetCode) {
+      map.set(task.targetCode.toUpperCase(), task)
+    }
+  }
+  return map
+})
+
+function getWaitingTask(deviceId: string): TransferTaskDto | null {
+  return waitingTaskByConveyor.value.get(deviceId.toUpperCase()) ?? null
+}
 
 function batteryColor(level: number | null): string {
   if (level === null) return '#94a3b8'
@@ -72,9 +92,39 @@ async function handleQueryStatus(deviceId: string): Promise<void> {
   }
 }
 
+async function handleConfirmPickup(deviceId: string): Promise<void> {
+  busyDeviceId.value = deviceId
+  try {
+    await confirmDevicePickupApi(deviceId)
+    ElMessage.success(`已确认输送线 ${deviceId} 货物搬离，通道已释放`)
+    await refreshAll()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '确认搬离失败')
+  } finally {
+    busyDeviceId.value = null
+  }
+}
+
+async function refreshWaitingPickupSilently(): Promise<void> {
+  if (isUnmounted || !authStore.isAuthenticated) return
+  try {
+    const list = await listTasksApi({ status: 'WaitingPickup' })
+    if (!isUnmounted) waitingPickupTasks.value = list
+  } catch {
+    // 忽略轮询瞬时失败
+  }
+}
+
 async function refreshAll(): Promise<void> {
   try {
-    await Promise.all([deviceStore.loadDevices(), deviceStore.loadLowBatteryThreshold()])
+    const [, , waitingList] = await Promise.all([
+      deviceStore.loadDevices(),
+      deviceStore.loadLowBatteryThreshold(),
+      listTasksApi({ status: 'WaitingPickup' }).catch(() => []),
+    ])
+    if (!isUnmounted) {
+      waitingPickupTasks.value = waitingList
+    }
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : '刷新设备状态失败')
   }
@@ -90,11 +140,20 @@ onMounted(async () => {
   if (!authStore.isAuthenticated) {
     deviceStore.stopRealtime()
     realtimeStarted = false
+    return
   }
+
+  const realtime = useRealtime()
+  extraUnsubs = [
+    realtime.on('TaskProgress', () => void refreshWaitingPickupSilently()),
+    realtime.on('TaskCompleted', () => void refreshAll()),
+  ]
 })
 
 onBeforeUnmount(() => {
   isUnmounted = true
+  for (const off of extraUnsubs) off()
+  extraUnsubs = []
   if (realtimeStarted) {
     deviceStore.stopRealtime()
     realtimeStarted = false
@@ -138,7 +197,10 @@ onBeforeUnmount(() => {
         :key="dev.deviceId"
         shadow="hover"
         class="device-card"
-        :class="{ 'is-fault': dev.state === 'Fault' }"
+        :class="{
+          'is-fault': dev.state === 'Fault',
+          'is-waiting-pickup': dev.kind === 'Conveyor' && Boolean(getWaitingTask(dev.deviceId)),
+        }"
       >
         <template #header>
           <div class="card-head">
@@ -189,12 +251,46 @@ onBeforeUnmount(() => {
             </div>
           </template>
 
+          <template v-if="dev.kind === 'Conveyor'">
+            <div class="badge-row">
+              <el-tag
+                :type="dev.isLoaded ? 'warning' : 'info'"
+                size="small"
+                :effect="dev.isLoaded ? 'dark' : 'plain'"
+              >
+                {{ dev.isLoaded ? '站台有货' : '站台空闲' }}
+              </el-tag>
+              <el-tag
+                v-if="getWaitingTask(dev.deviceId)"
+                type="danger"
+                size="small"
+                effect="dark"
+              >
+                待确认搬离
+              </el-tag>
+            </div>
+            <div v-if="getWaitingTask(dev.deviceId)" class="conveyor-waiting-box">
+              <span>出库单：<strong>{{ getWaitingTask(dev.deviceId)!.orderNo || '--' }}</strong></span>
+              <span>任务：{{ getWaitingTask(dev.deviceId)!.taskNo }}</span>
+            </div>
+          </template>
+
           <div class="info-row muted">
             <span class="label">最近上报</span>
             <span>{{ formatDateTime(dev.updatedAt) }}</span>
           </div>
 
           <div class="card-actions">
+            <el-button
+              v-if="isOperatorOrAbove && dev.kind === 'Conveyor' && getWaitingTask(dev.deviceId)"
+              size="small"
+              type="warning"
+              :loading="busyDeviceId === dev.deviceId"
+              :data-testid="`confirm-pickup-${dev.deviceId}`"
+              @click="handleConfirmPickup(dev.deviceId)"
+            >
+              确认搬离
+            </el-button>
             <el-button
               v-if="isOperatorOrAbove"
               size="small"
@@ -271,6 +367,20 @@ onBeforeUnmount(() => {
 }
 .device-card.is-fault {
   border-color: #f87171;
+}
+.device-card.is-waiting-pickup {
+  border-color: #ea580c;
+  background: #fff7ed;
+}
+.conveyor-waiting-box {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #9a3412;
+  background: #ffedd5;
+  border: 1px solid #fdba74;
+  border-radius: 6px;
+  padding: 6px 8px;
 }
 .card-head {
   display: flex;

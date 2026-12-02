@@ -6,6 +6,8 @@ import {
   parseReservationResourceKey,
   getTaskTypeLabel,
   getDeviceStateMeta,
+  TASK_STATUS_META,
+  TASK_EVENT_TYPE_META,
 } from '@/utils/formatters'
 
 describe('formatters 通用格式化与预约资源解析', () => {
@@ -44,7 +46,7 @@ describe('formatters 通用格式化与预约资源解析', () => {
     ).toBe('轿厢当前第 3 层')
   })
 
-  it('parseReservationResourceKey 能解析 6 类空间预约资源键', () => {
+  it('parseReservationResourceKey 能解析 7 类空间预约资源键（含多桩三参数与输送线口）', () => {
     expect(parseReservationResourceKey('Cell(2,1,4)')).toEqual({
       type: 'Cell',
       layer: 2,
@@ -57,9 +59,19 @@ describe('formatters 通用格式化与预约资源解析', () => {
       row: 3,
       column: 2,
     })
+    expect(parseReservationResourceKey('ChargingStation(1,3,5)')).toEqual({
+      type: 'ChargingStation',
+      layer: 1,
+      row: 3,
+      column: 5,
+    })
     expect(parseReservationResourceKey('ChargingStation(2)')).toEqual({
       type: 'ChargingStation',
       layer: 2,
+    })
+    expect(parseReservationResourceKey('ConveyorPort(CONVEYOR-01)')).toEqual({
+      type: 'ConveyorPort',
+      deviceId: 'CONVEYOR-01',
     })
     expect(parseReservationResourceKey('HoistAccess(LIFT-01,2)')).toEqual({
       type: 'HoistAccess',
@@ -77,11 +89,13 @@ describe('formatters 通用格式化与预约资源解析', () => {
     expect(parseReservationResourceKey('Unknown(x)')).toBeNull()
   })
 
-  it('formatDateTime 与枚举映射返回友好中文文本', () => {
+  it('formatDateTime 与枚举映射返回友好中文文本（含 WaitingPickup）', () => {
     expect(formatDateTime(null)).toBe('--')
     expect(formatDateTime('2026-11-30T12:34:56Z')).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
     expect(getTaskTypeLabel('Clearance')).toBe('清障移库')
     expect(getTaskTypeLabel('Restore')).toBe('恢复原位')
     expect(getDeviceStateMeta('Fault')).toEqual({ label: '故障', type: 'danger' })
+    expect(TASK_STATUS_META.WaitingPickup).toEqual({ label: '待确认搬离', type: 'warning' })
+    expect(TASK_EVENT_TYPE_META.WaitingPickup).toEqual({ label: '等待人工搬离', type: 'warning' })
   })
 })

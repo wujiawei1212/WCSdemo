@@ -438,4 +438,75 @@ describe('WarehouseKonvaRenderer', () => {
 
     renderer.destroy()
   })
+
+  it('监控模式渲染输送线载货琥珀色方块与待搬离橙色外框和角标', () => {
+    const renderer = new WarehouseKonvaRenderer(host, 800, 600, {
+      onSelectDevice: vi.fn(),
+      onMoveDevice: vi.fn(),
+    })
+
+    renderer.render(
+      createBaseState({
+        mode: 'monitor',
+        layer: 1,
+        cells: [
+          { layer: 1, row: 1, column: 1, kind: 'Conveyor', connectivity: GRID_DIR.East },
+          { layer: 1, row: 2, column: 1, kind: 'Conveyor', connectivity: GRID_DIR.East },
+        ],
+        liveDevices: [
+          {
+            deviceId: 'CONVEYOR-01',
+            kind: 'Conveyor',
+            state: 'Idle',
+            row: 1,
+            column: 1,
+            layer: 1,
+            batteryLevel: null,
+            isLoaded: true,
+            inHoist: false,
+            hoistId: null,
+            waitingPickup: true,
+          },
+          {
+            deviceId: 'CONVEYOR-02',
+            kind: 'Conveyor',
+            state: 'Idle',
+            row: 2,
+            column: 1,
+            layer: 1,
+            batteryLevel: null,
+            isLoaded: false,
+            inHoist: false,
+            hoistId: null,
+            waitingPickup: false,
+          },
+        ],
+      }),
+    )
+
+    const deviceLayer = renderer.getStage().getLayers()[2]
+    const conv1Group = deviceLayer.getChildren()[0] as Konva.Group
+    const conv2Group = deviceLayer.getChildren()[1] as Konva.Group
+
+    const cargo = conv1Group.findOne('.conveyor-cargo') as Konva.Rect | undefined
+    expect(cargo).toBeDefined()
+    expect(cargo?.fill()).toBe('#f59e0b')
+    expect(cargo?.stroke()).toBe('#92400e')
+
+    const ring = conv1Group.findOne('.waiting-pickup-ring') as Konva.Rect | undefined
+    expect(ring).toBeDefined()
+    expect(ring?.stroke()).toBe('#ea580c')
+
+    const badge = conv1Group.findOne('.waiting-pickup-badge') as Konva.Group | undefined
+    expect(badge).toBeDefined()
+    const badgeTexts = badge?.find('Text').map((n) => (n as Konva.Text).text()) ?? []
+    expect(badgeTexts).toContain('待搬')
+
+    // 空闲无货的输送线不渲染货物块与待搬离标识
+    expect(conv2Group.findOne('.conveyor-cargo')).toBeUndefined()
+    expect(conv2Group.findOne('.waiting-pickup-ring')).toBeUndefined()
+    expect(conv2Group.findOne('.waiting-pickup-badge')).toBeUndefined()
+
+    renderer.destroy()
+  })
 })

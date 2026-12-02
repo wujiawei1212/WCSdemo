@@ -26,7 +26,8 @@ export interface StatusMeta {
 export type ParsedReservationResource =
   | { type: 'Cell'; layer: number; row: number; column: number }
   | { type: 'Buffer'; layer: number; row: number; column: number }
-  | { type: 'ChargingStation'; layer: number }
+  | { type: 'ChargingStation'; layer: number; row?: number; column?: number }
+  | { type: 'ConveyorPort'; deviceId: string }
   | { type: 'HoistAccess'; hoistId: string; layer: number }
   | { type: 'HoistCabin'; hoistId: string }
   | { type: 'HoistShaft'; hoistId: string }
@@ -93,9 +94,22 @@ export function parseReservationResourceKey(key: string): ParsedReservationResou
       column: Number(bufferMatch[3]),
     }
   }
+  const chargingCoordMatch = /^ChargingStation\((\d+),(\d+),(\d+)\)$/.exec(key)
+  if (chargingCoordMatch) {
+    return {
+      type: 'ChargingStation',
+      layer: Number(chargingCoordMatch[1]),
+      row: Number(chargingCoordMatch[2]),
+      column: Number(chargingCoordMatch[3]),
+    }
+  }
   const chargingMatch = /^ChargingStation\((\d+)\)$/.exec(key)
   if (chargingMatch) {
     return { type: 'ChargingStation', layer: Number(chargingMatch[1]) }
+  }
+  const conveyorPortMatch = /^ConveyorPort\(([^)]+)\)$/.exec(key)
+  if (conveyorPortMatch) {
+    return { type: 'ConveyorPort', deviceId: conveyorPortMatch[1] }
   }
   const hoistAccessMatch = /^HoistAccess\(([^,]+),(\d+)\)$/.exec(key)
   if (hoistAccessMatch) {
@@ -195,6 +209,7 @@ export const TASK_TYPE_META: Record<TransferTaskType, StatusMeta> = {
 export const TASK_STATUS_META: Record<TransferTaskStatus, StatusMeta> = {
   Queued: { label: '排队中', type: 'info' },
   Executing: { label: '执行中', type: 'primary' },
+  WaitingPickup: { label: '待确认搬离', type: 'warning' },
   Completed: { label: '已完成', type: 'success' },
   Failed: { label: '失败', type: 'danger' },
 }
@@ -215,6 +230,7 @@ export const TASK_EVENT_TYPE_META: Record<TaskEventType, StatusMeta> = {
   Clearance: { label: '清障调度', type: 'primary' },
   Restore: { label: '恢复原位', type: 'success' },
   Fault: { label: '故障/重发', type: 'danger' },
+  WaitingPickup: { label: '等待人工搬离', type: 'warning' },
 }
 
 export function getTaskTypeLabel(type: TransferTaskType): string {

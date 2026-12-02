@@ -155,7 +155,7 @@ describe('充电策略与仿真参数配置弹窗', () => {
     expect(document.body.querySelector('[data-testid="save-charging-btn"]')).toBeNull()
   })
 
-  it('SimulationSettingsDialog 加载 13 项仿真参数并支持管理员保存', async () => {
+  it('SimulationSettingsDialog 加载 14 项仿真参数（含出库搬离确认开关）并支持管理员保存', async () => {
     setAdminSession()
     const setting = {
       id: 1,
@@ -172,6 +172,7 @@ describe('充电策略与仿真参数配置弹窗', () => {
       failOnTaskNumber: 0,
       waitTimeoutSeconds: 60,
       rerouteLimit: 0,
+      autoConfirmOutboundPickup: false,
     }
     vi.mocked(settingsApi.getSimulationSettingApi).mockResolvedValue(setting)
     vi.mocked(settingsApi.updateSimulationSettingApi).mockResolvedValue(setting)
@@ -184,11 +185,22 @@ describe('充电策略与仿真参数配置弹窗', () => {
     mountedWrappers.push(wrapper)
     await flushPromises()
 
+    expect(document.body.textContent).toContain('输送线出库搬离确认')
+    const pickupSwitch = document.body.querySelector(
+      '[data-testid="auto-confirm-pickup-switch"]',
+    ) as HTMLElement
+    expect(pickupSwitch).toBeTruthy()
+    pickupSwitch.click()
+    await flushPromises()
+
     const saveBtn = document.body.querySelector('[data-testid="save-simulation-btn"]') as HTMLButtonElement
     expect(saveBtn).toBeTruthy()
     saveBtn.click()
     await flushPromises()
     expect(settingsApi.updateSimulationSettingApi).toHaveBeenCalledTimes(1)
+    expect(settingsApi.updateSimulationSettingApi).toHaveBeenCalledWith(
+      expect.objectContaining({ autoConfirmOutboundPickup: true }),
+    )
   })
 
   it('SimulationSettingsDialog 非管理员展示只读提示且隐藏保存按钮', async () => {
@@ -208,6 +220,7 @@ describe('充电策略与仿真参数配置弹窗', () => {
       failOnTaskNumber: 0,
       waitTimeoutSeconds: 60,
       rerouteLimit: 0,
+      autoConfirmOutboundPickup: true,
     })
 
     const wrapper = mount(SimulationSettingsDialog, {

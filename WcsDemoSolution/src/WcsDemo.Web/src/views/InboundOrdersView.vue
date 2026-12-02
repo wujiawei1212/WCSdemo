@@ -10,8 +10,10 @@ import {
   receiveInboundOrderApi,
 } from '@/api/orders'
 import { createItemApi, listItemsApi } from '@/api/items'
+import { getCurrentLayoutApi } from '@/api/layouts'
 import { listLocationsApi } from '@/api/locations'
 import { useAuth } from '@/composables/useAuth'
+import type { LayoutDeviceModel } from '@/types/layout'
 import type {
   InboundOrderDto,
   InboundOrderLineDto,
@@ -31,6 +33,7 @@ const statusFilter = ref<InboundOrderStatus | ''>('')
 const orders = ref<InboundOrderDto[]>([])
 const items = ref<ItemDto[]>([])
 const locations = ref<LocationDto[]>([])
+const conveyors = ref<LayoutDeviceModel[]>([])
 const busyOrders = ref<Record<string, boolean>>({})
 
 const createDialogOpen = ref(false)
@@ -40,6 +43,7 @@ const currentOrder = ref<InboundOrderDto | null>(null)
 
 const createForm = reactive({
   orderNo: '',
+  sourceConveyorId: '',
   lines: [{ itemId: null as number | null, quantity: 10 }],
 })
 
@@ -51,6 +55,7 @@ const quickItemForm = reactive({
 
 const itemMap = computed(() => new Map(items.value.map((i) => [i.id, i])))
 const locationMap = computed(() => new Map(locations.value.map((l) => [l.id, l])))
+const conveyorMap = computed(() => new Map(conveyors.value.map((c) => [c.deviceId, c])))
 
 function isOrderBusy(orderNo: string): boolean {
   return Boolean(busyOrders.value[orderNo])
@@ -69,14 +74,16 @@ function setOrderBusy(orderNo: string, busy: boolean): void {
 async function loadAll(): Promise<void> {
   loading.value = true
   try {
-    const [orderList, itemList, locList] = await Promise.all([
+    const [orderList, itemList, locList, layout] = await Promise.all([
       listInboundOrdersApi(statusFilter.value || null),
       listItemsApi(),
       listLocationsApi(),
+      getCurrentLayoutApi().catch(() => null),
     ])
     orders.value = orderList
     items.value = itemList
     locations.value = locList
+    conveyors.value = layout ? layout.devices.filter((d) => d.kind === 'Conveyor') : []
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : '加载入库单失败')
   } finally {
@@ -86,6 +93,7 @@ async function loadAll(): Promise<void> {
 
 function openCreateDialog(): void {
   createForm.orderNo = ''
+  createForm.sourceConveyorId = conveyors.value[0]?.deviceId ?? ''
   createForm.lines = [{ itemId: items.value[0]?.id ?? null, quantity: 10 }]
   createDialogOpen.value = true
 }
@@ -101,6 +109,10 @@ function removeLine(index: number): void {
 
 async function handleCreate(): Promise<void> {
   if (submitting.value) return
+  if (!createForm.sourceConveyorId.trim()) {
+    ElMessage.warning('请选择入库输送线')
+    return
+  }
   const validLines = createForm.lines.filter((l) => l.itemId != null && l.quantity > 0)
   if (validLines.length !== createForm.lines.length || validLines.length === 0) {
     ElMessage.warning('请为每条明细选择物料并填写大于 0 的数量')
@@ -110,6 +122,7 @@ async function handleCreate(): Promise<void> {
   try {
     await createInboundOrderApi({
       orderNo: createForm.orderNo.trim() || null,
+      sourceConveyorId: createForm.sourceConveyorId.trim(),
       lines: validLines.map((l) => ({ itemId: l.itemId!, quantity: l.quantity })),
     })
     ElMessage.success('入库单创建成功')
@@ -212,6 +225,16 @@ function locationDisplay(locationId: number | null): string {
   return locationMap.value.get(locationId)?.code ?? `库位 #${locationId}`
 }
 
+function formatConveyorOption(device: LayoutDeviceModel): string {
+  return `${device.deviceId} (${device.layer}层 R${device.row}-C${device.column})`
+}
+
+function conveyorDisplay(deviceId: string | null | undefined): string {
+  if (!deviceId) return '--'
+  const dev = conveyorMap.value.get(deviceId)
+  return dev ? formatConveyorOption(dev) : deviceId
+}
+
 onMounted(() => void loadAll())
 </script>
 
@@ -238,6 +261,14 @@ onMounted(() => void loadAll())
           <el-tag size="small" :type="INBOUND_STATUS_META[row.status as InboundOrderStatus]?.type ?? 'info'">
             {{ INBOUND_STATUS_META[row.status as InboundOrderStatus]?.label ?? row.status }}
           </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="入库输送线" min-width="195">
+        <template #default="{ row }">
+          <el-tag v-if="row.sourceConveyorId" size="small" type="success" effect="plain">
+            {{ conveyorDisplay(row.sourceConveyorId) }}
+          </el-tag>
+          <span v-else>--</span>
         </template>
       </el-table-column>
       <el-table-column label="明细汇总" min-width="240">
@@ -288,6 +319,24 @@ onMounted(() => void loadAll())
         <el-form-item label="自定义单号">
           <el-input v-model="createForm.orderNo" placeholder="留空自动生成 IN-..." />
         </el-form-item>
+        <el-form-item label="入库输送线" required>
+          <el-select
+            v-model="createForm.sourceConveyorId"
+            data-testid="inbound-source-conveyor-select"
+            placeholder="请选择入库输送线"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="conv in conveyors"
+              :key="conv.deviceId"
+              :label="formatConveyorOption(conv)"
+              :value="conv.deviceId"
+            />
+          </el-select>
+          <div v-if="conveyors.length === 0" class="conveyor-empty-tip">
+            当前未发布含输送线的仓库布局，请先在仓库建模器配置并发布输送线。
+          </div>
+        </el-form-item>
         <el-form-item label="入库明细">
           <div class="lines-editor">
             <div v-for="(line, idx) in createForm.lines" :key="idx" class="line-row">
@@ -336,6 +385,9 @@ onMounted(() => void loadAll())
         <el-descriptions :column="2" border size="small" style="margin-bottom: 14px">
           <el-descriptions-item label="单号">{{ currentOrder.orderNo }}</el-descriptions-item>
           <el-descriptions-item label="状态">{{ INBOUND_STATUS_META[currentOrder.status].label }}</el-descriptions-item>
+          <el-descriptions-item label="入库输送线" :span="2">
+            {{ conveyorDisplay(currentOrder.sourceConveyorId) }}
+          </el-descriptions-item>
           <el-descriptions-item label="创建时间" :span="2">{{ formatDateTime(currentOrder.createdAt) }}</el-descriptions-item>
         </el-descriptions>
         <el-table :data="currentOrder.lines" border size="small">
@@ -359,4 +411,5 @@ onMounted(() => void loadAll())
 .lines-editor { width: 100%; display: flex; flex-direction: column; gap: 8px; }
 .line-row { display: flex; gap: 8px; align-items: center; }
 .line-tools { display: flex; justify-content: space-between; align-items: center; }
+.conveyor-empty-tip { margin-top: 4px; font-size: 12px; color: #d97706; }
 </style>

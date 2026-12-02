@@ -350,6 +350,7 @@ export class WarehouseKonvaRenderer {
       isFault: boolean
       isLowBattery: boolean
       isWaitingAlert: boolean
+      waitingPickup: boolean
     }> =
       state.mode === 'monitor' && state.liveDevices
         ? state.liveDevices
@@ -367,6 +368,7 @@ export class WarehouseKonvaRenderer {
               isFault: d.state === 'Fault' || d.state === 'Offline',
               isLowBattery: Boolean(d.isLowBattery),
               isWaitingAlert: Boolean(d.isWaitingAlert),
+              waitingPickup: Boolean(d.waitingPickup),
             }))
         : state.devices
             .filter((d) => d.kind === 'Lift' || d.layer === state.layer)
@@ -383,6 +385,7 @@ export class WarehouseKonvaRenderer {
               isFault: false,
               isLowBattery: false,
               isWaitingAlert: false,
+              waitingPickup: false,
             }))
 
     // 同格多设备微偏移避免完全遮挡
@@ -516,6 +519,22 @@ export class WarehouseKonvaRenderer {
           group.add(badge)
         }
       } else {
+        if (dev.kind === 'Conveyor' && dev.waitingPickup) {
+          group.add(
+            new Konva.Rect({
+              x: -24,
+              y: -17,
+              width: 48,
+              height: 34,
+              cornerRadius: 8,
+              stroke: '#ea580c',
+              strokeWidth: 2.5,
+              dash: [4, 2],
+              name: 'waiting-pickup-ring',
+              listening: false,
+            }),
+          )
+        }
         group.add(
           new Konva.Rect({
             x: -20,
@@ -528,6 +547,53 @@ export class WarehouseKonvaRenderer {
             strokeWidth: isSelected ? 3 : 1.5,
           }),
         )
+        if (dev.kind === 'Conveyor' && dev.isLoaded) {
+          group.add(
+            new Konva.Rect({
+              x: -18,
+              y: -21,
+              width: 16,
+              height: 10,
+              cornerRadius: 2,
+              fill: '#f59e0b',
+              stroke: '#92400e',
+              strokeWidth: 1.5,
+              name: 'conveyor-cargo',
+              listening: false,
+            }),
+          )
+        }
+        if (dev.kind === 'Conveyor' && dev.waitingPickup) {
+          const pickupBadge = new Konva.Group({
+            x: 2,
+            y: -23,
+            name: 'waiting-pickup-badge',
+            listening: false,
+          })
+          pickupBadge.add(
+            new Konva.Rect({
+              width: 24,
+              height: 14,
+              cornerRadius: 4,
+              fill: '#ea580c',
+              stroke: '#ffffff',
+              strokeWidth: 1,
+            }),
+          )
+          pickupBadge.add(
+            new Konva.Text({
+              x: 0,
+              y: 2,
+              width: 24,
+              align: 'center',
+              text: '待搬',
+              fontSize: 9,
+              fontStyle: 'bold',
+              fill: '#ffffff',
+            }),
+          )
+          group.add(pickupBadge)
+        }
         if (dev.kind === 'Lift' && typeof dev.hoistLayer === 'number') {
           const layerBadge = new Konva.Group({
             x: 6,

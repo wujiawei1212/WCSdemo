@@ -75,7 +75,7 @@ describe('DashboardView 仪表盘', () => {
       { id: 4, code: 'R1-C02-L2', row: 1, column: 2, layer: 2, status: 'Free' },
     ])
     vi.mocked(ordersApi.listInboundOrdersApi).mockResolvedValue([
-      { id: 1, orderNo: 'IN-1', status: 'Completed', createdAt: todayIso, lines: [] },
+      { id: 1, orderNo: 'IN-1', status: 'Completed', sourceConveyorId: 'CONVEYOR-01', createdAt: todayIso, lines: [] },
     ])
     vi.mocked(ordersApi.listOutboundOrdersApi).mockResolvedValue([
       { id: 2, orderNo: 'OUT-1', status: 'Picking', createdAt: todayIso, lines: [] },

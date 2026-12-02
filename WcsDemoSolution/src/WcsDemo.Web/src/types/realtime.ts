@@ -13,7 +13,7 @@ export type TransferTaskType =
   | 'Charge'
   | 'LeaveCharger'
 
-export type TransferTaskStatus = 'Queued' | 'Executing' | 'Completed' | 'Failed'
+export type TransferTaskStatus = 'Queued' | 'Executing' | 'WaitingPickup' | 'Completed' | 'Failed'
 
 export type TaskStepStatus = 'Pending' | 'Dispatching' | 'Accepted' | 'Running' | 'Completed' | 'Failed' | 'TimedOut'
 

@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { listTasksApi, requeueTaskApi } from '@/api/tasks'
+import { confirmTaskPickupApi, listTasksApi, requeueTaskApi } from '@/api/tasks'
 import { useAuthStore } from '@/stores/auth'
 import { useRealtime } from '@/composables/useRealtime'
 import { useAuth } from '@/composables/useAuth'
@@ -31,6 +31,7 @@ const take = ref(200)
 const drawerOpen = ref(false)
 const selectedTask = ref<TransferTaskDto | null>(null)
 const requeueingId = ref<number | null>(null)
+const confirmingPickupId = ref<number | null>(null)
 
 let unsubs: Array<() => void> = []
 let isUnmounted = false
@@ -100,6 +101,26 @@ function canRequeue(task: TransferTaskDto): boolean {
     task.status === 'Failed' &&
     (task.errorCode ?? '').toUpperCase() !== 'ORDER_CANCELLED'
   )
+}
+
+function canConfirmPickup(task: TransferTaskDto): boolean {
+  return isOperatorOrAbove.value && task.status === 'WaitingPickup'
+}
+
+async function handleConfirmPickup(task: TransferTaskDto): Promise<void> {
+  if (confirmingPickupId.value !== null) return
+  confirmingPickupId.value = task.id
+  try {
+    await confirmTaskPickupApi(task.id)
+    if (isUnmounted) return
+    ElMessage.success(`已确认任务 ${task.taskNo}（${task.targetCode}）货物搬离`)
+    await loadTasks()
+  } catch (err) {
+    if (isUnmounted) return
+    ElMessage.error(err instanceof Error ? err.message : '确认搬离失败')
+  } finally {
+    confirmingPickupId.value = null
+  }
 }
 
 async function handleRequeue(task: TransferTaskDto): Promise<void> {
@@ -187,8 +208,20 @@ onBeforeUnmount(() => {
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="路径" min-width="190">
-        <template #default="{ row }">{{ row.sourceCode }} → {{ row.targetCode }}</template>
+      <el-table-column label="路径" min-width="215">
+        <template #default="{ row }">
+          <span>{{ row.sourceCode }} → </span>
+          <el-tag
+            v-if="row.type === 'Outbound'"
+            size="small"
+            effect="dark"
+            :type="row.status === 'WaitingPickup' ? 'warning' : 'success'"
+            class="task-conveyor-tag"
+          >
+            {{ row.targetCode }}
+          </el-tag>
+          <span v-else>{{ row.targetCode }}</span>
+        </template>
       </el-table-column>
       <el-table-column prop="orderNo" label="关联单号" width="145">
         <template #default="{ row }">{{ row.orderNo || '--' }}</template>
@@ -211,7 +244,7 @@ onBeforeUnmount(() => {
       <el-table-column label="创建时间" width="165">
         <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="175" fixed="right">
+      <el-table-column label="操作" width="215" fixed="right">
         <template #default="{ row }">
           <el-button
             size="small"
@@ -221,6 +254,17 @@ onBeforeUnmount(() => {
             @click="openDetail(row)"
           >
             详情/时间线
+          </el-button>
+          <el-button
+            v-if="canConfirmPickup(row)"
+            size="small"
+            link
+            type="warning"
+            :loading="confirmingPickupId === row.id"
+            :data-testid="`confirm-pickup-task-${row.id}`"
+            @click="handleConfirmPickup(row)"
+          >
+            确认搬离
           </el-button>
           <el-button
             v-if="canRequeue(row)"
@@ -272,5 +316,8 @@ onBeforeUnmount(() => {
 .err-code {
   color: #dc2626;
   font-weight: 600;
+}
+.task-conveyor-tag {
+  font-weight: 700;
 }
 </style>

@@ -16,6 +16,7 @@ import * as locationsApi from '@/api/locations'
 import * as inventoryApi from '@/api/inventory'
 import * as devicesApi from '@/api/devices'
 import * as settingsApi from '@/api/settings'
+import * as tasksApi from '@/api/tasks'
 
 const realtimeHandlers = new Map<string, Set<(payload: unknown) => void>>()
 const unsubscribeSpy = vi.fn()
@@ -44,6 +45,10 @@ vi.mock('@/api/devices', () => ({
   queryDeviceStatusApi: vi.fn(),
 }))
 vi.mock('@/api/settings', () => ({ listChargingPoliciesApi: vi.fn() }))
+vi.mock('@/api/tasks', () => ({
+  listTasksApi: vi.fn(),
+  confirmTaskPickupApi: vi.fn(),
+}))
 vi.mock('@/composables/useRealtime', () => ({
   useRealtime: () => ({
     status: realtimeStatusRef,
@@ -83,6 +88,7 @@ describe('LiveMonitorView 实时监控大屏', () => {
     connectMock.mockImplementation(async () => {
       realtimeStatusRef.value = 'connected'
     })
+    vi.mocked(tasksApi.listTasksApi).mockResolvedValue([])
     setAuthenticatedSession('Viewer')
   })
 
@@ -529,6 +535,140 @@ describe('LiveMonitorView 实时监控大屏', () => {
       { row: 3, column: 2, status: 'Reserved', bufferOccupiedCount: 2 },
       { row: 3, column: 3, status: 'Reserved', bufferOccupiedCount: 1 },
     ])
+
+    wrapper.unmount()
+  })
+
+  it('支持多充电桩精确坐标预约、输送线口预约叠加，并在侧栏置顶展示待搬离提醒卡片且支持确认搬离', async () => {
+    setAuthenticatedSession('Operator')
+    const starter = createStarterLayout()
+    const conveyor = starter.devices.find((d) => d.kind === 'Conveyor')!
+    const extraCharger = { code: 'CHG-L1-R1-C4', layer: 1, row: 1, column: 4 }
+    vi.mocked(layoutsApi.getCurrentLayoutApi).mockResolvedValue({
+      ...starter,
+      chargingStations: [...starter.chargingStations, extraCharger],
+      warehouseId: 1,
+      currentVersionNumber: 2,
+      publishedAt: '2026-11-30T10:00:00Z',
+    })
+    vi.mocked(locationsApi.listLocationsApi).mockResolvedValue([])
+    vi.mocked(inventoryApi.listContainersApi).mockResolvedValue([])
+    vi.mocked(devicesApi.listDevicesApi).mockResolvedValue([
+      {
+        deviceId: conveyor.deviceId,
+        kind: 'Conveyor',
+        port: conveyor.port,
+        isConnected: true,
+        state: 'Idle',
+        batteryLevel: null,
+        chargingState: 'NotCharging',
+        row: conveyor.row,
+        column: conveyor.column,
+        layer: conveyor.layer,
+        isLoaded: true,
+        inHoist: false,
+        hoistId: null,
+        updatedAt: '2026-11-30T10:05:00Z',
+      },
+    ])
+    vi.mocked(devicesApi.listReservationsApi).mockResolvedValue([
+      {
+        resourceKey: 'ChargingStation(1,1,4)',
+        resourceType: 'ChargingStation',
+        deviceId: 'SHUTTLE-01',
+        taskId: 2,
+        kind: 'Exclusive',
+        direction: 'None',
+        acquiredAt: '2026-11-30T10:05:00Z',
+      },
+      {
+        resourceKey: `ConveyorPort(${conveyor.deviceId})`,
+        resourceType: 'ConveyorPort',
+        deviceId: 'SHUTTLE-01',
+        taskId: 801,
+        kind: 'Exclusive',
+        direction: 'None',
+        acquiredAt: '2026-11-30T10:05:00Z',
+      },
+    ])
+    vi.mocked(tasksApi.listTasksApi).mockResolvedValue([
+      {
+        id: 801,
+        taskNo: 'TSK-801',
+        type: 'Outbound',
+        priority: 10,
+        status: 'WaitingPickup',
+        sourceCode: 'R2-C01-L1',
+        targetCode: conveyor.deviceId,
+        orderNo: 'OUT-801',
+        parentTaskId: null,
+        rerouteCount: 0,
+        waitingForClearance: false,
+        errorCode: null,
+        createdAt: '2026-11-30T10:05:00Z',
+        startedAt: '2026-11-30T10:05:05Z',
+        finishedAt: null,
+      },
+    ])
+    vi.mocked(tasksApi.confirmTaskPickupApi).mockResolvedValue({
+      id: 801,
+      taskNo: 'TSK-801',
+      type: 'Outbound',
+      priority: 10,
+      status: 'Completed',
+      sourceCode: 'R2-C01-L1',
+      targetCode: conveyor.deviceId,
+      orderNo: 'OUT-801',
+      parentTaskId: null,
+      rerouteCount: 0,
+      waitingForClearance: false,
+      errorCode: null,
+      createdAt: '2026-11-30T10:05:00Z',
+      startedAt: '2026-11-30T10:05:05Z',
+      finishedAt: '2026-11-30T10:06:00Z',
+    })
+    vi.mocked(settingsApi.listChargingPoliciesApi).mockResolvedValue([])
+
+    const router = createTestRouter()
+    await router.push('/warehouse/monitor')
+    await router.isReady()
+
+    const wrapper = mount(LiveMonitorView, {
+      global: { plugins: [ElementPlus, router] },
+    })
+    await flushPromises()
+
+    // 验证多充电桩精确坐标 (1,4) 与输送线口预约框准确传给画布
+    const reservationsProp = wrapper.getComponent(WarehouseCanvas).props('reservations') ?? []
+    expect(reservationsProp).toContainEqual({
+      row: 1,
+      column: 4,
+      deviceId: 'SHUTTLE-01',
+      kind: 'Exclusive',
+    })
+    expect(reservationsProp).toContainEqual({
+      row: conveyor.row,
+      column: conveyor.column,
+      deviceId: 'SHUTTLE-01',
+      kind: 'Exclusive',
+    })
+
+    // 验证画布 liveDevices 传入 waitingPickup: true
+    const liveDevicesProp = wrapper.getComponent(WarehouseCanvas).props('liveDevices') ?? []
+    const convLive = liveDevicesProp.find((d) => d.deviceId === conveyor.deviceId)
+    expect(convLive?.waitingPickup).toBe(true)
+
+    // 验证工具栏待搬离标签与侧边栏置顶待搬离提醒卡片
+    expect(wrapper.find('[data-testid="toolbar-waiting-pickup-tag"]').text()).toContain('待搬离 1')
+    const waitingCard = wrapper.find('[data-testid="waiting-pickup-card"]')
+    expect(waitingCard.exists()).toBe(true)
+    expect(waitingCard.text()).toContain(conveyor.deviceId)
+    expect(waitingCard.text()).toContain('OUT-801')
+
+    const confirmBtn = wrapper.get('[data-testid="monitor-confirm-pickup-801"]')
+    await confirmBtn.trigger('click')
+    await flushPromises()
+    expect(tasksApi.confirmTaskPickupApi).toHaveBeenCalledWith(801)
 
     wrapper.unmount()
   })
