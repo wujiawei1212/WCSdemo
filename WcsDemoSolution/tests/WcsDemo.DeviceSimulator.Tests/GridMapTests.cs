@@ -434,4 +434,77 @@ public class GridMapTests
         var ex = Assert.Throws<InvalidDataException>(() => GridMapBuilder.Build(layout));
         Assert.Contains("至少有一个联通方向", ex.Message);
     }
+
+    [Fact]
+    public void MultiLayerWithLayer1ConveyorAndNoLift_UpperLayerLocationsUnreachable_IsRejected()
+    {
+        var cells = new List<GridCellSpec>
+        {
+            // 第 1 层：有边界输送线且本层联通
+            new(1, 1, 1, GridCellType.ChargingStation, [GridDirection.East, GridDirection.South]),
+            new(1, 1, 2, GridCellType.Location, [GridDirection.West, GridDirection.South]),
+            new(1, 2, 1, GridCellType.Conveyor, [GridDirection.North, GridDirection.East]),
+            new(1, 2, 2, GridCellType.Location, [GridDirection.North, GridDirection.West]),
+
+            // 第 2 层：本层联通但无任何提升机井道口与第 1 层相连
+            new(2, 1, 1, GridCellType.ChargingStation, [GridDirection.East, GridDirection.South]),
+            new(2, 1, 2, GridCellType.Location, [GridDirection.West, GridDirection.South]),
+            new(2, 2, 1, GridCellType.Aisle, [GridDirection.North, GridDirection.East]),
+            new(2, 2, 2, GridCellType.Location, [GridDirection.North, GridDirection.West]),
+        };
+        var layout = new SimulatorLayout(
+            1,
+            new WarehouseSpec(2, 2, 2),
+            [
+                new DeviceSpec("SHUTTLE-01", DeviceType.Shuttle, 5101, Row: 1, Column: 1, Layer: 1),
+                new DeviceSpec("CONVEYOR-01", DeviceType.Conveyor, 5201, Row: 2, Column: 1, Layer: 1),
+            ],
+            Array.Empty<ChargingStationSpec>())
+        {
+            Grid = new GridSpec { Cells = cells },
+        };
+
+        var ex = Assert.Throws<InvalidDataException>(() => GridMapBuilder.Build(layout));
+        Assert.Contains("库位不可达", ex.Message);
+        Assert.Contains("L2-", ex.Message);
+    }
+
+    [Fact]
+    public void MultiLayerWithDisconnectedLayer1HoistFromConveyor_UpperLayerLocationsUnreachable_IsRejected()
+    {
+        var cells = new List<GridCellSpec>
+        {
+            // 第 1 层：左半区 (C1-C2) 含输送线与库位，右半区 (C3) 含提升机井道口但与左半区断开
+            new(1, 1, 1, GridCellType.ChargingStation, [GridDirection.East, GridDirection.South]),
+            new(1, 1, 2, GridCellType.Aisle, [GridDirection.West, GridDirection.South]),
+            new(1, 1, 3, GridCellType.HoistAccess, [GridDirection.South]),
+            new(1, 2, 1, GridCellType.Conveyor, [GridDirection.North, GridDirection.East]),
+            new(1, 2, 2, GridCellType.Location, [GridDirection.North, GridDirection.West]),
+            new(1, 2, 3, GridCellType.Aisle, [GridDirection.North]),
+
+            // 第 2 层：整层联通（库位可到本层井道口，但无法从第 1 层输送线跨层到达）
+            new(2, 1, 1, GridCellType.ChargingStation, [GridDirection.East, GridDirection.South]),
+            new(2, 1, 2, GridCellType.Location, [GridDirection.West, GridDirection.East, GridDirection.South]),
+            new(2, 1, 3, GridCellType.HoistAccess, [GridDirection.West, GridDirection.South]),
+            new(2, 2, 1, GridCellType.Aisle, [GridDirection.North, GridDirection.East]),
+            new(2, 2, 2, GridCellType.Location, [GridDirection.North, GridDirection.West, GridDirection.East]),
+            new(2, 2, 3, GridCellType.Aisle, [GridDirection.North, GridDirection.West]),
+        };
+        var layout = new SimulatorLayout(
+            1,
+            new WarehouseSpec(2, 3, 2),
+            [
+                new DeviceSpec("SHUTTLE-01", DeviceType.Shuttle, 5101, Row: 1, Column: 1, Layer: 1),
+                new DeviceSpec("CONVEYOR-01", DeviceType.Conveyor, 5201, Row: 2, Column: 1, Layer: 1),
+                new DeviceSpec("LIFT-01", DeviceType.Lift, 5301, Row: 1, Column: 3, Layer: 1),
+            ],
+            Array.Empty<ChargingStationSpec>())
+        {
+            Grid = new GridSpec { Cells = cells },
+        };
+
+        var ex = Assert.Throws<InvalidDataException>(() => GridMapBuilder.Build(layout));
+        Assert.Contains("库位不可达", ex.Message);
+        Assert.Contains("L2-", ex.Message);
+    }
 }

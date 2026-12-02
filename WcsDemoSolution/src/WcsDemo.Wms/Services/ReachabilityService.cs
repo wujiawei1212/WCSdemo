@@ -352,41 +352,58 @@ public sealed class ReachabilityService(
         return fallbackBlockers is { Count: 0 };
     }
 
+    private static List<(GridCoord ConveyorHoist, GridCoord TargetHoist)> GetPairedHoists(
+        WmsGridGraph graph,
+        int conveyorLayer,
+        int targetLayer)
+    {
+        var convHoists = graph.GetHoistAccessCoords(conveyorLayer);
+        var targetHoists = graph.GetHoistAccessCoords(targetLayer);
+        if (convHoists.Count == 0 || targetHoists.Count == 0)
+            return [];
+
+        var targetByShaft = targetHoists.ToDictionary(h => (h.Row, h.Column));
+        var pairs = new List<(GridCoord ConveyorHoist, GridCoord TargetHoist)>();
+        foreach (var convHoist in convHoists.OrderBy(h => h.Row).ThenBy(h => h.Column))
+        {
+            if (targetByShaft.TryGetValue((convHoist.Row, convHoist.Column), out var targetHoist))
+                pairs.Add((convHoist, targetHoist));
+        }
+
+        return pairs;
+    }
+
     private static bool IsDirectlyReachableCrossLayer(
         PlanningState state,
         IReadOnlyList<GridCoord> conveyorStarts,
         int conveyorLayer,
         Location target)
     {
-        var convHoists = state.Graph.GetHoistAccessCoords(conveyorLayer);
-        var targetHoists = state.Graph.GetHoistAccessCoords(target.Layer);
-        if (convHoists.Count == 0 || targetHoists.Count == 0)
+        var pairedHoists = GetPairedHoists(state.Graph, conveyorLayer, target.Layer);
+        if (pairedHoists.Count == 0)
             return false;
 
-        var seg1Clear = false;
-        foreach (var hoist in convHoists)
+        var targetCoord = ToCoord(target);
+        foreach (var (convHoist, targetHoist) in pairedHoists)
         {
-            var chain = state.Graph.FindMinBlockerChain(
+            var seg1 = state.Graph.FindMinBlockerChain(
                 conveyorStarts,
-                hoist,
+                convHoist,
                 state.BlockedLocationIds,
                 state.BlockedBufferIds);
-            if (chain is { Count: 0 })
-            {
-                seg1Clear = true;
-                break;
-            }
+            if (seg1 is not { Count: 0 })
+                continue;
+
+            var seg2 = state.Graph.FindMinBlockerChain(
+                [targetHoist],
+                targetCoord,
+                state.BlockedLocationIds,
+                state.BlockedBufferIds);
+            if (seg2 is { Count: 0 })
+                return true;
         }
 
-        if (!seg1Clear)
-            return false;
-
-        var seg2 = state.Graph.FindMinBlockerChain(
-            targetHoists,
-            ToCoord(target),
-            state.BlockedLocationIds,
-            state.BlockedBufferIds);
-        return seg2 is { Count: 0 };
+        return false;
     }
 
     private static void PlanForConveyorAndLocation(
@@ -468,29 +485,50 @@ public sealed class ReachabilityService(
         if (convHoists.Count == 0 || targetHoists.Count == 0)
             throw new DomainException("跨层出入库缺少提升机井道口");
 
-        var bestHoist = convHoists[0];
-        var bestCount = int.MaxValue;
-        foreach (var hoist in convHoists)
+        var pairedHoists = GetPairedHoists(state.Graph, conveyorLayer, target.Layer);
+        if (pairedHoists.Count == 0)
+            throw new DomainException("跨层出入库缺少可用的贯通提升机井道口");
+
+        var targetCoord = ToCoord(target);
+        (GridCoord ConveyorHoist, GridCoord TargetHoist)? bestPair = null;
+        var bestTotalBlockers = int.MaxValue;
+        foreach (var pair in pairedHoists)
         {
-            var chain = state.Graph.FindMinBlockerChain(
+            var seg1 = state.Graph.FindMinBlockerChain(
                 conveyorStarts,
-                hoist,
+                pair.ConveyorHoist,
                 state.BlockedLocationIds,
                 state.BlockedBufferIds);
-            if (chain is not null && chain.Count < bestCount)
+            if (seg1 is null)
+                continue;
+
+            var seg2 = state.Graph.FindMinBlockerChain(
+                [pair.TargetHoist],
+                targetCoord,
+                state.BlockedLocationIds,
+                state.BlockedBufferIds);
+            if (seg2 is null)
+                continue;
+
+            var totalBlockers = seg1.Count + seg2.Count;
+            if (totalBlockers < bestTotalBlockers)
             {
-                bestCount = chain.Count;
-                bestHoist = hoist;
+                bestTotalBlockers = totalBlockers;
+                bestPair = pair;
             }
         }
 
+        if (bestPair is null)
+            throw new DomainException("跨层出入库缺少可用的贯通提升机井道口");
+
+        var (bestConvHoist, bestTargetHoist) = bestPair.Value;
         var convAnchors = MergeAnchors(conveyorStarts, convHoists);
-        var hoistCode = $"L{bestHoist.Layer}-R{bestHoist.Row}-C{bestHoist.Column}";
+        var hoistCode = $"L{bestConvHoist.Layer}-R{bestConvHoist.Row}-C{bestConvHoist.Column}";
         PlanSegmentOrThrow(
             state,
             conveyorStarts,
             convAnchors,
-            bestHoist,
+            bestConvHoist,
             conveyorLayer,
             hoistCode,
             unreachablePrefix: "提升机井道口",
@@ -499,9 +537,9 @@ public sealed class ReachabilityService(
 
         PlanSegmentOrThrow(
             state,
-            targetHoists,
-            targetHoists,
-            ToCoord(target),
+            [bestTargetHoist],
+            [bestTargetHoist],
+            targetCoord,
             target.Layer,
             target.Code,
             unreachablePrefix: "目标库位",

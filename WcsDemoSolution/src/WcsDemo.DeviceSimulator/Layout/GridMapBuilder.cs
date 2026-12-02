@@ -223,6 +223,21 @@ public static class GridMapBuilder
 
     private static void ValidateReachability(GridMap map, IReadOnlyList<DeviceSpec> devices)
     {
+        if (map.ConveyorCells.Count > 0)
+        {
+            // 与 WmsLayoutValidator 对齐：含第 1 层输送线时执行以输送线为起点的跨层空车 BFS，校验全仓所有层库位可达
+            var reachable = map.GetReachableAcrossLayers(map.ConveyorCells);
+            foreach (var location in map.EnumerateCells().Where(c => c.Type == GridCellType.Location))
+            {
+                if (!reachable.Contains(location.Position))
+                    throw new InvalidDataException(
+                        $"库位不可达：L{location.Position.Layer}-R{location.Position.Row}-C{location.Position.Column}");
+            }
+
+            return;
+        }
+
+        // 历史测试布局不含输送线时，回退为各层从提升机井道口出发的可达性校验
         var hoistCells = devices
             .Where(d => d.DeviceType == DeviceType.Lift)
             .Select(d => (d.Row, d.Column))
@@ -234,8 +249,6 @@ public static class GridMapBuilder
             var anchors = hoistCells
                 .Select(h => new Position(h.Row, h.Column, layer))
                 .ToList();
-            if (layer == 1)
-                anchors.AddRange(map.ConveyorCells);
 
             if (anchors.Count == 0)
                 continue;

@@ -700,4 +700,94 @@ public sealed class ReachabilityServiceTests
         Assert.NotNull(second);
         Assert.Equal("R2-C02-L01", second!.Code);
     }
+
+    [Fact]
+    public async Task Inbound_CrossLayerConveyor_TwoMismatchedLifts_DoesNotStitchDifferentShafts()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        var warehouse = new Warehouse("双井道割裂测试仓", 3, 4, 2);
+        await ctx.Layouts.AddWarehouseAsync(warehouse);
+        await ctx.Db.SaveChangesAsync();
+
+        var version = new LayoutVersion(warehouse.Id, 1, """{"version":1}""");
+        await ctx.Layouts.AddVersionAsync(version);
+        await ctx.Db.SaveChangesAsync();
+        warehouse.SetCurrentVersion(1);
+
+        // Lift A 在 (1,1)，Lift B 在 (1,4)，Conveyor 在 (1,3,1)
+        // Layer 1：Conveyor (3,1) 仅连通 Lift A (1,1)，与 Lift B (1,4) 拓扑断开
+        // Layer 2：目标库位 (2,4) 仅连通 Lift B (1,4)，与 Lift A (1,1) 拓扑断开
+        var cells = new List<GridCell>
+        {
+            // Layer 1（左区 C1-C2，右区 C3-C4，两者断开）
+            new(version.Id, 1, 1, 1, GridCellKind.HoistAccess, GridDirection.East | GridDirection.South),
+            new(version.Id, 1, 1, 2, GridCellKind.ChargingStation, GridDirection.West | GridDirection.South),
+            new(version.Id, 1, 1, 3, GridCellKind.Aisle, GridDirection.East | GridDirection.South),
+            new(version.Id, 1, 1, 4, GridCellKind.HoistAccess, GridDirection.West | GridDirection.South),
+
+            new(version.Id, 1, 2, 1, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South),
+            new(version.Id, 1, 2, 2, GridCellKind.Location, GridDirection.North | GridDirection.West | GridDirection.South),
+            new(version.Id, 1, 2, 3, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South),
+            new(version.Id, 1, 2, 4, GridCellKind.Location, GridDirection.North | GridDirection.West | GridDirection.South),
+
+            new(version.Id, 1, 3, 1, GridCellKind.Conveyor, GridDirection.North | GridDirection.East),
+            new(version.Id, 1, 3, 2, GridCellKind.Buffer, GridDirection.North | GridDirection.West),
+            new(version.Id, 1, 3, 3, GridCellKind.Aisle, GridDirection.North | GridDirection.East),
+            new(version.Id, 1, 3, 4, GridCellKind.Aisle, GridDirection.North | GridDirection.West),
+
+            // Layer 2（左区 C1-C2 含 Lift A，右区 C3-C4 含 Lift B 与目标库位 R2-C04-L02，两者断开）
+            new(version.Id, 2, 1, 1, GridCellKind.HoistAccess, GridDirection.East | GridDirection.South),
+            new(version.Id, 2, 1, 2, GridCellKind.ChargingStation, GridDirection.West | GridDirection.South),
+            new(version.Id, 2, 1, 3, GridCellKind.Buffer, GridDirection.East | GridDirection.South),
+            new(version.Id, 2, 1, 4, GridCellKind.HoistAccess, GridDirection.West | GridDirection.South),
+
+            new(version.Id, 2, 2, 1, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South),
+            new(version.Id, 2, 2, 2, GridCellKind.Location, GridDirection.North | GridDirection.West | GridDirection.South),
+            new(version.Id, 2, 2, 3, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South),
+            new(version.Id, 2, 2, 4, GridCellKind.Location, GridDirection.North | GridDirection.West | GridDirection.South),
+
+            new(version.Id, 2, 3, 1, GridCellKind.Aisle, GridDirection.North | GridDirection.East),
+            new(version.Id, 2, 3, 2, GridCellKind.Aisle, GridDirection.North | GridDirection.West),
+            new(version.Id, 2, 3, 3, GridCellKind.Aisle, GridDirection.North | GridDirection.East),
+            new(version.Id, 2, 3, 4, GridCellKind.Aisle, GridDirection.North | GridDirection.West),
+        };
+
+        var locations = new List<Location>();
+        for (var layer = 1; layer <= 2; layer++)
+        {
+            for (var col = 1; col <= 4; col++)
+                locations.Add(new Location($"R2-C{col:D2}-L{layer:D2}", 2, col, layer));
+        }
+
+        await ctx.Layouts.AddGridCellsAsync(cells);
+        await ctx.Layouts.AddChargingStationsAsync(
+        [
+            new ChargingStation(version.Id, "CHG-L1-R1-C2", 1, 1, 2),
+            new ChargingStation(version.Id, "CHG-L2-R1-C2", 2, 1, 2),
+        ]);
+        await ctx.Layouts.AddBufferPositionsAsync(
+        [
+            new BufferPosition(version.Id, "BUF-L1-R3-C2", 1, 3, 2, 1),
+            new BufferPosition(version.Id, "BUF-L2-R1-C3", 2, 1, 3, 1),
+        ]);
+        await ctx.Layouts.AddDeviceInstancesAsync(
+        [
+            new DeviceInstance(version.Id, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 3, 1, 1, 90),
+            new DeviceInstance(version.Id, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 3, 1, 1),
+            new DeviceInstance(version.Id, "LIFT-01", DeviceKind.Lift, 5301, 1, 1, 1),
+            new DeviceInstance(version.Id, "LIFT-02", DeviceKind.Lift, 5302, 1, 4, 1),
+        ]);
+        await ctx.Locations.AddRangeAsync(locations);
+        await ctx.Db.SaveChangesAsync();
+
+        var l2Loc24 = (await ctx.Locations.GetByCodeAsync("R2-C04-L02"))!;
+        var convCoord = new GridCoord(1, 3, 1);
+        var svc = CreateService(ctx);
+
+        // 绝不能错误拼接 Lift A（第 1 层可达）与 Lift B（第 2 层可达）
+        Assert.False(await svc.IsLocationDirectlyReachableForInboundAsync(l2Loc24, convCoord));
+        var ex = await Assert.ThrowsAsync<DomainException>(() =>
+            svc.PlanForInboundOrOutboundAsync(l2Loc24, conveyorCoord: convCoord));
+        Assert.Contains("跨层出入库缺少可用的贯通提升机井道口", ex.Message);
+    }
 }

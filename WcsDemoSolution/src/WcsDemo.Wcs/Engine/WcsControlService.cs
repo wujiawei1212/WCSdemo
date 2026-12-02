@@ -183,7 +183,9 @@ public sealed class WcsControlService(
             cancellationToken);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
-        reservations.ReleaseConveyorPort(task.TargetCode, task.Id);
+        var targetConveyorId = task.TargetCode?.Trim();
+        if (!string.IsNullOrWhiteSpace(targetConveyorId))
+            reservations.ReleaseConveyorPort(targetConveyorId, task.Id);
         await taskCompletionCallback.OnTaskCompletedAsync(task.Id, cancellationToken);
 
         await notifier.NotifyTaskCompletedAsync(new TaskTerminalEvent(
@@ -205,7 +207,7 @@ public sealed class WcsControlService(
         var waiting = await tasks.ListWaitingPickupAsync(cancellationToken);
         var targetTask = waiting.FirstOrDefault(t =>
             t.Type == TransferTaskType.Outbound
-            && string.Equals(t.TargetCode, normalized, StringComparison.OrdinalIgnoreCase))
+            && string.Equals(t.TargetCode?.Trim(), normalized, StringComparison.OrdinalIgnoreCase))
             ?? throw new DomainException($"出库口 {normalized} 当前没有等待确认搬离的出库任务");
 
         return await ConfirmTaskPickupAsync(targetTask.Id, operatorName, cancellationToken);

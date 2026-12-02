@@ -304,4 +304,35 @@ public sealed class TransferTaskOrchestratorTests
         Assert.NotNull(blockedStages);
         Assert.IsType<ConveyorTransferStage>(blockedStages[0]);
     }
+
+    [Fact]
+    public void ResolveConveyorId_UnknownOrBlankCode_ReturnsNullWithoutFallbackToFirstConveyor()
+    {
+        var (topology, _, _, orchestrator) = CreateSingleLayerNoLiftContext();
+
+        // 未知入库输送线编码不得静默回退到 CONVEYOR-01
+        var unknownInbound = new TransferTask("TSK-IN-UNK", TransferTaskType.Inbound, 50, "CONVEYOR-UNKNOWN", "R2-C02-L01", "IN-UNK");
+        Assert.Null(orchestrator.BuildStagesForNewTask(topology, unknownInbound, "SHUTTLE-01", new HashSet<GridCoord>()));
+        Assert.Null(orchestrator.BuildStagesForRecovery(topology, unknownInbound, "SHUTTLE-01", new HashSet<GridCoord>()));
+        Assert.Null(orchestrator.SelectShuttleForTask(
+            topology,
+            unknownInbound,
+            busyShuttleIds: new HashSet<string>(),
+            blockedCargoCells: new HashSet<GridCoord>(),
+            globalPolicy: new ChargingPolicy(),
+            perDevicePolicies: new Dictionary<string, ChargingPolicy>(),
+            canAcceptWork: (_, _) => true));
+
+        // 未知出库输送线编码同样必须返回 null
+        var unknownOutbound = new TransferTask("TSK-OUT-UNK", TransferTaskType.Outbound, 50, "R2-C02-L01", "CONVEYOR-UNKNOWN", "OUT-UNK");
+        Assert.Null(orchestrator.BuildStagesForNewTask(topology, unknownOutbound, "SHUTTLE-01", new HashSet<GridCoord>()));
+        Assert.Null(orchestrator.BuildStagesForRecovery(topology, unknownOutbound, "SHUTTLE-01", new HashSet<GridCoord>()));
+
+        // 带空白与大小写差异的合法编码应规范匹配到对应输送线（CONVEYOR-02）
+        var trimmedInbound = new TransferTask("TSK-IN-TRIM", TransferTaskType.Inbound, 50, "  conveyor-02  ", "R2-C03-L01", "IN-TRIM");
+        var stages = orchestrator.BuildStagesForNewTask(topology, trimmedInbound, "SHUTTLE-01", new HashSet<GridCoord>());
+        Assert.NotNull(stages);
+        var convStage = Assert.IsType<ConveyorTransferStage>(stages[0]);
+        Assert.Equal("CONVEYOR-02", convStage.ConveyorId);
+    }
 }

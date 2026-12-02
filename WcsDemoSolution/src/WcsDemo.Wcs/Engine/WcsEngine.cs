@@ -1639,6 +1639,13 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 _reservations.TryAcquireChargingStation(ctx.AssignedShuttleId, ctx.TaskId, stationCoord, out _);
         }
 
+        // 防御性清理：若任务正常完成时仍残留未释放的输送线口独占锁，在此兜底释放
+        if (!string.IsNullOrWhiteSpace(ctx.HeldConveyorId))
+        {
+            _reservations.ReleaseConveyorPort(ctx.HeldConveyorId.Trim(), ctx.TaskId);
+            ctx.HeldConveyorId = null;
+        }
+
         using (var scope = _scopeFactory.CreateScope())
         {
             var taskRepo = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
@@ -1899,7 +1906,8 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         Volatile.Write(ref _activeTaskCount, _activeTasks.Count);
         _notifiedLowBatteryTasks.Remove(ctx.TaskNo);
 
-        var conveyorId = ctx.HeldConveyorId;
+        var conveyorId = ctx.HeldConveyorId?.Trim();
+        ctx.HeldConveyorId = null;
         using (var scope = _scopeFactory.CreateScope())
         {
             var taskRepo = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
@@ -1908,7 +1916,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
             var task = await taskRepo.GetByIdAsync(ctx.TaskId, ct);
             if (string.IsNullOrWhiteSpace(conveyorId))
-                conveyorId = task?.TargetCode;
+                conveyorId = task?.TargetCode?.Trim();
 
             // 以输送线设备编号持有独占锁，避免穿梭车后续故障或断线误释放等待搬离的输送线口锁
             if (!string.IsNullOrWhiteSpace(conveyorId))
@@ -1985,7 +1993,9 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                         ct);
                     await uow.SaveChangesAsync(ct);
 
-                    _reservations.ReleaseConveyorPort(task.TargetCode, task.Id);
+                    var targetConveyorId = task.TargetCode?.Trim();
+                    if (!string.IsNullOrWhiteSpace(targetConveyorId))
+                        _reservations.ReleaseConveyorPort(targetConveyorId, task.Id);
                     await callback.OnTaskCompletedAsync(task.Id, ct);
                     confirmedTask = task;
                 }
@@ -2034,11 +2044,12 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         var waitingTasks = await taskRepo.ListWaitingPickupAsync(ct);
         foreach (var task in waitingTasks)
         {
-            if (!string.IsNullOrWhiteSpace(task.TargetCode))
+            var targetConveyorId = task.TargetCode?.Trim();
+            if (!string.IsNullOrWhiteSpace(targetConveyorId))
             {
-                _reservations.TryAcquireConveyorPort(task.TargetCode, task.TargetCode, task.Id, out _);
+                _reservations.TryAcquireConveyorPort(targetConveyorId, targetConveyorId, task.Id, out _);
                 _logger.LogInformation("WCS 启动已恢复等待搬离任务 {TaskNo} 的出库口锁 {ConveyorId}",
-                    task.TaskNo, task.TargetCode);
+                    task.TaskNo, targetConveyorId);
             }
         }
     }

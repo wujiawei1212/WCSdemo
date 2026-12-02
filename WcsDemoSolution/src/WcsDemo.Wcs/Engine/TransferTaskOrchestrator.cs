@@ -468,12 +468,14 @@ public sealed class TransferTaskOrchestrator
 
     private static string? ResolveConveyorId(WcsGridTopology topology, string code)
     {
-        var conveyors = topology.GetConveyors();
-        if (conveyors.Count == 0)
+        if (string.IsNullOrWhiteSpace(code))
             return null;
 
-        var matched = conveyors.FirstOrDefault(c => string.Equals(c.DeviceId, code, StringComparison.OrdinalIgnoreCase));
-        return (matched ?? conveyors[0]).DeviceId;
+        var normalized = code.Trim();
+        var conveyors = topology.GetConveyors();
+        var matched = conveyors.FirstOrDefault(c =>
+            string.Equals(c.DeviceId, normalized, StringComparison.OrdinalIgnoreCase));
+        return matched?.DeviceId;
     }
 
     private static bool TryResolveTaskOriginCoord(WcsGridTopology topology, TransferTask task, out GridCoord coord)
