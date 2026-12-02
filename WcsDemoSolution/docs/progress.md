@@ -16,17 +16,18 @@
 | 6 | 前端脚手架 + 登录 + 仓库建模器画布（网格类型/联通绘制、特殊格、多提升机） | ✅ 完成（2026年11月30日，main `8abf6b3`，前端 65 + 后端 443 = 508 全绿） |
 | 7 | 前端业务页面 + 监控大屏 + 设备管理（移库单、清障时间线、载货/轿厢） | ✅ 完成（2026年11月30日，main `a0708cc`，前端 130 + 后端 443 = 573 全绿） |
 | 8 | 测试补齐 + Docker Compose + CI + README | ✅ 完成（2026年12月01日，main `c9d3e51`，离线 590 全绿 + 4 MySQL 集成测试 = 594） |
+| 9 | 实测反馈修复与建模交互增强（第 1 层边界输送线出入口与提升机解耦、自动/手动搬离确认、醒目出库接货引导、单层多充电桩、画布拖拽平移） | ✅ 完成（2026年12月02日，main `df74ae0`，离线 712 全绿 + 4 MySQL 集成测试 = 716） |
 
-## 当前状态（2026年12月01日）
+## 当前状态（2026年12月02日）
 
-- 分支：`main`（阶段 8 已合并，`c9d3e51`，全部 8 个规划阶段收官）
-- **阶段 8 已完成**（2026年12月01日，后端 `dotnet build` 0 警告 0 错误、460 通过 + 4 个真实 MySQL 集成测试离线跳过 + 0 失败；前端 `typecheck`/`lint`/`build` 0 错误、30 文件 130 个 Vitest 用例全绿；离线 **590 个用例全绿**，含 CI MySQL 共 **594 个用例**），交付要点：
-  - **数据库迁移与真实 MySQL 测试**：`MigrationTests` 升级为 `IMigrator.GenerateScript` Up/Down 脚本级断言与 `IMigrationsModelDiffer` 模型零漂移校验；修正 `TaskRepositoryTests` 先插父 `TransferTask`；新增 `DatabaseInitializer` 启动自动迁移（仅关系型数据库 + 指数退避重试）与 `Testcontainers.MySql` 4.17.0 + `WCS_TEST_MYSQL_CONNECTION` 双模式 `MySqlIntegrationTests`（自动迁移与 Identity 幂等性、事务回滚、外键/唯一索引约束）。
-  - **启动安全与容器健康探针**：新增 `RuntimeSecurityValidator`（非 Development/Testing 环境启动期 fail-fast 拒绝默认占位 JWT 密钥）与 `HealthCheckProbe`（`--healthcheck` 零外部依赖容器探针）；`appsettings.json` 补齐 `Database:AutoMigrate`。
-  - **WCS 恢复补强、模拟器收口与前端拆包**：`WcsEngine.DispatchQueuedTasksAsync` 对未实报原穿梭车回查 `DeviceStateSnapshot` 防止误派他车，`DeviceStateStore` 新增 `HasEverReported` + `TakeEverReportedSnapshots` 防止未实报设备在断线/停机刷库时覆盖持久化载货/在轿厢快照；新增真实 TCP 断线自动重连与跨 WCS 引擎重启恢复两项 E2E 测试；模拟器相对 `FilePath` 缺失时回退 `AppContext.BaseDirectory` 并补齐 `FileLayoutSource` 反序列化单测；前端 `EChartPanel` 按需引入 `echarts/core` 并配置 Vite `manualChunks` 拆分 6 个独立 vendor 包（入口 `index` 83.42 kB）。
-  - **Docker Compose、CI 与开源配套**：交付 `WcsDemoSolution/docker/` 下三服务多阶段 Dockerfile、`nginx.conf`（支持 `/api`、`/hubs` SignalR WebSocket 反代、`/health` 与 SPA 路由）、`mysql/init.sql`（不硬编码库名适配自定义 `MYSQL_DATABASE`）、`.dockerignore`，以及仓库根目录 `docker-compose.yml`（`MYSQL_PWD` 健康检查 + 环境变量注入）、`.env.example`、`.gitignore` `.env` 忽略规则与 `DockerDeploymentConfigTests`；交付 `.github/workflows/ci.yml`（后端 .NET 10 + MySQL 8.0.36 服务容器、前端 Node 18、Docker 校验与构建）、MIT `LICENSE` 与完整中文 `README.md`。
-  - **测试统计**：后端 Contracts 30 + Domain 144 + Infrastructure 40（+4 MySQL 集成）+ Wms 69 + Wcs 40 + WebApi 34 + DeviceSimulator 103 = **460 通过 / 464 总计**；前端 Vitest 30 文件 = **130 通过**；总计 **590 离线全绿 / 594 全量用例**，0 失败。
-- **下一步**：项目 8 阶段核心目标已全部达成；可推送 `main` 在 GitHub Actions CI 上实测 MySQL 8 集成测试与 Docker 镜像构建，或按 README 演进方向开启后续增强。
+- 分支：`main`（阶段 9 已合并，`df74ae0`）
+- **阶段 9 已完成**（2026年12月02日，后端 `dotnet build` 0 警告 0 错误、556 通过 + 4 个真实 MySQL 集成测试离线跳过 + 0 失败；前端 `typecheck`/`lint`/`build` 0 错误、30 文件 156 个 Vitest 用例全绿；离线 **712 个用例全绿**，含 CI MySQL 共 **716 个用例**），交付要点：
+  - **画布与仓库地图拖拽平移（阶段 9.1）**：`geometry.ts` 新增 `zoomViewportAroundPoint` 与 4px 拖拽阈值；`renderer.ts` 解耦监控模式设备 `mousedown` 冒泡并支持 `shouldSuppressClick`；`WarehouseCanvas.vue` 与 `ModelerToolbar.vue` 支持左键拖拽平移、`pan` 抓手工具、`Space + 拖拽`、window 级捕获、O(1) `setViewport` 平滑刷新与光标/中心锚点缩放。
+  - **领域模型、单次 EF 迁移与模拟器升级（阶段 9.2）**：Domain 新增 `GridCellKind.Conveyor`、`InboundOrder.SourceConveyorId`、`OutboundOrderLine.TargetConveyorId`、`SimulationSetting.AutoConfirmOutboundPickup`（默认 `true`，EF 配置 `.HasDefaultValue(true).ValueGeneratedNever()`）、`TransferTaskStatus.WaitingPickup` / `TaskEventType.WaitingPickup` 及 `MarkWaitingPickup()` / `ConfirmPickup()`；单次迁移 `20261201133944_AddConveyorPortsAndMultiChargingStations` 将 `ChargingStations` 唯一索引改为 `(LayoutVersionId, Layer, Row, Column)` 并补齐 Up/Down 脚本与零漂移校验；设备模拟器新增 `GridCellType.Conveyor`（强制第 1 层边界 + 双向一对一 + 跨层可达性 BFS）、`ConveyorSimulator`/`ShuttleSimulator`/`SimulationWorld` 载货交接生命周期（`IsLoaded` 经 `OnTick` 推送保持端口隔离）及更新 `layout.json` 分离 `CONVEYOR-01` 与 `LIFT-01`。
+  - **WMS / WCS / WebApi 全链路重构（阶段 9.3）**：`WmsLayoutValidator` 强制输送线仅限第 1 层边界与单层多充电桩（`>= 1`，默认编码 `CHG-L{layer}-R{row}-C{col}`）；`ReachabilityService` 支持同层输送线直达（含无提升机单层仓）及跨层同井道 `(Row, Column)` 配对双段清障；新增 `IConveyorAllocationStrategy` / `DefaultConveyorAllocationStrategy` 自动均衡分配出库输送线；`InboundService` 支持并校验绑定 `SourceConveyorId`、`OutboundService` 逐行自动分配 `TargetConveyorId`；`WcsGridTopology` / `SpaceReservationManager` / `BatteryChargeScheduler` 升级为 `ChargingStation(layer,row,col)` 精确预约、`ConveyorPort(deviceId)` 独占锁与多桩防同轮撞桩调度；`TransferTaskOrchestrator` 与 `WcsEngine` 彻底解耦输送线与提升机、落地自动/手动确认搬离分支（手动模式立即释放穿梭车空闲、保留 `ConveyorPort` 锁且跨输送线瞬断与重启恢复）并新增 `POST /api/v1/tasks/{id}/confirm-pickup` 与 `/api/v1/devices/{deviceId}/confirm-pickup`。
+  - **前端建模器、醒目出库引导与监控大屏适配（阶段 9.4）**：建模器新增 `Conveyor` 格与设备双向联动及非第 1 层防呆禁用，`resizeLayoutDraft` 保留同层多充电桩；入库单新建弹窗支持选择绑定输送线（单条默认选中）；出库单提供主表高对比接货口列、开始拣货 8 秒强提示通知与详情顶栏高亮横幅；`SimulationSettingsDialog` 新增自动/手动搬离确认开关；`LiveMonitorView` / `TasksView` / `DevicesView` 支持输送线载货/待搬离画布渲染、置顶待搬离提醒卡片、一键确认搬离及精确多桩预约高亮。
+  - **测试统计**：后端 Contracts 30 + Domain 156 + Infrastructure 45（+4 MySQL 集成）+ Wms 102 + Wcs 63（含 10 真实 TCP E2E）+ WebApi 37 + DeviceSimulator 123 = **556 通过 / 560 总计**；前端 Vitest 30 文件 = **156 通过**；总计 **712 离线全绿 / 716 全量用例**，0 失败。
+- **下一步**：可推送 `main` 触发 GitHub Actions CI 实测 MySQL 8 集成测试与 Docker 镜像构建，或按演进方向继续扩展。
 - 阶段 2 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-24-wcs-wms-phase-2-device-simulator.md`
 - 阶段 2.5 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-25-wcs-wms-phase-2-5-simulator-extension.md`（已完成）
 - 阶段 3 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-25-wcs-wms-phase-3-domain-infrastructure.md`（已完成）
@@ -35,6 +36,7 @@
 - 阶段 6 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-30-wcs-wms-phase-6-frontend-scaffold-auth-modeler.md`（已完成）
 - 阶段 7 计划：`WcsDemoSolution/docs/superpowers/plans/2026-11-30-wcs-wms-phase-7-frontend-business-monitor-devices.md`（已完成）
 - 阶段 8 计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-01-wcs-wms-phase-8-testing-docker-ci-readme.md`（已完成）
+- 阶段 9 计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-01-wcs-wms-phase-9-conveyor-ports-multi-charger-canvas-pan.md`（已完成）
 
 ## 待办 / 已延后的技术债（演进备忘）
 
@@ -153,6 +155,14 @@
 3. **真实 MySQL 双模式集成测试与依赖漏洞治理**：`Testcontainers.MySql` 升级至 `4.17.0`（配合 `new MySqlBuilder("mysql:8.0.36")`）消除 `4.3.0` 传递依赖 `SSH.NET` 的 `NU1903` 漏洞告警与 `CS0618` 过时告警；`MySqlTestFixture` 支持 `WCS_TEST_MYSQL_CONNECTION`（CI MySQL 8 服务容器）与本地 Docker 双模式，并在无环境时通过 `[MySqlIntegrationFact]` 显式跳过。
 4. **未实报设备快照防覆盖保护**：`DeviceStateStore` 新增 `HasEverReported` 标记与 `TakeEverReportedSnapshots()`，确保重启后尚未实报的穿梭车发生断线或再次停机全量刷库时不会用 `IsLoaded = false` 占位覆盖数据库中的持久化载货/在轿厢快照，从而使 `WcsEngine.DispatchQueuedTasksAsync` 的快照回查保护在经历定期刷库后持续有效。
 5. **通用 `init.sql` 与安全部署默认**：`docker/mysql/init.sql` 省略硬编码库名以兼容自定义 `MYSQL_DATABASE`；`docker-compose.yml` 置于仓库根目录，MySQL 健康检查改用 `MYSQL_PWD` 避免明文密码告警，根 `.gitignore` 忽略 `.env` 并保留 `!.env.example`。
+
+## 关键裁决记录（阶段 9）
+
+1. **输送线仅限第 1 层边界特殊格与提升机解耦**：三端新增 `Conveyor` 特殊格（`GridCellKind.Conveyor` / `GridCellType.Conveyor` / `'Conveyor'`），强制仅能位于 `Layer == 1` 的网格边界（`Row == 1 || Row == Rows || Column == 1 || Column == Columns`），与 `DeviceKind.Conveyor` 双向一对一绑定且非孤立联通；提升机仅负责穿梭车跨层搬运，不再与出入口绑定；单层无提升机仓库可直接经第 1 层输送线完成出入库与清障。
+2. **模拟器输送线载货交接零协议破坏**：复用既有 `DeviceStatus.IsLoaded` 表达输送线格货物状态（与真实 PLC 光电传感信号同构），穿梭车在输送线格 `Fetch`/`Store` 成功后翻转 `ConveyorSimulator.IsLoaded` 并置脏标志，由 `ConveyorSimulator.OnTick` 在输送线专属 TCP 端口推送 `StatusReport`，保持一机一端口隔离。
+3. **出库自动分配策略与手动/自动搬离确认**：新增 `IConveyorAllocationStrategy`（默认策略按同层优先 → 活跃负载最少 → 同井道 `(Row, Column)` 跨层综合距离最近 → 编号字典序分流）；`SimulationSetting.AutoConfirmOutboundPickup`（默认 `true`，EF 配置 `.HasDefaultValue(true).ValueGeneratedNever()` 防止显式 `false` 插入被数据库默认值覆盖）控制自动/手动模式；手动模式下输送线动作完成后立即释放穿梭车空闲、仅保留 `ConveyorPort` 独占锁并将任务持久化为 `TransferTaskStatus.WaitingPickup`（断线不误清、重启自动恢复锁定），人工确认经 `WcsEngine` 单循环通道安全闭环。
+4. **单层多充电桩与精确坐标预约**：单次迁移 `AddConveyorPortsAndMultiChargingStations` 将 `ChargingStations` 唯一索引由 `(LayoutVersionId, Layer)` 改为 `(LayoutVersionId, Layer, Row, Column)`；校验放宽为每层 `>= 1`，坐标默认编码 `CHG-L{layer}-R{row}-C{col}`；WCS 预约键升级为 `ChargingStation(layer,row,col)`（前端解析器向下兼容 `ChargingStation(layer)`），`BatteryChargeScheduler` 支持同层多桩防同轮撞桩与防撞待命格并发调度。
+5. **画布平移与出库醒目接货引导**：建模器与监控大屏共用 `WarehouseCanvas.vue` 实现 4px 阈值左键拖拽平移、`pan` 工具、`Space + 拖拽`、O(1) `setViewport` 刷新与光标/中心锚点缩放；出库单页与监控大屏提供高对比接货口标签、开始拣货 8 秒强提醒、详情顶栏高亮横幅与置顶待搬离提醒卡片。
 
 ## 新会话启动清单
 
