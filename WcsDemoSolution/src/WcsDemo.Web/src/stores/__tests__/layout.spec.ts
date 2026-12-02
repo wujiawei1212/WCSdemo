@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { useLayoutStore } from '@/stores/layout'
 import { GRID_DIR } from '@/utils/connectivityCodec'
+import { createStarterLayout } from '@/utils/layoutTemplates'
 import * as layoutsApi from '@/api/layouts'
 import { ApiError } from '@/types/api'
 
@@ -205,5 +206,39 @@ describe('useLayoutStore 建模器状态与操作', () => {
     store.copyLayerToOthers(1)
     expect(store.getCell(2, 3, 1)?.kind).toBe('Aisle')
     expect(store.validationIssues).toEqual([])
+  })
+
+  it('importDraft 替换草稿、重置视图选中态、标记 dirty，并支持完整撤销与重做', () => {
+    const store = useLayoutStore()
+    store.initFromTemplate({ rows: 3, columns: 4, layers: 2, warehouseName: '导入前仓库' })
+    store.activeLayer = 2
+    store.selectCell({ layer: 2, row: 1, column: 2 })
+    store.dirty = false
+
+    const imported = createStarterLayout({ rows: 4, columns: 5, layers: 3, warehouseName: '导入后仓库' })
+    store.importDraft(imported)
+
+    expect(store.draft.warehouseName).toBe('导入后仓库')
+    expect(store.draft.rows).toBe(4)
+    expect(store.draft.columns).toBe(5)
+    expect(store.draft.layers).toBe(3)
+    expect(store.activeLayer).toBe(1)
+    expect(store.selectedCell).toBeNull()
+    expect(store.selectedDeviceId).toBeNull()
+    expect(store.dirty).toBe(true)
+    expect(store.canUndo).toBe(true)
+
+    store.undo()
+    expect(store.draft.warehouseName).toBe('导入前仓库')
+    expect(store.draft.rows).toBe(3)
+    expect(store.draft.columns).toBe(4)
+    expect(store.draft.layers).toBe(2)
+    expect(store.canRedo).toBe(true)
+
+    store.redo()
+    expect(store.draft.warehouseName).toBe('导入后仓库')
+    expect(store.draft.rows).toBe(4)
+    expect(store.draft.columns).toBe(5)
+    expect(store.draft.layers).toBe(3)
   })
 })

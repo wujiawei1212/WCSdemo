@@ -268,6 +268,14 @@ export const useLayoutStore = defineStore('layout', () => {
     selectedDeviceId.value = null
   }
 
+  function importDraft(nextDraft: LayoutDraftModel): void {
+    pushHistory()
+    draft.value = cloneDraft(nextDraft)
+    activeLayer.value = 1
+    selectedCell.value = null
+    selectedDeviceId.value = null
+  }
+
   function resizeWarehouse(rows: number, columns: number, layers: number): void {
     pushHistory()
     draft.value = resizeLayoutDraft(draft.value, rows, columns, layers)
@@ -800,6 +808,7 @@ export const useLayoutStore = defineStore('layout', () => {
     selectDevice,
     setWarehouseName,
     initFromTemplate,
+    importDraft,
     resizeWarehouse,
     paintCell,
     batchFillRect,
