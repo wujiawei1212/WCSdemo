@@ -1096,6 +1096,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 var shuttleAtWaiting = !shuttleInFlight
                     && shuttleState.State == DeviceRunState.Idle
                     && shuttleCoord == hoist.SourceWaitingCoord;
+                var shuttleWaiting = false;
 
                 if (shuttleCoord != hoist.SourceWaitingCoord && !shuttleInFlight && shuttleState.State == DeviceRunState.Idle)
                 {
@@ -1120,6 +1121,9 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                             return;
                         shuttleInFlight = ctx.HasInFlightForDevice(hoist.ShuttleId);
                     }
+
+                    if (!shuttleInFlight && !shuttleAtWaiting && ctx.ResourceWaitSince.HasValue)
+                        shuttleWaiting = true;
                 }
 
                 // 2. 提升机侧：独立异步推进！若提升机不在源层且无在途指令，满足 EmptyMove 策略立即发车呼梯，不等穿梭车到位
@@ -1187,10 +1191,12 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                     return;
                 }
 
-                // 4. 若两侧均无在途动作且提升机受阻，登记等待并在超时后尝试重选空闲备用提升机
+                // 4. 若两侧均无在途动作且提升机受阻，仅在穿梭车侧未持有等待时登记提升机等待（避免双侧同阻时资源键来回翻转刷库），
+                //    并在超时后尝试重选空闲备用提升机
                 if (!ctx.HasAnyInFlight && liftWaitReason is not null)
                 {
-                    await RecordWaitingAsync(ctx, hoist.HoistId, liftWaitReason, now, ct);
+                    if (!shuttleWaiting)
+                        await RecordWaitingAsync(ctx, hoist.HoistId, liftWaitReason, now, ct);
                     await TryReselectHoistOnWaitTimeoutAsync(ctx, hoist, shuttleCoord, now, ct);
                 }
 
@@ -1322,14 +1328,33 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
         var blockedCargo = await LoadBlockedCargoCellsAsync(ct);
         var occupiedStations = _reservations.GetOccupiedChargingStationCoords(hoist.ShuttleId);
+        var nextTarget = ctx.StageQueue.TryPeek(out var next)
+            && next is ShuttleMoveStage nextMove
+            && nextMove.Target.Layer == hoist.TargetLayer
+            ? nextMove.Target
+            : hoist.TargetExitCoord;
+
         foreach (var altExit in candidates)
         {
             if (altExit == hoist.TargetExitCoord)
                 continue;
             if (occupiedStations.Contains(altExit))
                 continue;
-            if (hoist.IsLoaded && blockedCargo.Contains(altExit))
+            if (hoist.IsLoaded && altExit != nextTarget && blockedCargo.Contains(altExit))
                 continue;
+            if (altExit != nextTarget
+                && _routePlanner.FindPath(
+                    topology,
+                    altExit,
+                    nextTarget,
+                    hoist.IsLoaded,
+                    blockedCargo,
+                    occupiedStations,
+                    dynamicAvoidCells: null,
+                    allowHoistAccess: false) is null)
+            {
+                continue;
+            }
 
             if (_reservations.TryAcquireHoistTransfer(
                 hoist.ShuttleId, ctx.TaskId, hoist.HoistId, hoist.TargetLayer, altExit, out _))
@@ -2740,7 +2765,8 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                         unboundShuttles = _stateStore.ClearShuttleHoistBindings(device.DeviceId);
                         foreach (var unbound in unboundShuttles)
                         {
-                            if (unbound.Position is GridCoord pos)
+                            // 已连接穿梭车将由模拟器异步脱离轿厢并上报最新梯外坐标，此前不在 HoistAccess 上登记物理占位
+                            if (!unbound.IsConnected && unbound.Position is GridCoord pos)
                                 _reservations.RegisterPhysicalCell(unbound.DeviceId, pos);
                         }
                         break;

@@ -206,12 +206,44 @@ describe('layoutPortability 布局导入导出编解码与严格校验', () => {
       ).ok,
     ).toBe(false)
 
-    // 非法 connectivity token 与越界数值
+    // 非法 connectivity token、原型链属性名与越界数值
     expect(
       parseImportedLayoutJson(
         JSON.stringify({
           ...validDraft,
           cells: [{ ...validDraft.cells[0], connectivity: 'NorthWest' }],
+        }),
+      ).ok,
+    ).toBe(false)
+    expect(
+      parseImportedLayoutJson(
+        JSON.stringify({
+          ...validDraft,
+          cells: [{ ...validDraft.cells[0], connectivity: 'constructor' }],
+        }),
+      ).ok,
+    ).toBe(false)
+    expect(
+      parseImportedLayoutJson(
+        JSON.stringify({
+          ...validDraft,
+          cells: [{ ...validDraft.cells[0], connectivity: '__proto__' }],
+        }),
+      ).ok,
+    ).toBe(false)
+    expect(
+      parseImportedLayoutJson(
+        JSON.stringify({
+          ...validDraft,
+          cells: [{ ...validDraft.cells[0], connectivity: ['constructor'] }],
+        }),
+      ).ok,
+    ).toBe(false)
+    expect(
+      parseImportedLayoutJson(
+        JSON.stringify({
+          ...validDraft,
+          cells: [{ ...validDraft.cells[0], connectivity: ['__proto__'] }],
         }),
       ).ok,
     ).toBe(false)

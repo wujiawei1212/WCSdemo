@@ -50,12 +50,12 @@ const VALID_CELL_KINDS: ReadonlySet<string> = new Set<GridCellKind>([
 
 const VALID_DEVICE_KINDS: ReadonlySet<string> = new Set<DeviceKind>(['Shuttle', 'Conveyor', 'Lift'])
 
-const DIRECTION_TOKEN_MAP: Record<string, number> = {
-  north: GRID_DIR.North,
-  east: GRID_DIR.East,
-  south: GRID_DIR.South,
-  west: GRID_DIR.West,
-}
+const DIRECTION_TOKEN_MAP: ReadonlyMap<string, number> = new Map<string, number>([
+  ['north', GRID_DIR.North],
+  ['east', GRID_DIR.East],
+  ['south', GRID_DIR.South],
+  ['west', GRID_DIR.West],
+])
 
 type ParseStepResult<T> = { ok: true; value: T } | { ok: false; error: string }
 
@@ -94,7 +94,7 @@ function parseStrictConnectivity(raw: unknown, label: string): ParseStepResult<n
     let mask = 0
     for (const part of trimmed.split(',')) {
       const token = part.trim()
-      const flag = DIRECTION_TOKEN_MAP[token.toLowerCase()]
+      const flag = DIRECTION_TOKEN_MAP.get(token.toLowerCase())
       if (flag === undefined) {
         return { ok: false, error: `${label} 包含非法联通方向：${token || '(空)'}` }
       }
@@ -116,7 +116,7 @@ function parseStrictConnectivity(raw: unknown, label: string): ParseStepResult<n
       if (token.toLowerCase() === 'none' && raw.length === 1) {
         return { ok: true, value: GRID_DIR.None }
       }
-      const flag = DIRECTION_TOKEN_MAP[token.toLowerCase()]
+      const flag = DIRECTION_TOKEN_MAP.get(token.toLowerCase())
       if (flag === undefined) {
         return { ok: false, error: `${label} 包含非法联通方向：${token || '(空)'}` }
       }

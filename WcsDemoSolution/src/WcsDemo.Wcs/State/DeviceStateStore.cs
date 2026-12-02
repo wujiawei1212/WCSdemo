@@ -188,6 +188,12 @@ public sealed class DeviceStateStore
                 {
                     entry.InHoist = false;
                     entry.HoistId = null;
+                    if (entry.IsConnected)
+                    {
+                        // 已连接穿梭车将由模拟器异步 ForceDetachFromHoist 上报梯外真实坐标；
+                        // 暂置 HasReported=false，防止在实报到达前立即被派发新任务
+                        entry.HasReported = false;
+                    }
                     entry.HasEverReported = true;
                     entry.UpdatedAt = now;
                     entry.IsDirty = true;

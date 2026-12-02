@@ -460,8 +460,8 @@ async function handleSubmitLocationManual(): Promise<void> {
       ElMessage.warning('请选择物料')
       return
     }
-    if (!locationForm.quantity || locationForm.quantity <= 0) {
-      ElMessage.warning('数量必须大于 0')
+    if (!locationForm.quantity || !Number.isInteger(locationForm.quantity) || locationForm.quantity <= 0) {
+      ElMessage.warning('数量必须为大于 0 的整数')
       return
     }
   }
@@ -960,6 +960,7 @@ onBeforeUnmount(() => {
               v-model="locationForm.quantity"
               :min="1"
               :step="1"
+              :precision="0"
               controls-position="right"
               style="width: 100%"
               data-testid="location-qty-input"
