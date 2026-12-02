@@ -9,9 +9,11 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
 {
     private readonly GridMap _grid;
     private readonly SimulationWorld? _world;
+    private readonly double _initialBattery;
     private TimeSpan _sinceStatusReport;
     private bool? _pendingLoadState;
     private string? _pendingHoistId;
+    private bool _dirtyStatus;
 
     public ShuttleSimulator(
         DeviceSpec spec,
@@ -23,7 +25,8 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
     {
         _grid = grid;
         _world = world;
-        BatteryLevel = Math.Clamp(spec.InitialBattery, 0, 100);
+        _initialBattery = Math.Clamp(spec.InitialBattery, 0, 100);
+        BatteryLevel = _initialBattery;
     }
 
     public double BatteryLevel { get; private set; }
@@ -209,9 +212,19 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
 
     protected override void OnTick(TimeSpan delta, List<DeviceEvent> events)
     {
-        if (InHoist || State is DeviceState.Busy or DeviceState.Fault)
-            return;
+        var dirty = _dirtyStatus;
+        _dirtyStatus = false;
+        var initialCount = events.Count;
 
+        if (!InHoist && State is not (DeviceState.Busy or DeviceState.Fault))
+            TickCharging(delta, events);
+
+        if (dirty && events.Count == initialCount)
+            events.Add(new DeviceStatusChangedEvent(SnapshotCore()));
+    }
+
+    private void TickCharging(TimeSpan delta, List<DeviceEvent> events)
+    {
         var atStation = _grid.ChargingStations.Any(s =>
             s.Layer == CurrentPosition.Layer
             && s.Row == CurrentPosition.Row
@@ -261,6 +274,75 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
             _sinceStatusReport = TimeSpan.Zero;
             events.Add(new DeviceStatusChangedEvent(SnapshotCore()));
         }
+    }
+
+    public override void ResetToDefault()
+    {
+        base.ResetToDefault();
+        _world?.Unbind(this);
+    }
+
+    protected override void OnResetToDefault()
+    {
+        BatteryLevel = _initialBattery;
+        ChargingState = ChargingState.NotCharging;
+        IsLoaded = false;
+        InHoist = false;
+        HoistId = null;
+        _pendingLoadState = null;
+        _pendingHoistId = null;
+        _sinceStatusReport = TimeSpan.Zero;
+        _dirtyStatus = false;
+    }
+
+    /// <summary>
+    /// 所在提升机复位时由 SimulationWorld 触发：安全解除轿厢绑定并退回安全外侧格（或初始位置），
+    /// 置脏标志使下一次 Tick 经该穿梭车专属 TCP 端口自动推送 StatusReport。
+    /// </summary>
+    public void ForceDetachFromHoist(Position? fallbackPosition = null)
+    {
+        ExecuteLocked(() =>
+        {
+            var wasInHoist = InHoist;
+            var wasHoistCommand = _pendingHoistId is not null
+                || string.Equals(LastCommand, DeviceCommands.ExitHoist, StringComparison.OrdinalIgnoreCase);
+
+            InHoist = false;
+            HoistId = null;
+            _pendingHoistId = null;
+
+            if (wasHoistCommand)
+            {
+                ClearActiveCommandCore();
+                _pendingLoadState = null;
+                if (State == DeviceState.Busy)
+                    State = DeviceState.Idle;
+            }
+
+            if (wasInHoist
+                || (_grid.Contains(CurrentPosition.Layer, CurrentPosition.Row, CurrentPosition.Column)
+                    && _grid.IsHoistAccess(CurrentPosition.Layer, CurrentPosition.Row, CurrentPosition.Column)))
+            {
+                CurrentPosition = fallbackPosition ?? FindSafeOutsideNeighbor(CurrentPosition) ?? InitialPosition;
+            }
+
+            _dirtyStatus = true;
+        });
+    }
+
+    private Position? FindSafeOutsideNeighbor(Position from)
+    {
+        foreach (var (_, rowOffset, columnOffset) in GridMap.Offsets)
+        {
+            var candidate = new Position(from.Row + rowOffset, from.Column + columnOffset, from.Layer);
+            if (_grid.Contains(candidate.Layer, candidate.Row, candidate.Column)
+                && !_grid.IsHoistAccess(candidate.Layer, candidate.Row, candidate.Column)
+                && _grid.CanMove(from, candidate))
+            {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     /// <summary>提升机移动期间由 SimulationWorld 更新车的位置（车在轿厢内）。</summary>

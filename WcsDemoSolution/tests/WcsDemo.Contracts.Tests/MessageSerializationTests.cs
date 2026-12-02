@@ -89,4 +89,48 @@ public class MessageSerializationTests
         Assert.Equal("query-1", decoded.CorrelationId);
         Assert.NotNull(payload);
     }
+
+    [Fact]
+    public void ResetDevicePayload_RoundTrips()
+    {
+        var envelope = Envelope.Create(
+            MessageType.ResetDevice, "SHUTTLE-01", new ResetDevicePayload(), correlationId: "reset-1");
+
+        var json = JsonSerializer.Serialize(envelope, ProtocolJson.Options);
+        Assert.Contains("\"messageType\":\"ResetDevice\"", json);
+
+        var decoded = JsonSerializer.Deserialize<Envelope>(json, ProtocolJson.Options)!;
+        var payload = decoded.Payload.Deserialize<ResetDevicePayload>(ProtocolJson.Options);
+
+        Assert.Equal(MessageType.ResetDevice, decoded.MessageType);
+        Assert.Equal("reset-1", decoded.CorrelationId);
+        Assert.NotNull(payload);
+    }
+
+    [Fact]
+    public void SetConveyorStatePayload_RoundTrips_WithPascalCaseEnum_AndRejectsIntegerEnum()
+    {
+        var envelope = Envelope.Create(
+            MessageType.SetConveyorState,
+            "CONV-IN-01",
+            new SetConveyorStatePayload(DeviceState.Fault, true),
+            correlationId: "conv-override-1");
+
+        var json = JsonSerializer.Serialize(envelope, ProtocolJson.Options);
+        Assert.Contains("\"messageType\":\"SetConveyorState\"", json);
+        Assert.Contains("\"state\":\"Fault\"", json);
+        Assert.Contains("\"isLoaded\":true", json);
+
+        var decoded = JsonSerializer.Deserialize<Envelope>(json, ProtocolJson.Options)!;
+        var payload = decoded.Payload.Deserialize<SetConveyorStatePayload>(ProtocolJson.Options)!;
+
+        Assert.Equal(MessageType.SetConveyorState, decoded.MessageType);
+        Assert.Equal("conv-override-1", decoded.CorrelationId);
+        Assert.Equal(DeviceState.Fault, payload.State);
+        Assert.True(payload.IsLoaded);
+
+        const string intEnumJson = """{"state":2,"isLoaded":true}""";
+        Assert.Throws<JsonException>(() =>
+            JsonSerializer.Deserialize<SetConveyorStatePayload>(intEnumJson, ProtocolJson.Options));
+    }
 }

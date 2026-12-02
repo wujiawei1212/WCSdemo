@@ -36,6 +36,18 @@ public sealed class LiftSimulator : SimulatedDeviceBase
             _hasCargo = hasCargo;
     }
 
+    public override void ResetToDefault()
+    {
+        base.ResetToDefault();
+        _world?.UnbindByHoist(DeviceId);
+    }
+
+    protected override void OnResetToDefault()
+    {
+        lock (_gate)
+            _hasCargo = false;
+    }
+
     protected override DeviceCommandPlan? TryPlan(string command, JsonElement args)
     {
         if (!string.Equals(command, "MoveTo", StringComparison.OrdinalIgnoreCase))

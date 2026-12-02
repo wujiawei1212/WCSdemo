@@ -21,5 +21,8 @@ public interface ISimulatedDevice
     /// <summary>清除故障；非故障状态返回 false。</summary>
     bool ClearFault();
 
+    /// <summary>复位设备至布局初始默认状态。</summary>
+    void ResetToDefault();
+
     DeviceStatus Snapshot();
 }

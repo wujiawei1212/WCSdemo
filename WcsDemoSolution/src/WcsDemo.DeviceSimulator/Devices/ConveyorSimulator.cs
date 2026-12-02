@@ -76,6 +76,35 @@ public sealed class ConveyorSimulator : SimulatedDeviceBase
         }
     }
 
+    /// <summary>手动覆写输送线平台状态与载货标志，仅允许 Idle 或 Fault，清空进行中步骤。</summary>
+    public void SetPlatformState(DeviceState state, bool isLoaded)
+    {
+        if (state is not (DeviceState.Idle or DeviceState.Fault))
+            throw new ArgumentOutOfRangeException(nameof(state), state, "输送线手动设置状态仅允许 Idle 或 Fault");
+
+        ExecuteLocked(() =>
+        {
+            ClearActiveCommandCore();
+            State = state;
+            _pendingLoadState = null;
+            lock (_cargoGate)
+            {
+                _isLoaded = isLoaded;
+                _dirtyStatus = false;
+            }
+        });
+    }
+
+    protected override void OnResetToDefault()
+    {
+        _pendingLoadState = null;
+        lock (_cargoGate)
+        {
+            _isLoaded = false;
+            _dirtyStatus = false;
+        }
+    }
+
     /// <summary>穿梭车在输送线格完成取货/放货后同步载货状态，并在下一次 Tick 推送状态变更。</summary>
     internal void SetLoadedFromShuttle(bool loaded)
     {

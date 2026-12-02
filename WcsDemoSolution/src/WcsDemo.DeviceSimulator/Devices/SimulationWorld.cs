@@ -111,14 +111,20 @@ public sealed class SimulationWorld(GridMap grid)
         }
     }
 
-    /// <summary>按提升机编号解绑载车与预留状态。</summary>
+    /// <summary>按提升机编号解绑载车与预留状态，并安全分离原轿厢内穿梭车。</summary>
     public void UnbindByHoist(string hoistId)
     {
+        ShuttleSimulator? loadedShuttle;
+        ShuttleSimulator? reservedShuttle;
         lock (_gate)
         {
-            _loaded.Remove(hoistId);
-            _reserved.Remove(hoistId);
+            _loaded.Remove(hoistId, out loadedShuttle);
+            _reserved.Remove(hoistId, out reservedShuttle);
         }
+
+        loadedShuttle?.ForceDetachFromHoist();
+        if (reservedShuttle is not null && !ReferenceEquals(reservedShuttle, loadedShuttle))
+            reservedShuttle.ForceDetachFromHoist();
     }
 
     /// <summary>提升机移动完成后同步轿厢内穿梭车的位置。</summary>

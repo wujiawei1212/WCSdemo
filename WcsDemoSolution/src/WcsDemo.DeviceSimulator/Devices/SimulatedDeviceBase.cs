@@ -24,7 +24,8 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
     {
         DeviceId = spec.DeviceId;
         DeviceType = spec.DeviceType;
-        CurrentPosition = new Position(spec.Row, spec.Column, spec.Layer);
+        InitialPosition = new Position(spec.Row, spec.Column, spec.Layer);
+        CurrentPosition = InitialPosition;
         Parameters = parameters;
         _faultInjector = faultInjector;
     }
@@ -36,6 +37,9 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
     public DeviceState State { get; protected set; } = DeviceState.Idle;
 
     public Position CurrentPosition { get; protected set; }
+
+    /// <summary>布局定义的初始坐标，供默认复位恢复。</summary>
+    protected Position InitialPosition { get; }
 
     protected SimulationParameters Parameters { get; }
 
@@ -153,6 +157,17 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
         }
     }
 
+    public virtual void ResetToDefault()
+    {
+        lock (_gate)
+        {
+            ClearActiveCommandCore();
+            State = DeviceState.Idle;
+            CurrentPosition = InitialPosition;
+            OnResetToDefault();
+        }
+    }
+
     /// <summary>解析命令并计算耗时、耗电与目标位置；不支持的命令返回 null。</summary>
     protected abstract DeviceCommandPlan? TryPlan(string command, JsonElement args);
 
@@ -167,6 +182,28 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
 
     /// <summary>任务结束（成功或失败）时的附加逻辑（如更新载货/轿厢状态），默认无操作。</summary>
     protected virtual void OnCommandFinished(List<DeviceEvent> events, bool succeeded) { }
+
+    /// <summary>默认复位时在设备锁内执行的子类附加清理逻辑，默认无操作。</summary>
+    protected virtual void OnResetToDefault() { }
+
+    /// <summary>在设备锁内清空当前进行中命令状态（调用方须已持有设备锁）。</summary>
+    protected void ClearActiveCommandCore()
+    {
+        _activeStepId = null;
+        _remaining = TimeSpan.Zero;
+        _willFail = false;
+        _failureCode = null;
+        _pendingTarget = null;
+        _pendingBatteryCost = 0;
+        LastCommand = null;
+    }
+
+    /// <summary>在设备锁内原子执行子类状态变更。</summary>
+    protected void ExecuteLocked(Action action)
+    {
+        lock (_gate)
+            action();
+    }
 
     /// <summary>在设备锁内更新当前位置（供关联设备如提升机同步轿厢内穿梭车坐标）。</summary>
     protected void UpdatePosition(Position position)

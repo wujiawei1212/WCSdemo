@@ -112,6 +112,12 @@ public sealed class ClientSession : IAsyncDisposable
             case MessageType.StatusQuery:
                 HandleStatusQuery(envelope);
                 break;
+            case MessageType.ResetDevice:
+                HandleResetDevice(envelope);
+                break;
+            case MessageType.SetConveyorState:
+                HandleSetConveyorState(envelope);
+                break;
             case MessageType.Heartbeat:
                 break;
             default:
@@ -178,6 +184,61 @@ public sealed class ClientSession : IAsyncDisposable
 
         Enqueue(Envelope.Create(MessageType.StatusReport, device!.DeviceId,
             new StatusReportPayload(device.Snapshot()), envelope.CorrelationId));
+    }
+
+    private void HandleResetDevice(Envelope envelope)
+    {
+        if (!TryResolvePortDevice(envelope, out var device))
+            return;
+
+        device!.ResetToDefault();
+        Enqueue(Envelope.Create(MessageType.StatusReport, device.DeviceId,
+            new StatusReportPayload(device.Snapshot()), envelope.CorrelationId));
+    }
+
+    private void HandleSetConveyorState(Envelope envelope)
+    {
+        SetConveyorStatePayload? payload;
+        try
+        {
+            payload = envelope.Payload.Deserialize<SetConveyorStatePayload>(ProtocolJson.Options);
+        }
+        catch (JsonException ex)
+        {
+            _logger.LogWarning(ex, "SetConveyorState 载荷无法解析：{DeviceId}", envelope.DeviceId);
+            EnqueueFailure(envelope, "INVALID_PAYLOAD", "SetConveyorState 载荷无法解析");
+            return;
+        }
+
+        if (payload is null)
+        {
+            EnqueueFailure(envelope, "INVALID_PAYLOAD", "SetConveyorState 载荷无法解析");
+            return;
+        }
+
+        if (!TryResolvePortDevice(envelope, out var device))
+            return;
+
+        if (device is not ConveyorSimulator conveyor)
+        {
+            _logger.LogWarning("设备 {DeviceId} 不是输送线，拒绝执行 SetConveyorState", device!.DeviceId);
+            EnqueueFailure(envelope, "UNSUPPORTED_DEVICE", $"设备 {device.DeviceId} 不是输送线，不支持手动设置状态");
+            return;
+        }
+
+        try
+        {
+            conveyor.SetPlatformState(payload.State, payload.IsLoaded);
+        }
+        catch (ArgumentOutOfRangeException ex)
+        {
+            _logger.LogWarning(ex, "SetConveyorState 状态非法：{DeviceId} -> {State}", conveyor.DeviceId, payload.State);
+            EnqueueFailure(envelope, "INVALID_STATE", ex.Message);
+            return;
+        }
+
+        Enqueue(Envelope.Create(MessageType.StatusReport, conveyor.DeviceId,
+            new StatusReportPayload(conveyor.Snapshot()), envelope.CorrelationId));
     }
 
     private bool TryResolvePortDevice(Envelope envelope, out ISimulatedDevice? device)

@@ -26,4 +26,10 @@ public enum MessageType
 
     /// <summary>主动查询设备状态。</summary>
     StatusQuery,
+
+    /// <summary>复位设备至初始默认状态。</summary>
+    ResetDevice,
+
+    /// <summary>手动覆写输送线状态与载货标志。</summary>
+    SetConveyorState,
 }
