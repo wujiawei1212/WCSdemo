@@ -8,7 +8,7 @@ import type {
   LayoutDraftModel,
 } from '@/types/layout'
 import { ALL_GRID_DIRS, clampConnectivityToBounds, GRID_DIR } from './connectivityCodec'
-import { cellKey } from './layoutValidator'
+import { cellKey, isBoundaryCell } from './layoutValidator'
 
 /** 标准演示模板创建选项 */
 export interface StarterLayoutOptions {
@@ -51,6 +51,81 @@ export function nextDeviceId(devices: readonly LayoutDeviceModel[], kind: Device
   return `${prefix}-${String(idx).padStart(2, '0')}`
 }
 
+/** 枚举网格全部边界坐标（第 1 排 / 末排 / 第 1 列 / 末列） */
+function listBoundaryCoords(rows: number, columns: number): Array<{ row: number; column: number }> {
+  const result: Array<{ row: number; column: number }> = []
+  for (let row = 1; row <= rows; row++) {
+    for (let col = 1; col <= columns; col++) {
+      if (isBoundaryCell(rows, columns, row, col)) {
+        result.push({ row, column: col })
+      }
+    }
+  }
+  return result
+}
+
+/** 为输送线查找第 1 层最近可用边界坐标（避开井道口、已有输送线及充电桩） */
+export function findAvailableConveyorBoundaryCoord(
+  draft: LayoutDraftModel,
+  preferredRow?: number,
+  preferredCol?: number,
+): { row: number; column: number } {
+  const liftCoords = new Set(
+    draft.devices.filter((d) => d.kind === 'Lift').map((d) => `${d.row}:${d.column}`),
+  )
+  const conveyorCoords = new Set(
+    draft.devices
+      .filter((d) => d.kind === 'Conveyor' && d.layer === 1)
+      .map((d) => `${d.row}:${d.column}`),
+  )
+  const stationCoords = new Set(
+    draft.cells
+      .filter((c) => c.layer === 1 && c.kind === 'ChargingStation')
+      .map((c) => `${c.row}:${c.column}`),
+  )
+
+  const targetRow = preferredRow ?? draft.rows
+  const targetCol = preferredCol ?? 1
+
+  if (
+    preferredRow !== undefined &&
+    preferredCol !== undefined &&
+    preferredRow >= 1 &&
+    preferredRow <= draft.rows &&
+    preferredCol >= 1 &&
+    preferredCol <= draft.columns &&
+    isBoundaryCell(draft.rows, draft.columns, preferredRow, preferredCol)
+  ) {
+    const key = `${preferredRow}:${preferredCol}`
+    if (!liftCoords.has(key) && !conveyorCoords.has(key) && !stationCoords.has(key)) {
+      return { row: preferredRow, column: preferredCol }
+    }
+  }
+
+  const boundary = listBoundaryCoords(draft.rows, draft.columns)
+  boundary.sort((a, b) => {
+    const distA = Math.abs(a.row - targetRow) + Math.abs(a.column - targetCol)
+    const distB = Math.abs(b.row - targetRow) + Math.abs(b.column - targetCol)
+    if (distA !== distB) return distA - distB
+    if (a.row !== b.row) return a.row - b.row
+    return a.column - b.column
+  })
+
+  const freeNonStation = boundary.find((p) => {
+    const k = `${p.row}:${p.column}`
+    return !liftCoords.has(k) && !conveyorCoords.has(k) && !stationCoords.has(k)
+  })
+  if (freeNonStation) return freeNonStation
+
+  const freeAny = boundary.find((p) => {
+    const k = `${p.row}:${p.column}`
+    return !liftCoords.has(k) && !conveyorCoords.has(k)
+  })
+  if (freeAny) return freeAny
+
+  return boundary[0] ?? { row: draft.rows, column: 1 }
+}
+
 /** 创建可通过全部校验的标准仓库演示布局模板 */
 export function createStarterLayout(options?: StarterLayoutOptions): LayoutDraftModel {
   const warehouseName = options?.warehouseName?.trim() || '智能立库主仓'
@@ -78,6 +153,8 @@ export function createStarterLayout(options?: StarterLayoutOptions): LayoutDraft
           } else {
             kind = 'Aisle'
           }
+        } else if (layer === 1 && row === rows && col === 1) {
+          kind = 'Conveyor'
         } else if (rows >= 3 && row === rows) {
           kind = col === bufferCol ? 'Buffer' : 'Aisle'
         } else if (rows === 2 && row === 2 && col === bufferCol) {
@@ -88,7 +165,7 @@ export function createStarterLayout(options?: StarterLayoutOptions): LayoutDraft
         cells.push({ layer, row, column: col, kind, connectivity })
 
         if (kind === 'ChargingStation') {
-          chargingStations.push({ code: `CHG-L${layer}`, layer, row, column: col })
+          chargingStations.push({ code: `CHG-L${layer}-R${row}-C${col}`, layer, row, column: col })
         } else if (kind === 'Buffer') {
           buffers.push({
             code: `BUF-L${layer}-R${row}-C${col}`,
@@ -125,7 +202,7 @@ export function createStarterLayout(options?: StarterLayoutOptions): LayoutDraft
       deviceId: 'CONVEYOR-01',
       kind: 'Conveyor',
       port: 5201,
-      row: 1,
+      row: rows,
       column: 1,
       layer: 1,
       initialBattery: null,
@@ -186,21 +263,69 @@ export function resizeLayoutDraft(
     keptDevices.filter((d) => d.kind === 'Lift').map((d) => `${d.row}:${d.column}`),
   )
 
+  // 将所有输送线强制约束到第 1 层边界，落入内部或与井道口/其他输送线冲突时钳位至最近边界格
+  const conveyorCoordSet = new Set<string>()
+  const boundaryCandidates = listBoundaryCoords(rows, columns)
+  for (const dev of keptDevices) {
+    if (dev.kind !== 'Conveyor') continue
+    dev.layer = 1
+    const key = `${dev.row}:${dev.column}`
+    if (
+      isBoundaryCell(rows, columns, dev.row, dev.column) &&
+      !liftCoordSet.has(key) &&
+      !conveyorCoordSet.has(key)
+    ) {
+      conveyorCoordSet.add(key)
+      continue
+    }
+
+    const sorted = [...boundaryCandidates].sort((a, b) => {
+      const distA = Math.abs(a.row - dev.row) + Math.abs(a.column - dev.column)
+      const distB = Math.abs(b.row - dev.row) + Math.abs(b.column - dev.column)
+      if (distA !== distB) return distA - distB
+      if (a.row !== b.row) return a.row - b.row
+      return a.column - b.column
+    })
+    const target =
+      sorted.find((p) => {
+        const pk = `${p.row}:${p.column}`
+        return !liftCoordSet.has(pk) && !conveyorCoordSet.has(pk)
+      }) ??
+      sorted.find((p) => !conveyorCoordSet.has(`${p.row}:${p.column}`)) ??
+      sorted[0]
+
+    if (target) {
+      dev.row = target.row
+      dev.column = target.column
+      conveyorCoordSet.add(`${target.row}:${target.column}`)
+    }
+  }
+
   const newCells: LayoutCellModel[] = []
   for (let layer = 1; layer <= layers; layer++) {
     for (let row = 1; row <= rows; row++) {
       for (let col = 1; col <= columns; col++) {
         const existing = oldMap.get(cellKey(layer, row, col))
         const isLiftShaft = liftCoordSet.has(`${row}:${col}`)
+        const isConveyorCell = layer === 1 && conveyorCoordSet.has(`${row}:${col}`)
         let kind: GridCellKind = existing ? existing.kind : 'Location'
         if (isLiftShaft) {
           kind = 'HoistAccess'
-        } else if (kind === 'HoistAccess') {
+        } else if (isConveyorCell) {
+          kind = 'Conveyor'
+        } else if (kind === 'HoistAccess' || kind === 'Conveyor') {
           kind = 'Aisle'
         }
 
         const rawConn = existing ? existing.connectivity : ALL_GRID_DIRS
-        const connectivity = clampConnectivityToBounds(rawConn, row, col, rows, columns)
+        let connectivity = clampConnectivityToBounds(rawConn, row, col, rows, columns)
+        if (
+          (kind === 'Conveyor' || kind === 'HoistAccess') &&
+          connectivity === GRID_DIR.None &&
+          (rows > 1 || columns > 1)
+        ) {
+          connectivity = clampConnectivityToBounds(ALL_GRID_DIRS, row, col, rows, columns)
+        }
         newCells.push({ layer, row, column: col, kind, connectivity })
       }
     }
@@ -231,21 +356,17 @@ export function resizeLayoutDraft(
     }
   }
 
-  // 确保每层恰好 1 个充电桩
+  // 确保每层至少 1 个充电桩（保留同层多个充电桩不降级）
   for (let layer = 1; layer <= layers; layer++) {
     const layerCells = newCells.filter((c) => c.layer === layer)
     const stations = layerCells.filter((c) => c.kind === 'ChargingStation')
     if (stations.length === 0) {
       const candidate =
         layerCells.find((c) => c.kind === 'Aisle') ??
-        layerCells.find((c) => c.kind !== 'HoistAccess') ??
+        layerCells.find((c) => c.kind !== 'HoistAccess' && c.kind !== 'Conveyor') ??
         layerCells[0]
       if (candidate) {
         candidate.kind = 'ChargingStation'
-      }
-    } else if (stations.length > 1) {
-      for (let i = 1; i < stations.length; i++) {
-        stations[i].kind = 'Aisle'
       }
     }
   }
@@ -259,7 +380,14 @@ export function resizeLayoutDraft(
     .filter((c) => c.kind === 'ChargingStation')
     .map((c) => {
       const old = oldStationByKey.get(cellKey(c.layer, c.row, c.column))
-      return old ? { ...old } : { code: `CHG-L${c.layer}`, layer: c.layer, row: c.row, column: c.column }
+      return old
+        ? { ...old }
+        : {
+            code: `CHG-L${c.layer}-R${c.row}-C${c.column}`,
+            layer: c.layer,
+            row: c.row,
+            column: c.column,
+          }
     })
 
   const buffers: LayoutBufferModel[] = newCells

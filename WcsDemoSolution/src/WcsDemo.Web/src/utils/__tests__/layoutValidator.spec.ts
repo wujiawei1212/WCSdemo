@@ -71,4 +71,105 @@ describe('validateLayoutDraft 布局拓扑与设备校验', () => {
     const invalidDimDraft = { ...draft, rows: 0 }
     expect(validateLayoutDraft(invalidDimDraft).some((i) => i.code === 'WAREHOUSE_DIMENSIONS_INVALID')).toBe(true)
   })
+
+  it('允许同层配置多个充电桩（>= 2），仅当该层为 0 个时触发 CHARGING_STATION_COUNT', () => {
+    const draft = createStarterLayout({ rows: 3, columns: 4, layers: 2 })
+    const secondStationCell = draft.cells.find(
+      (c) => c.layer === 1 && c.row === 1 && c.column === 2,
+    )!
+    secondStationCell.kind = 'ChargingStation'
+    draft.chargingStations.push({
+      code: 'CHG-L1-R1-C2',
+      layer: 1,
+      row: 1,
+      column: 2,
+    })
+
+    expect(validateLayoutDraft(draft)).toEqual([])
+  })
+
+  it('校验输送线格与输送线设备的第 1 层、边界、唯一坐标、双向一对一与非孤立联通约束', () => {
+    const draft = createStarterLayout({ rows: 4, columns: 4, layers: 2 })
+
+    // 1. 输送线格位于第 2 层边界 -> CONVEYOR_LAYER_INVALID + CONVEYOR_CELL_ORPHAN
+    const l2Cell = draft.cells.find((c) => c.layer === 2 && c.row === 4 && c.column === 1)!
+    l2Cell.kind = 'Conveyor'
+
+    // 2. 输送线格位于第 1 层内部 -> CONVEYOR_NOT_ON_BOUNDARY + CONVEYOR_CELL_ORPHAN
+    const innerCell = draft.cells.find((c) => c.layer === 1 && c.row === 2 && c.column === 2)!
+    innerCell.kind = 'Conveyor'
+
+    // 3. 输送线设备位于第 2 层 -> CONVEYOR_LAYER_INVALID + CONVEYOR_MISSING_CELL
+    draft.devices.push({
+      deviceId: 'CONVEYOR-02',
+      kind: 'Conveyor',
+      port: 5202,
+      layer: 2,
+      row: 4,
+      column: 2,
+      initialBattery: null,
+    })
+
+    // 4. 输送线设备位于第 1 层内部 -> CONVEYOR_NOT_ON_BOUNDARY + CONVEYOR_MISSING_CELL
+    draft.devices.push({
+      deviceId: 'CONVEYOR-03',
+      kind: 'Conveyor',
+      port: 5203,
+      layer: 1,
+      row: 2,
+      column: 3,
+      initialBattery: null,
+    })
+
+    // 5. 与 CONVEYOR-01 坐标重复 -> CONVEYOR_COORD_DUPLICATE
+    const conv1 = draft.devices.find((d) => d.deviceId === 'CONVEYOR-01')!
+    draft.devices.push({
+      deviceId: 'CONVEYOR-04',
+      kind: 'Conveyor',
+      port: 5204,
+      layer: 1,
+      row: conv1.row,
+      column: conv1.column,
+      initialBattery: null,
+    })
+
+    // 6. 孤立无联通方向的输送线格 -> SPECIAL_CELL_DISCONNECTED
+    const disconnectedConv = draft.cells.find((c) => c.layer === 1 && c.row === 4 && c.column === 4)!
+    disconnectedConv.kind = 'Conveyor'
+    disconnectedConv.connectivity = GRID_DIR.None
+    for (const c of draft.cells.filter((x) => x.layer === 1)) {
+      if (c.row === 3 && c.column === 4) c.connectivity &= ~GRID_DIR.South
+      if (c.row === 4 && c.column === 3) c.connectivity &= ~GRID_DIR.East
+    }
+
+    const issues = validateLayoutDraft(draft)
+    expect(issues.some((i) => i.code === 'CONVEYOR_LAYER_INVALID' && i.layer === 2 && i.row === 4 && i.column === 1)).toBe(true)
+    expect(issues.some((i) => i.code === 'CONVEYOR_LAYER_INVALID' && i.deviceId === 'CONVEYOR-02')).toBe(true)
+    expect(issues.some((i) => i.code === 'CONVEYOR_NOT_ON_BOUNDARY' && i.layer === 1 && i.row === 2 && i.column === 2)).toBe(true)
+    expect(issues.some((i) => i.code === 'CONVEYOR_NOT_ON_BOUNDARY' && i.deviceId === 'CONVEYOR-03')).toBe(true)
+    expect(issues.some((i) => i.code === 'CONVEYOR_COORD_DUPLICATE' && i.deviceId === 'CONVEYOR-04')).toBe(true)
+    expect(issues.some((i) => i.code === 'CONVEYOR_MISSING_CELL' && i.deviceId === 'CONVEYOR-03')).toBe(true)
+    expect(issues.some((i) => i.code === 'CONVEYOR_CELL_ORPHAN' && i.row === 2 && i.column === 2)).toBe(true)
+    expect(issues.some((i) => i.code === 'SPECIAL_CELL_DISCONNECTED' && i.layer === 1 && i.row === 4 && i.column === 4)).toBe(true)
+  })
+
+  it('单层无提升机布局可从第 1 层输送线出发到达全部库位，多层无提升机时第 2 层库位报不可达', () => {
+    // 单层无提升机：移除全部提升机与井道口
+    const singleLayer = createStarterLayout({ rows: 3, columns: 4, layers: 1 })
+    singleLayer.devices = singleLayer.devices.filter((d) => d.kind !== 'Lift')
+    for (const c of singleLayer.cells) {
+      if (c.kind === 'HoistAccess') c.kind = 'Aisle'
+    }
+    expect(validateLayoutDraft(singleLayer)).toEqual([])
+
+    // 双层无提升机：第 2 层库位无法从第 1 层输送线跨层到达
+    const twoLayerNoLift = createStarterLayout({ rows: 3, columns: 4, layers: 2 })
+    twoLayerNoLift.devices = twoLayerNoLift.devices.filter((d) => d.kind !== 'Lift')
+    for (const c of twoLayerNoLift.cells) {
+      if (c.kind === 'HoistAccess') c.kind = 'Aisle'
+    }
+    const issues = validateLayoutDraft(twoLayerNoLift)
+    expect(issues.some((i) => i.code === 'LOCATION_UNREACHABLE' && i.layer === 2)).toBe(true)
+    expect(issues.some((i) => i.code === 'LOCATION_UNREACHABLE' && i.layer === 1)).toBe(false)
+  })
 })

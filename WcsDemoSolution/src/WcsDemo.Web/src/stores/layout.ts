@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import {
   getCurrentLayoutApi,
@@ -46,6 +46,7 @@ export type EditorTool =
   | 'paint-charging'
   | 'paint-buffer'
   | 'paint-hoist'
+  | 'paint-conveyor'
   | 'fill-rect'
   | 'eraser'
   | 'connect'
@@ -92,6 +93,17 @@ export const useLayoutStore = defineStore('layout', () => {
 
   const undoStack = ref<LayoutDraftModel[]>([])
   const redoStack = ref<LayoutDraftModel[]>([])
+
+  // 切换至非第 1 层时，若当前工具为输送线格画笔则自动切回选择工具
+  watch(
+    activeLayer,
+    (layer) => {
+      if (layer !== 1 && activeTool.value === 'paint-conveyor') {
+        activeTool.value = 'select'
+      }
+    },
+    { flush: 'sync' },
+  )
 
   const cellIndex = computed(() => {
     const map = new Map<string, LayoutCellModel>()
@@ -172,7 +184,9 @@ export const useLayoutStore = defineStore('layout', () => {
       if (c.kind === 'ChargingStation') {
         const existing = oldStations.get(k)
         nextStations.push(
-          existing ? { ...existing } : { code: `CHG-L${c.layer}`, layer: c.layer, row: c.row, column: c.column },
+          existing
+            ? { ...existing }
+            : { code: `CHG-L${c.layer}-R${c.row}-C${c.column}`, layer: c.layer, row: c.row, column: c.column },
         )
       } else if (c.kind === 'Buffer') {
         const existing = oldBuffers.get(k)
@@ -263,6 +277,8 @@ export const useLayoutStore = defineStore('layout', () => {
   }
 
   function paintCell(layer: number, row: number, column: number, kind: GridCellKind): void {
+    // 输送线格仅允许绘制在第 1 层
+    if (kind === 'Conveyor' && layer !== 1) return
     const cell = draft.value.cells.find(
       (c) => c.layer === layer && c.row === row && c.column === column,
     )
@@ -280,6 +296,7 @@ export const useLayoutStore = defineStore('layout', () => {
     c2: number,
     kind: GridCellKind,
   ): void {
+    if (kind === 'Conveyor' && layer !== 1) return
     const minR = Math.max(1, Math.min(r1, r2))
     const maxR = Math.min(draft.value.rows, Math.max(r1, r2))
     const minC = Math.max(1, Math.min(c1, c2))
@@ -424,9 +441,54 @@ export const useLayoutStore = defineStore('layout', () => {
     setLiftShaftCells(newRow, newCol, 'HoistAccess')
   }
 
+  function setConveyorCell(row: number, column: number, kind: 'Conveyor' | 'Aisle'): void {
+    const cell = draft.value.cells.find(
+      (c) => c.layer === 1 && c.row === row && c.column === column,
+    )
+    if (!cell) return
+    cell.kind = kind
+    if (kind === 'Conveyor' && cell.connectivity === 0) {
+      cell.connectivity = clampConnectivityToBounds(
+        ALL_GRID_DIRS,
+        row,
+        column,
+        draft.value.rows,
+        draft.value.columns,
+      )
+      syncNeighborsForCell(cell)
+    }
+    syncSpecialMetadata()
+  }
+
+  function syncConveyorCellOnMove(
+    excludeDeviceId: string,
+    oldRow: number,
+    oldCol: number,
+    newRow: number,
+    newCol: number,
+  ): void {
+    const otherConveyorAtOld = draft.value.devices.some(
+      (d) =>
+        d.kind === 'Conveyor' &&
+        d.deviceId !== excludeDeviceId &&
+        d.layer === 1 &&
+        d.row === oldRow &&
+        d.column === oldCol,
+    )
+    if (!otherConveyorAtOld) {
+      const oldCell = draft.value.cells.find(
+        (c) => c.layer === 1 && c.row === oldRow && c.column === oldCol,
+      )
+      if (oldCell && oldCell.kind === 'Conveyor') {
+        setConveyorCell(oldRow, oldCol, 'Aisle')
+      }
+    }
+    setConveyorCell(newRow, newCol, 'Conveyor')
+  }
+
   function addDevice(kind: DeviceKind, layer?: number, row?: number, column?: number): LayoutDeviceModel {
     pushHistory()
-    const targetLayer = kind === 'Lift' ? 1 : (layer ?? activeLayer.value)
+    const targetLayer = kind === 'Lift' || kind === 'Conveyor' ? 1 : (layer ?? activeLayer.value)
     const targetRow = Math.min(Math.max(1, row ?? 1), draft.value.rows)
     const targetCol = Math.min(Math.max(1, column ?? 1), draft.value.columns)
 
@@ -443,6 +505,8 @@ export const useLayoutStore = defineStore('layout', () => {
 
     if (kind === 'Lift') {
       setLiftShaftCells(targetRow, targetCol, 'HoistAccess')
+    } else if (kind === 'Conveyor') {
+      setConveyorCell(targetRow, targetCol, 'Conveyor')
     }
     selectedDeviceId.value = device.deviceId
     selectedCell.value = null
@@ -462,7 +526,11 @@ export const useLayoutStore = defineStore('layout', () => {
     ) {
       return
     }
-    if (device.row === row && device.column === column && (device.kind === 'Lift' || device.layer === layer)) {
+    if (
+      device.row === row &&
+      device.column === column &&
+      (device.kind === 'Lift' || device.kind === 'Conveyor' || device.layer === layer)
+    ) {
       return
     }
 
@@ -471,10 +539,13 @@ export const useLayoutStore = defineStore('layout', () => {
     const oldCol = device.column
     device.row = row
     device.column = column
-    if (device.kind !== 'Lift') {
-      device.layer = layer
-    } else {
+    if (device.kind === 'Lift') {
       syncLiftShaftOnMove(deviceId, oldRow, oldCol, row, column)
+    } else if (device.kind === 'Conveyor') {
+      device.layer = 1
+      syncConveyorCellOnMove(deviceId, oldRow, oldCol, row, column)
+    } else {
+      device.layer = layer
     }
   }
 
@@ -493,11 +564,17 @@ export const useLayoutStore = defineStore('layout', () => {
     if (patch.port !== undefined) device.port = patch.port
     if (patch.row !== undefined) device.row = patch.row
     if (patch.column !== undefined) device.column = patch.column
-    if (patch.layer !== undefined) device.layer = patch.layer
+    if (device.kind === 'Conveyor') {
+      device.layer = 1
+    } else if (patch.layer !== undefined) {
+      device.layer = patch.layer
+    }
     if (patch.initialBattery !== undefined) device.initialBattery = patch.initialBattery
 
     if (device.kind === 'Lift' && (device.row !== oldRow || device.column !== oldCol)) {
       syncLiftShaftOnMove(device.deviceId, oldRow, oldCol, device.row, device.column)
+    } else if (device.kind === 'Conveyor' && (device.row !== oldRow || device.column !== oldCol)) {
+      syncConveyorCellOnMove(device.deviceId, oldRow, oldCol, device.row, device.column)
     }
 
     if (selectedDeviceId.value === deviceId && patch.deviceId) {
@@ -517,6 +594,22 @@ export const useLayoutStore = defineStore('layout', () => {
       if (!otherLift) {
         setLiftShaftCells(removed.row, removed.column, 'Aisle')
       }
+    } else if (removed.kind === 'Conveyor') {
+      const otherConveyor = draft.value.devices.some(
+        (d) =>
+          d.kind === 'Conveyor' &&
+          d.layer === 1 &&
+          d.row === removed.row &&
+          d.column === removed.column,
+      )
+      if (!otherConveyor) {
+        const cell = draft.value.cells.find(
+          (c) => c.layer === 1 && c.row === removed.row && c.column === removed.column,
+        )
+        if (cell && cell.kind === 'Conveyor') {
+          setConveyorCell(removed.row, removed.column, 'Aisle')
+        }
+      }
     }
     if (selectedDeviceId.value === deviceId) {
       selectedDeviceId.value = null
@@ -527,12 +620,23 @@ export const useLayoutStore = defineStore('layout', () => {
     const sourceCells = draft.value.cells.filter((c) => c.layer === sourceLayer)
     if (sourceCells.length === 0) return
     pushHistory()
+    const layer1ConveyorCoords = new Set(
+      draft.value.devices
+        .filter((d) => d.kind === 'Conveyor' && d.layer === 1)
+        .map((d) => `${d.row}:${d.column}`),
+    )
     for (let layer = 1; layer <= draft.value.layers; layer++) {
       if (layer === sourceLayer) continue
       for (const src of sourceCells) {
         const target = getCell(layer, src.row, src.column)
         if (target) {
-          target.kind = src.kind
+          if (layer !== 1 && src.kind === 'Conveyor') {
+            target.kind = 'Aisle'
+          } else if (layer === 1 && layer1ConveyorCoords.has(`${src.row}:${src.column}`)) {
+            target.kind = 'Conveyor'
+          } else {
+            target.kind = src.kind
+          }
           target.connectivity = src.connectivity
         }
       }

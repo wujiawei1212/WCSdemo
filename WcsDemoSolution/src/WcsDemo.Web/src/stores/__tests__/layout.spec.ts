@@ -62,11 +62,11 @@ describe('useLayoutStore 建模器状态与操作', () => {
     expect(store.getCell(1, 3, 2)?.kind).toBe('HoistAccess')
     expect(store.getCell(2, 3, 2)?.kind).toBe('HoistAccess')
 
-    store.moveDevice(lift.deviceId, 1, 3, 1)
+    store.moveDevice(lift.deviceId, 1, 3, 4)
     expect(store.getCell(1, 3, 2)?.kind).toBe('Aisle')
     expect(store.getCell(2, 3, 2)?.kind).toBe('Aisle')
-    expect(store.getCell(1, 3, 1)?.kind).toBe('HoistAccess')
-    expect(store.getCell(2, 3, 1)?.kind).toBe('HoistAccess')
+    expect(store.getCell(1, 3, 4)?.kind).toBe('HoistAccess')
+    expect(store.getCell(2, 3, 4)?.kind).toBe('HoistAccess')
     expect(store.validationIssues).toEqual([])
   })
 
@@ -147,5 +147,63 @@ describe('useLayoutStore 建模器状态与操作', () => {
     expect(store.selectedCell).toBeNull()
     expect(store.selectedDeviceId).toBeNull()
     expect(store.activeLayer).toBe(1)
+  })
+
+  it('paintCell 拒绝在非第 1 层绘制 Conveyor，且切换非第 1 层时 paint-conveyor 工具自动切回 select', () => {
+    const store = useLayoutStore()
+    store.initFromTemplate({ rows: 3, columns: 4, layers: 2 })
+
+    store.paintCell(2, 3, 1, 'Conveyor')
+    expect(store.getCell(2, 3, 1)?.kind).not.toBe('Conveyor')
+
+    store.activeTool = 'paint-conveyor'
+    store.activeLayer = 2
+    expect(store.activeTool).toBe('select')
+  })
+
+  it('新增、移动、更新与删除 Conveyor 设备强制第 1 层并双向联动 Conveyor/Aisle 格', () => {
+    const store = useLayoutStore()
+    store.initFromTemplate({ rows: 3, columns: 4, layers: 2 })
+
+    // 即使传入 layer = 2，也强制落在 layer = 1 并自动设置对应格为 Conveyor
+    const conv2 = store.addDevice('Conveyor', 2, 3, 4)
+    expect(conv2.layer).toBe(1)
+    expect(store.getCell(1, 3, 4)?.kind).toBe('Conveyor')
+    expect(store.validationIssues).toEqual([])
+
+    // 移动至 (1, 3, 2)：旧格复原 Aisle，新格置为 Conveyor，且 layer 强制为 1
+    store.moveDevice(conv2.deviceId, 2, 3, 2)
+    expect(store.draft.devices.find((d) => d.deviceId === conv2.deviceId)?.layer).toBe(1)
+    expect(store.getCell(1, 3, 4)?.kind).toBe('Aisle')
+    expect(store.getCell(1, 3, 2)?.kind).toBe('Conveyor')
+    expect(store.validationIssues).toEqual([])
+
+    // updateDevice 尝试改到第 2 层并变更坐标：强制保持第 1 层并联动网格
+    store.updateDevice(conv2.deviceId, { layer: 2, row: 1, column: 2 })
+    expect(store.draft.devices.find((d) => d.deviceId === conv2.deviceId)?.layer).toBe(1)
+    expect(store.getCell(1, 3, 2)?.kind).toBe('Aisle')
+    expect(store.getCell(1, 1, 2)?.kind).toBe('Conveyor')
+    expect(store.validationIssues).toEqual([])
+
+    // 删除设备后对应格复原为 Aisle
+    store.removeDevice(conv2.deviceId)
+    expect(store.getCell(1, 1, 2)?.kind).toBe('Aisle')
+    expect(store.validationIssues).toEqual([])
+  })
+
+  it('同层涂刷多个充电桩生成坐标编码 CHG-L{layer}-R{row}-C{col} 且 copyLayerToOthers 不向非 1 层复制 Conveyor 格', () => {
+    const store = useLayoutStore()
+    store.initFromTemplate({ rows: 3, columns: 4, layers: 2 })
+
+    store.paintCell(1, 1, 2, 'ChargingStation')
+    const addedStation = store.draft.chargingStations.find(
+      (s) => s.layer === 1 && s.row === 1 && s.column === 2,
+    )
+    expect(addedStation?.code).toBe('CHG-L1-R1-C2')
+    expect(store.validationIssues).toEqual([])
+
+    store.copyLayerToOthers(1)
+    expect(store.getCell(2, 3, 1)?.kind).toBe('Aisle')
+    expect(store.validationIssues).toEqual([])
   })
 })

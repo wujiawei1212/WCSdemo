@@ -10,13 +10,20 @@ defineProps<{
 
 const store = useLayoutStore()
 
-const cellKindOptions: Array<{ value: GridCellKind; label: string }> = [
-  { value: 'Location', label: '库位格' },
-  { value: 'Aisle', label: '过道格' },
-  { value: 'ChargingStation', label: '充电桩' },
-  { value: 'Buffer', label: '缓冲位' },
-  { value: 'HoistAccess', label: '井道口' },
-]
+const cellKindOptions = computed<Array<{ value: GridCellKind; label: string; disabled?: boolean }>>(
+  () => [
+    { value: 'Location', label: '库位格' },
+    { value: 'Aisle', label: '过道格' },
+    { value: 'ChargingStation', label: '充电桩' },
+    { value: 'Buffer', label: '缓冲位' },
+    { value: 'HoistAccess', label: '井道口' },
+    {
+      value: 'Conveyor',
+      label: '输送线（仅1层边界）',
+      disabled: store.selectedCellModel?.layer !== 1,
+    },
+  ],
+)
 
 const selectedStation = computed(() => {
   const c = store.selectedCellModel
@@ -229,7 +236,13 @@ function toggleDir(flag: number): void {
             style="width: 100%"
             @update:model-value="commitCellKind"
           >
-            <el-option v-for="opt in cellKindOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+            <el-option
+              v-for="opt in cellKindOptions"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+              :disabled="opt.disabled"
+            />
           </el-select>
         </el-form-item>
 
@@ -331,7 +344,11 @@ function toggleDir(flag: number): void {
           </el-form-item>
         </div>
 
-        <el-form-item v-if="store.selectedDeviceModel.kind !== 'Lift'" label="初始楼层">
+        <el-form-item v-if="store.selectedDeviceModel.kind === 'Conveyor'" label="所在楼层">
+          <div class="fixed-layer-badge" data-testid="conveyor-fixed-layer">第 1 层（固定）</div>
+        </el-form-item>
+
+        <el-form-item v-else-if="store.selectedDeviceModel.kind !== 'Lift'" label="初始楼层">
           <el-input-number
             :model-value="store.selectedDeviceModel.layer"
             :disabled="readOnly"
@@ -438,5 +455,16 @@ function toggleDir(flag: number): void {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+
+.fixed-layer-badge {
+  width: 100%;
+  font-size: 12px;
+  color: #115e59;
+  background: #ccfbf1;
+  border: 1px solid #99f6e4;
+  border-radius: 4px;
+  padding: 4px 10px;
+  line-height: 1.6;
 }
 </style>

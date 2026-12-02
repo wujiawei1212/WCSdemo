@@ -80,6 +80,7 @@ describe('WarehouseCanvas 组件', () => {
     expect(wrapper.text()).toContain('充电桩')
     expect(wrapper.text()).toContain('缓冲位')
     expect(wrapper.text()).toContain('井道口')
+    expect(wrapper.text()).toContain('输送线')
     expect(wrapper.get('[data-testid="zoom-percent"]').text()).toContain('%')
   })
 
@@ -141,6 +142,12 @@ describe('WarehouseCanvas 组件', () => {
     await stage.trigger('mousedown', { button: 0, ...c1 })
     await stage.trigger('mouseup')
     expect(wrapper.emitted('paint-cell')?.[0]).toEqual([{ row: 1, column: 1, kind: 'Aisle' }])
+
+    // 输送线格画笔
+    await wrapper.setProps({ tool: 'paint-conveyor' })
+    await stage.trigger('mousedown', { button: 0, ...c1 })
+    await stage.trigger('mouseup')
+    expect(wrapper.emitted('paint-cell')?.[1]).toEqual([{ row: 1, column: 1, kind: 'Conveyor' }])
 
     // 橡皮擦
     await wrapper.setProps({ tool: 'eraser' })

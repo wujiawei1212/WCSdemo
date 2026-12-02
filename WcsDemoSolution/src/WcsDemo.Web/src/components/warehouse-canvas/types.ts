@@ -103,4 +103,11 @@ export const CELL_KIND_META: Record<
     stroke: '#a78bfa',
     textColor: '#6d28d9',
   },
+  Conveyor: {
+    label: '输送线',
+    shortLabel: '线',
+    fill: '#ccfbf1',
+    stroke: '#0f766e',
+    textColor: '#115e59',
+  },
 }

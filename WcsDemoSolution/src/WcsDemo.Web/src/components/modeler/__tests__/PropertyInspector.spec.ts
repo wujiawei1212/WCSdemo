@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import ElementPlus, { ElInputNumber, ElSelect, ElSlider } from 'element-plus'
+import ElementPlus, { ElInputNumber, ElOption, ElSelect, ElSlider } from 'element-plus'
 import PropertyInspector from '@/components/modeler/PropertyInspector.vue'
 import { useLayoutStore } from '@/stores/layout'
 
@@ -188,5 +188,35 @@ describe('PropertyInspector 属性面板', () => {
     store.selectDevice(shuttle2.deviceId)
     await nextTick()
     expect(slider.props('modelValue')).toBe(85)
+  })
+
+  it('第 2 层网格禁用输送线格选项，选中 Conveyor 设备时固定展示第 1 层且禁止修改楼层', async () => {
+    const store = useLayoutStore()
+    store.initFromTemplate({ rows: 3, columns: 4, layers: 2 })
+    store.selectCell({ layer: 2, row: 3, column: 1 })
+
+    const cellWrapper = mount(PropertyInspector, {
+      props: { readOnly: false },
+      global: { plugins: [ElementPlus] },
+    })
+
+    const l2ConveyorOption = cellWrapper
+      .findAllComponents(ElOption)
+      .find((opt) => opt.props('value') === 'Conveyor')
+    expect(l2ConveyorOption).toBeDefined()
+    expect(l2ConveyorOption!.props('disabled')).toBe(true)
+
+    store.selectCell({ layer: 1, row: 3, column: 1 })
+    await nextTick()
+    const l1ConveyorOption = cellWrapper
+      .findAllComponents(ElOption)
+      .find((opt) => opt.props('value') === 'Conveyor')
+    expect(l1ConveyorOption!.props('disabled')).toBe(false)
+
+    store.selectDevice('CONVEYOR-01')
+    await nextTick()
+    expect(cellWrapper.get('[data-testid="conveyor-fixed-layer"]').text()).toBe('第 1 层（固定）')
+    // Conveyor 仅保留 端口/排/列 三个 ElInputNumber，不提供楼层修改器
+    expect(cellWrapper.findAllComponents(ElInputNumber)).toHaveLength(3)
   })
 })

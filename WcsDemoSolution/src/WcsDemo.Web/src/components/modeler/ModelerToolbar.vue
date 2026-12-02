@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { useLayoutStore, type EditorTool } from '@/stores/layout'
 import type { GridCellKind } from '@/types/layout'
 
 const props = defineProps<{
   isAdmin: boolean
+  activeLayer?: number
 }>()
 
 const emit = defineEmits<{
@@ -15,6 +16,18 @@ const emit = defineEmits<{
 
 const store = useLayoutStore()
 
+const currentLayer = computed(() => props.activeLayer ?? store.activeLayer)
+
+watch(
+  currentLayer,
+  (layer) => {
+    if (layer !== 1 && store.activeTool === 'paint-conveyor') {
+      store.activeTool = 'select'
+    }
+  },
+  { flush: 'sync' },
+)
+
 const tools: Array<{ key: EditorTool; label: string; hint?: string }> = [
   { key: 'select', label: '选择' },
   { key: 'pan', label: '平移', hint: '拖拽移动画布（也支持空格+拖拽）' },
@@ -23,10 +36,33 @@ const tools: Array<{ key: EditorTool; label: string; hint?: string }> = [
   { key: 'paint-charging', label: '充电桩' },
   { key: 'paint-buffer', label: '缓冲位' },
   { key: 'paint-hoist', label: '井道口' },
+  { key: 'paint-conveyor', label: '输送线格', hint: '仅第 1 层可放置输送线' },
   { key: 'fill-rect', label: '框选填充' },
   { key: 'eraser', label: '橡皮擦' },
   { key: 'connect', label: '联通线' },
 ]
+
+function isToolDisabled(toolKey: EditorTool): boolean {
+  if (!props.isAdmin && toolKey !== 'select' && toolKey !== 'pan') {
+    return true
+  }
+  if (toolKey === 'paint-conveyor' && currentLayer.value !== 1) {
+    return true
+  }
+  return false
+}
+
+function toolHint(t: { key: EditorTool; hint?: string }): string | undefined {
+  if (t.key === 'paint-conveyor' && currentLayer.value !== 1) {
+    return '仅第 1 层可放置输送线'
+  }
+  return t.hint
+}
+
+function selectTool(toolKey: EditorTool): void {
+  if (isToolDisabled(toolKey)) return
+  store.activeTool = toolKey
+}
 
 const fillOptions: Array<{ value: GridCellKind; label: string }> = [
   { value: 'Location', label: '库位' },
@@ -52,10 +88,11 @@ const publishDisabled = computed(
           <el-button
             v-for="t in tools"
             :key="t.key"
+            :data-testid="`tool-${t.key}`"
             :type="store.activeTool === t.key ? 'primary' : 'default'"
-            :disabled="!isAdmin && t.key !== 'select' && t.key !== 'pan'"
-            :title="t.hint"
-            @click="store.activeTool = t.key"
+            :disabled="isToolDisabled(t.key)"
+            :title="toolHint(t)"
+            @click="selectTool(t.key)"
           >
             {{ t.label }}
           </el-button>

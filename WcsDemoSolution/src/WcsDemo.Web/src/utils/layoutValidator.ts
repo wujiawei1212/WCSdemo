@@ -16,6 +16,11 @@ export function cellKey(layer: number, row: number, column: number): string {
   return `${layer}:${row}:${column}`
 }
 
+/** 判断指定坐标是否位于网格边界（第 1 排 / 末排 / 第 1 列 / 末列） */
+export function isBoundaryCell(rows: number, columns: number, row: number, column: number): boolean {
+  return row === 1 || row === rows || column === 1 || column === columns
+}
+
 function validateBasicAndCells(
   draft: LayoutDraftModel,
   issues: LayoutValidationIssue[],
@@ -131,10 +136,10 @@ function validateStationsAndBuffers(
         stationCount++
       }
     }
-    if (stationCount !== 1) {
+    if (stationCount < 1) {
       issues.push({
         code: 'CHARGING_STATION_COUNT',
-        message: `第 ${layer} 层必须恰好有 1 个充电桩，当前 ${stationCount} 个`,
+        message: `第 ${layer} 层至少需要 1 个充电桩，当前 0 个`,
         layer,
       })
     }
@@ -146,8 +151,32 @@ function validateStationsAndBuffers(
     if (cell.kind === 'ChargingStation') stationCells.push(cell)
     if (cell.kind === 'Buffer') bufferCells.push(cell)
 
+    if (cell.kind === 'Conveyor') {
+      if (cell.layer !== 1) {
+        issues.push({
+          code: 'CONVEYOR_LAYER_INVALID',
+          message: `输送线格必须位于第 1 层：L${cell.layer}-R${cell.row}-C${cell.column}`,
+          layer: cell.layer,
+          row: cell.row,
+          column: cell.column,
+        })
+      }
+      if (!isBoundaryCell(draft.rows, draft.columns, cell.row, cell.column)) {
+        issues.push({
+          code: 'CONVEYOR_NOT_ON_BOUNDARY',
+          message: `输送线格必须位于第 1 层网格边界：L${cell.layer}-R${cell.row}-C${cell.column}`,
+          layer: cell.layer,
+          row: cell.row,
+          column: cell.column,
+        })
+      }
+    }
+
     if (
-      (cell.kind === 'ChargingStation' || cell.kind === 'Buffer' || cell.kind === 'HoistAccess') &&
+      (cell.kind === 'ChargingStation' ||
+        cell.kind === 'Buffer' ||
+        cell.kind === 'HoistAccess' ||
+        cell.kind === 'Conveyor') &&
       cell.connectivity === GRID_DIR.None
     ) {
       issues.push({
@@ -269,7 +298,7 @@ function validateDevicesAndHoists(
   draft: LayoutDraftModel,
   cellMap: Map<string, LayoutCellModel>,
   issues: LayoutValidationIssue[],
-): Set<string> {
+): { liftCoords: Set<string>; hasConveyors: boolean } {
   if (draft.devices.length === 0) {
     issues.push({ code: 'DEVICES_EMPTY', message: '布局未包含任何设备' })
   }
@@ -277,6 +306,8 @@ function validateDevicesAndHoists(
   const deviceIds = new Set<string>()
   const usedPorts = new Set<number>()
   const liftCoords = new Set<string>()
+  const conveyorCoords = new Set<string>()
+  let hasConveyors = false
 
   for (const device of draft.devices) {
     const id = device.deviceId.trim()
@@ -312,14 +343,15 @@ function validateDevicesAndHoists(
       usedPorts.add(device.port)
     }
 
-    if (
-      device.layer < 1 ||
-      device.layer > draft.layers ||
-      device.row < 1 ||
-      device.row > draft.rows ||
-      device.column < 1 ||
-      device.column > draft.columns
-    ) {
+    const inBounds =
+      device.layer >= 1 &&
+      device.layer <= draft.layers &&
+      device.row >= 1 &&
+      device.row <= draft.rows &&
+      device.column >= 1 &&
+      device.column <= draft.columns
+
+    if (!inBounds) {
       issues.push({
         code: 'DEVICE_OUT_OF_BOUNDS',
         message: `设备 ${id} 坐标越界：L${device.layer}-R${device.row}-C${device.column}`,
@@ -369,9 +401,59 @@ function validateDevicesAndHoists(
         }
       }
     }
+
+    if (device.kind === 'Conveyor') {
+      hasConveyors = true
+      if (device.layer !== 1) {
+        issues.push({
+          code: 'CONVEYOR_LAYER_INVALID',
+          message: `输送线设备 ${id} 必须位于第 1 层：L${device.layer}-R${device.row}-C${device.column}`,
+          layer: device.layer,
+          row: device.row,
+          column: device.column,
+          deviceId: id,
+        })
+      }
+      if (inBounds && !isBoundaryCell(draft.rows, draft.columns, device.row, device.column)) {
+        issues.push({
+          code: 'CONVEYOR_NOT_ON_BOUNDARY',
+          message: `输送线设备 ${id} 必须位于第 1 层网格边界：L${device.layer}-R${device.row}-C${device.column}`,
+          layer: device.layer,
+          row: device.row,
+          column: device.column,
+          deviceId: id,
+        })
+      }
+
+      const convKey = cellKey(device.layer, device.row, device.column)
+      if (conveyorCoords.has(convKey)) {
+        issues.push({
+          code: 'CONVEYOR_COORD_DUPLICATE',
+          message: `输送线设备 ${id} 与其他输送线占用同一坐标 L${device.layer}-R${device.row}-C${device.column}`,
+          layer: device.layer,
+          row: device.row,
+          column: device.column,
+          deviceId: id,
+        })
+      } else {
+        conveyorCoords.add(convKey)
+      }
+
+      const cell = cellMap.get(convKey)
+      if (!cell || cell.kind !== 'Conveyor') {
+        issues.push({
+          code: 'CONVEYOR_MISSING_CELL',
+          message: `输送线设备 ${id} 所在格 L${device.layer}-R${device.row}-C${device.column} 必须为输送线格`,
+          layer: device.layer,
+          row: device.row,
+          column: device.column,
+          deviceId: id,
+        })
+      }
+    }
   }
 
-  // 反向校验：每个 HoistAccess 格必须归属某台提升机
+  // 反向校验：每个 HoistAccess / Conveyor 格必须归属对应设备
   for (const cell of cellMap.values()) {
     if (cell.kind === 'HoistAccess' && !liftCoords.has(`${cell.row}:${cell.column}`)) {
       issues.push({
@@ -382,18 +464,90 @@ function validateDevicesAndHoists(
         column: cell.column,
       })
     }
+    if (
+      cell.kind === 'Conveyor' &&
+      !conveyorCoords.has(cellKey(cell.layer, cell.row, cell.column))
+    ) {
+      issues.push({
+        code: 'CONVEYOR_CELL_ORPHAN',
+        message: `输送线格 L${cell.layer}-R${cell.row}-C${cell.column} 无对应输送线设备`,
+        layer: cell.layer,
+        row: cell.row,
+        column: cell.column,
+      })
+    }
   }
 
-  return liftCoords
+  return { liftCoords, hasConveyors }
 }
 
 function validateReachability(
   draft: LayoutDraftModel,
   cellMap: Map<string, LayoutCellModel>,
   liftCoords: Set<string>,
+  hasConveyors: boolean,
   issues: LayoutValidationIssue[],
 ): void {
-  if (liftCoords.size === 0) return
+  if (!hasConveyors && liftCoords.size === 0) return
+
+  if (hasConveyors) {
+    const starts: LayoutCellModel[] = []
+    const locations: LayoutCellModel[] = []
+    for (const cell of cellMap.values()) {
+      if (cell.layer === 1 && cell.kind === 'Conveyor') starts.push(cell)
+      if (cell.kind === 'Location') locations.push(cell)
+    }
+
+    const visited = new Set<string>()
+    const queue: LayoutCellModel[] = []
+    for (const s of starts) {
+      const key = cellKey(s.layer, s.row, s.column)
+      if (!visited.has(key)) {
+        visited.add(key)
+        queue.push(s)
+      }
+    }
+
+    while (queue.length > 0) {
+      const cur = queue.shift()!
+      for (const dir of DIRECTION_LIST) {
+        if ((cur.connectivity & dir.flag) === 0) continue
+        const nKey = cellKey(cur.layer, cur.row + dir.dRow, cur.column + dir.dCol)
+        if (visited.has(nKey)) continue
+        const next = cellMap.get(nKey)
+        if (next) {
+          visited.add(nKey)
+          queue.push(next)
+        }
+      }
+      // 经 HoistAccess 跨层跳转
+      if (cur.kind === 'HoistAccess') {
+        for (let targetLayer = 1; targetLayer <= draft.layers; targetLayer++) {
+          if (targetLayer === cur.layer) continue
+          const liftKey = cellKey(targetLayer, cur.row, cur.column)
+          if (visited.has(liftKey)) continue
+          const liftCell = cellMap.get(liftKey)
+          if (liftCell && liftCell.kind === 'HoistAccess') {
+            visited.add(liftKey)
+            queue.push(liftCell)
+          }
+        }
+      }
+    }
+
+    for (const loc of locations) {
+      if (!visited.has(cellKey(loc.layer, loc.row, loc.column))) {
+        issues.push({
+          code: 'LOCATION_UNREACHABLE',
+          message: `库位不可达：L${loc.layer}-R${loc.row}-C${loc.column} 无法从第 1 层输送线空车到达`,
+          layer: loc.layer,
+          row: loc.row,
+          column: loc.column,
+        })
+      }
+    }
+    return
+  }
 
   for (let layer = 1; layer <= draft.layers; layer++) {
     const starts: LayoutCellModel[] = []
@@ -450,8 +604,8 @@ export function validateLayoutDraft(draft: LayoutDraftModel): LayoutValidationIs
 
   validateConnectivitySymmetry(draft, cellMap, issues)
   validateStationsAndBuffers(draft, cellMap, issues)
-  const liftCoords = validateDevicesAndHoists(draft, cellMap, issues)
-  validateReachability(draft, cellMap, liftCoords, issues)
+  const { liftCoords, hasConveyors } = validateDevicesAndHoists(draft, cellMap, issues)
+  validateReachability(draft, cellMap, liftCoords, hasConveyors, issues)
 
   return issues
 }

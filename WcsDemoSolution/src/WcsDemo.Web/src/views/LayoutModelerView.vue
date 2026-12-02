@@ -4,6 +4,8 @@ import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { useRealtime } from '@/composables/useRealtime'
 import { useLayoutStore } from '@/stores/layout'
+import type { DeviceKind } from '@/types/layout'
+import { findAvailableConveyorBoundaryCoord } from '@/utils/layoutTemplates'
 import type { LayoutValidationIssue } from '@/utils/layoutValidator'
 import WarehouseCanvas from '@/components/warehouse-canvas/WarehouseCanvas.vue'
 import ModelerToolbar from '@/components/modeler/ModelerToolbar.vue'
@@ -72,6 +74,26 @@ async function handleRollback(versionNumber: number): Promise<void> {
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : '布局回滚失败')
   }
+}
+
+function handleDropNewDevice(payload: { kind: DeviceKind; row: number; column: number }): void {
+  if (payload.kind === 'Conveyor') {
+    const wasOtherLayer = store.activeLayer !== 1
+    const target = findAvailableConveyorBoundaryCoord(store.draft, payload.row, payload.column)
+    store.activeLayer = 1
+    store.addDevice('Conveyor', 1, target.row, target.column)
+    if (wasOtherLayer) {
+      ElMessage.info(
+        `输送线仅支持放置在第 1 层边界，已自动切换至第 1 层并落位到 R${target.row}-C${target.column}`,
+      )
+    } else if (target.row !== payload.row || target.column !== payload.column) {
+      ElMessage.info(
+        `输送线仅支持放置在第 1 层边界可用格，已自动落位到 R${target.row}-C${target.column}`,
+      )
+    }
+    return
+  }
+  store.addDevice(payload.kind, store.activeLayer, payload.row, payload.column)
 }
 
 function handleFocusIssue(issue: LayoutValidationIssue): void {
@@ -180,6 +202,7 @@ onBeforeUnmount(() => {
 
     <ModelerToolbar
       :is-admin="isAdmin"
+      :active-layer="store.activeLayer"
       @open-resize="openResizeDialog"
       @open-versions="versionsDrawerVisible = true"
       @publish="handlePublish"
@@ -212,7 +235,7 @@ onBeforeUnmount(() => {
             (e) => store.toggleEdgeConnectivity(store.activeLayer, e.row, e.column, e.direction)
           "
           @move-device="(m) => store.moveDevice(m.deviceId, store.activeLayer, m.row, m.column)"
-          @drop-new-device="(d) => store.addDevice(d.kind, store.activeLayer, d.row, d.column)"
+          @drop-new-device="handleDropNewDevice"
         />
       </div>
 

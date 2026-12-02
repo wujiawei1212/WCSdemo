@@ -1,4 +1,10 @@
-export type GridCellKind = 'Location' | 'Aisle' | 'ChargingStation' | 'Buffer' | 'HoistAccess'
+export type GridCellKind =
+  | 'Location'
+  | 'Aisle'
+  | 'ChargingStation'
+  | 'Buffer'
+  | 'HoistAccess'
+  | 'Conveyor'
 
 export type DeviceKind = 'Shuttle' | 'Conveyor' | 'Lift'
 

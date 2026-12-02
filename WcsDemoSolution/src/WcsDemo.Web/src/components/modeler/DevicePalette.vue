@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { ElMessage } from 'element-plus'
 import { useLayoutStore } from '@/stores/layout'
 import type { DeviceKind } from '@/types/layout'
+import { findAvailableConveyorBoundaryCoord } from '@/utils/layoutTemplates'
 
 defineProps<{
   readOnly: boolean
@@ -11,7 +13,7 @@ const store = useLayoutStore()
 const paletteItems: Array<{ kind: DeviceKind; name: string; desc: string; color: string }> = [
   { kind: 'Shuttle', name: '四向穿梭车', desc: '端口 5101+ · 网格四向移动', color: '#0284c7' },
   { kind: 'Lift', name: '提升机', desc: '端口 5301+ · 自动生成全层井道口', color: '#7c3aed' },
-  { kind: 'Conveyor', name: '输送线', desc: '端口 5201+ · 出入库站台衔接', color: '#0f766e' },
+  { kind: 'Conveyor', name: '输送线', desc: '端口 5201+ · 仅第 1 层边界 · 出入库出入口', color: '#0f766e' },
 ]
 
 function onDragStart(evt: DragEvent, kind: DeviceKind): void {
@@ -19,6 +21,28 @@ function onDragStart(evt: DragEvent, kind: DeviceKind): void {
 }
 
 function quickAdd(kind: DeviceKind): void {
+  if (kind === 'Conveyor') {
+    const wasOtherLayer = store.activeLayer !== 1
+    const preferredRow = store.selectedCell?.layer === 1 ? store.selectedCell.row : undefined
+    const preferredCol = store.selectedCell?.layer === 1 ? store.selectedCell.column : undefined
+    const target = findAvailableConveyorBoundaryCoord(store.draft, preferredRow, preferredCol)
+    store.activeLayer = 1
+    store.addDevice('Conveyor', 1, target.row, target.column)
+    if (wasOtherLayer) {
+      ElMessage.info(
+        `输送线仅支持放置在第 1 层边界，已自动切换至第 1 层并落位到 R${target.row}-C${target.column}`,
+      )
+    } else if (
+      preferredRow !== undefined &&
+      preferredCol !== undefined &&
+      (target.row !== preferredRow || target.column !== preferredCol)
+    ) {
+      ElMessage.info(
+        `输送线仅支持放置在第 1 层边界可用格，已自动落位到 R${target.row}-C${target.column}`,
+      )
+    }
+    return
+  }
   const row = store.selectedCell?.row ?? 1
   const col = store.selectedCell?.column ?? 1
   store.addDevice(kind, store.activeLayer, row, col)
@@ -46,6 +70,7 @@ function quickAdd(kind: DeviceKind): void {
             size="small"
             link
             type="primary"
+            :data-testid="`quick-add-${item.kind}`"
             :disabled="readOnly"
             @click="quickAdd(item.kind)"
           >

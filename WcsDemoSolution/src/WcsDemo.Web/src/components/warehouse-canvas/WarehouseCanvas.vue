@@ -125,6 +125,8 @@ function paintToolKind(tool: EditorTool): GridCellKind | null {
       return 'Buffer'
     case 'paint-hoist':
       return 'HoistAccess'
+    case 'paint-conveyor':
+      return 'Conveyor'
     default:
       return null
   }

@@ -1,9 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { nextTick } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import ElementPlus from 'element-plus'
 import LayoutModelerView from '@/views/LayoutModelerView.vue'
+import WarehouseCanvas from '@/components/warehouse-canvas/WarehouseCanvas.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useLayoutStore } from '@/stores/layout'
 import { createStarterLayout } from '@/utils/layoutTemplates'
 import * as layoutsApi from '@/api/layouts'
 
@@ -179,5 +182,74 @@ describe('LayoutModelerView 仓库建模器页面', () => {
     await flushPromises()
 
     expect(connectMock).not.toHaveBeenCalled()
+  })
+
+  it('非第 1 层禁用输送线格工具并自动切回 select，快速添加 Conveyor 自动切至第 1 层边界格', async () => {
+    const auth = useAuthStore()
+    auth.setSession({
+      token: 'jwt-admin',
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      user: { id: '1', userName: 'admin', displayName: '管理员', isActive: true, roles: ['Admin'] },
+    })
+
+    const wrapper = mount(LayoutModelerView, {
+      global: { plugins: [ElementPlus] },
+    })
+    await flushPromises()
+
+    const store = useLayoutStore()
+    const conveyorToolBtn = wrapper.get('[data-testid="tool-paint-conveyor"]')
+    expect(conveyorToolBtn.attributes('disabled')).toBeUndefined()
+
+    await conveyorToolBtn.trigger('click')
+    expect(store.activeTool).toBe('paint-conveyor')
+
+    // 切换至第 2 层：工具自动切回 select，按钮禁用并带提示
+    store.activeLayer = 2
+    await nextTick()
+    expect(store.activeTool).toBe('select')
+    expect(conveyorToolBtn.attributes('disabled')).toBeDefined()
+    expect(conveyorToolBtn.attributes('title')).toContain('仅第 1 层可放置输送线')
+
+    // 第 2 层点击快速添加输送线：自动切至第 1 层并落位到可用边界格
+    expect(wrapper.text()).toContain('仅第 1 层边界 · 出入库出入口')
+    await wrapper.get('[data-testid="quick-add-Conveyor"]').trigger('click')
+    await nextTick()
+
+    expect(store.activeLayer).toBe(1)
+    const conv2 = store.draft.devices.find((d) => d.deviceId === 'CONVEYOR-02')
+    expect(conv2).toBeDefined()
+    expect(conv2!.layer).toBe(1)
+    expect(
+      conv2!.row === 1 ||
+        conv2!.row === store.draft.rows ||
+        conv2!.column === 1 ||
+        conv2!.column === store.draft.columns,
+    ).toBe(true)
+    expect(store.getCell(1, conv2!.row, conv2!.column)?.kind).toBe('Conveyor')
+    expect(store.validationIssues).toEqual([])
+
+    // 第 2 层向画布内部格拖入 Conveyor：自动切回第 1 层并落位到可用边界格
+    store.activeLayer = 2
+    await nextTick()
+    wrapper.getComponent(WarehouseCanvas).vm.$emit('drop-new-device', {
+      kind: 'Conveyor',
+      row: 2,
+      column: 2,
+    })
+    await nextTick()
+
+    expect(store.activeLayer).toBe(1)
+    const conv3 = store.draft.devices.find((d) => d.deviceId === 'CONVEYOR-03')
+    expect(conv3).toBeDefined()
+    expect(conv3!.layer).toBe(1)
+    expect(
+      conv3!.row === 1 ||
+        conv3!.row === store.draft.rows ||
+        conv3!.column === 1 ||
+        conv3!.column === store.draft.columns,
+    ).toBe(true)
+    expect(store.getCell(1, conv3!.row, conv3!.column)?.kind).toBe('Conveyor')
+    expect(store.validationIssues).toEqual([])
   })
 })
