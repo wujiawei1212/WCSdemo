@@ -14,7 +14,8 @@ public sealed class RoutePlanner
         IReadOnlySet<GridCoord> occupiedChargingStations,
         IReadOnlySet<GridCoord>? dynamicAvoidCells = null,
         bool preferConflictFree = true,
-        bool allowFallbackOnDynamicBlock = true)
+        bool allowFallbackOnDynamicBlock = true,
+        bool avoidGoalIfDynamicBlocked = false)
     {
         ArgumentNullException.ThrowIfNull(topology);
         ArgumentNullException.ThrowIfNull(blockedCargoCells);
@@ -28,12 +29,28 @@ public sealed class RoutePlanner
 
         if (preferConflictFree && dynamicAvoidCells is { Count: > 0 })
         {
-            var conflictFree = RunBfs(topology, start, goal, isLoaded, blockedCargoCells, occupiedChargingStations, dynamicAvoidCells);
+            var conflictFree = RunBfs(
+                topology,
+                start,
+                goal,
+                isLoaded,
+                blockedCargoCells,
+                occupiedChargingStations,
+                dynamicAvoidCells,
+                avoidGoalIfDynamicBlocked);
             if (conflictFree is not null || !allowFallbackOnDynamicBlock)
                 return conflictFree;
         }
 
-        return RunBfs(topology, start, goal, isLoaded, blockedCargoCells, occupiedChargingStations, dynamicAvoidCells: null);
+        return RunBfs(
+            topology,
+            start,
+            goal,
+            isLoaded,
+            blockedCargoCells,
+            occupiedChargingStations,
+            dynamicAvoidCells: null,
+            avoidGoalIfDynamicBlocked: false);
     }
 
     private static IReadOnlyList<GridCoord>? RunBfs(
@@ -43,7 +60,8 @@ public sealed class RoutePlanner
         bool isLoaded,
         IReadOnlySet<GridCoord> blockedCargoCells,
         IReadOnlySet<GridCoord> occupiedChargingStations,
-        IReadOnlySet<GridCoord>? dynamicAvoidCells)
+        IReadOnlySet<GridCoord>? dynamicAvoidCells,
+        bool avoidGoalIfDynamicBlocked)
     {
         var queue = new Queue<GridCoord>();
         var visited = new HashSet<GridCoord> { start };
@@ -73,6 +91,9 @@ public sealed class RoutePlanner
                 {
                     // 终点若是被他车充电占用的充电桩也不允许进入
                     if (occupiedChargingStations.Contains(next))
+                        continue;
+
+                    if (avoidGoalIfDynamicBlocked && dynamicAvoidCells is not null && dynamicAvoidCells.Contains(next))
                         continue;
                 }
 

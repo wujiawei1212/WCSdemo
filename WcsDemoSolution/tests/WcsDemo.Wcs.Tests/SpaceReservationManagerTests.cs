@@ -144,4 +144,128 @@ public sealed class SpaceReservationManagerTests
         mgr.ClearAll();
         Assert.False(mgr.IsConveyorPortOccupied("CONVEYOR-01"));
     }
+
+    [Fact]
+    public void RegisterPhysicalCell_RemovesPreviousPhysicalCellForSameDevice()
+    {
+        var mgr = new SpaceReservationManager(new TestTimeProvider());
+        var first = new GridCoord(1, 2, 1);
+        var second = new GridCoord(1, 3, 2);
+
+        mgr.RegisterPhysicalCell("SHUTTLE-01", first);
+        mgr.RegisterPhysicalCell("SHUTTLE-01", second);
+
+        var snapshot = mgr.GetSnapshot();
+        Assert.DoesNotContain(snapshot, e => e.Resource == ReservationResourceKey.Cell(first));
+        var only = Assert.Single(snapshot, e => e.DeviceId == "SHUTTLE-01");
+        Assert.Equal(ReservationResourceKey.Cell(second), only.Resource);
+        Assert.Equal(ReservationKind.Physical, only.Kind);
+    }
+
+    [Fact]
+    public void RegisterPhysicalCell_PreservesDirectionAndTaskIdWhenAlreadyOwned()
+    {
+        var mgr = new SpaceReservationManager(new TestTimeProvider());
+        var path = new[]
+        {
+            new GridCoord(1, 2, 1),
+            new GridCoord(1, 2, 2),
+        };
+        Assert.True(mgr.TryAcquireMoveWindow("SHUTTLE-01", taskId: 10, path, windowAhead: 1, out _));
+
+        // 周期 StatusReport 心跳再次登记同一格，不应冲掉 Direction 与 TaskId
+        mgr.RegisterPhysicalCell("SHUTTLE-01", new GridCoord(1, 2, 1));
+
+        var entry = Assert.Single(
+            mgr.GetSnapshot(),
+            e => e.Resource == ReservationResourceKey.Cell(new GridCoord(1, 2, 1)));
+        Assert.Equal(ReservationKind.Physical, entry.Kind);
+        Assert.Equal(StepDirection.East, entry.Direction);
+        Assert.Equal(10, entry.TaskId);
+    }
+
+    [Fact]
+    public void GetPhysicalCellsByOthers_ExcludesTransientWindowCells()
+    {
+        var mgr = new SpaceReservationManager(new TestTimeProvider());
+        var path = new[]
+        {
+            new GridCoord(1, 2, 2),
+            new GridCoord(1, 2, 3),
+        };
+        Assert.True(mgr.TryAcquireMoveWindow("SHUTTLE-02", taskId: 20, path, windowAhead: 1, out _));
+
+        var allOthers = mgr.GetOccupiedCellsByOthers("SHUTTLE-01");
+        Assert.Equal(2, allOthers.Count);
+        Assert.Contains(new GridCoord(1, 2, 2), allOthers);
+        Assert.Contains(new GridCoord(1, 2, 3), allOthers);
+
+        var physicalOthers = mgr.GetPhysicalCellsByOthers("SHUTTLE-01");
+        var onlyPhysical = Assert.Single(physicalOthers);
+        Assert.Equal(new GridCoord(1, 2, 2), onlyPhysical);
+    }
+
+    [Fact]
+    public void ReleaseChargingStationsExcept_ReleasesOldAdjacentStation()
+    {
+        var mgr = new SpaceReservationManager(new TestTimeProvider());
+        var chg1 = new GridCoord(1, 1, 3);
+        var chg2 = new GridCoord(1, 1, 4);
+
+        Assert.True(mgr.TryAcquireChargingStation("SHUTTLE-01", taskId: 30, chg1, out _));
+        Assert.True(mgr.TryAcquireChargingStation("SHUTTLE-01", taskId: 31, chg2, out _));
+
+        mgr.ReleaseChargingStationsExcept("SHUTTLE-01", chg2);
+
+        Assert.False(mgr.IsChargingStationOccupiedByOther(chg1, "SHUTTLE-02"));
+        Assert.True(mgr.IsChargingStationOccupiedByOther(chg2, "SHUTTLE-02"));
+    }
+
+    [Fact]
+    public void ReleaseHoistAll_ClearsShaftCabinAndAllLayerAccesses()
+    {
+        var mgr = new SpaceReservationManager(new TestTimeProvider());
+
+        // LIFT-01 同时存在 HoistCabin、HoistAccess(L1/L2) 与 HoistShaft
+        Assert.True(mgr.TryAcquireHoistTransfer("SHUTTLE-01", taskId: 1, "LIFT-01", targetLayer: 1, new GridCoord(1, 1, 1), out _));
+        Assert.True(mgr.TryAcquireHoistTransfer("SHUTTLE-01", taskId: 1, "LIFT-01", targetLayer: 2, new GridCoord(2, 1, 1), out _));
+        Assert.True(mgr.TryAcquireHoistShaft("LIFT-01", taskId: 1, targetLayer: 2, allowedShuttleAtTargetAccess: "SHUTTLE-01", out _, allowedShuttleInCabin: "SHUTTLE-01"));
+
+        // LIFT-02 同样持有资源，不应被误清
+        Assert.True(mgr.TryAcquireHoistTransfer("SHUTTLE-02", taskId: 2, "LIFT-02", targetLayer: 2, new GridCoord(2, 1, 4), out _));
+        Assert.True(mgr.TryAcquireHoistShaft("LIFT-02", taskId: 2, targetLayer: 2, allowedShuttleAtTargetAccess: "SHUTTLE-02", out _, allowedShuttleInCabin: "SHUTTLE-02"));
+
+        mgr.ReleaseHoistAll("LIFT-01");
+
+        var snapshot = mgr.GetSnapshot();
+        Assert.DoesNotContain(snapshot, e =>
+            (e.Resource.Type is ReservationResourceType.HoistShaft
+                or ReservationResourceType.HoistCabin
+                or ReservationResourceType.HoistAccess)
+            && string.Equals(e.Resource.HoistId, "LIFT-01", StringComparison.OrdinalIgnoreCase));
+
+        Assert.Contains(snapshot, e => e.Resource == ReservationResourceKey.HoistShaft("LIFT-02"));
+        Assert.Contains(snapshot, e => e.Resource == ReservationResourceKey.HoistCabin("LIFT-02"));
+        Assert.Contains(snapshot, e => e.Resource == ReservationResourceKey.HoistAccess("LIFT-02", 2));
+    }
+
+    [Fact]
+    public void AdvanceMoveWindow_WhenClearDirectionTrue_ResetsDirectionToNone()
+    {
+        var mgr = new SpaceReservationManager(new TestTimeProvider());
+        var path = new[]
+        {
+            new GridCoord(1, 2, 1),
+            new GridCoord(1, 2, 2),
+        };
+        Assert.True(mgr.TryAcquireMoveWindow("SHUTTLE-01", taskId: 50, path, windowAhead: 1, out _));
+
+        mgr.AdvanceMoveWindow("SHUTTLE-01", new GridCoord(1, 2, 1), new GridCoord(1, 2, 2), clearDirection: true);
+
+        var entry = Assert.Single(
+            mgr.GetSnapshot(),
+            e => e.Resource == ReservationResourceKey.Cell(new GridCoord(1, 2, 2)));
+        Assert.Equal(ReservationKind.Physical, entry.Kind);
+        Assert.Equal(StepDirection.None, entry.Direction);
+    }
 }

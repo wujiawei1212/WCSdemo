@@ -194,4 +194,42 @@ public sealed class SpaceReservationAndRoutingTests
         Assert.True(allowedSame);
         Assert.Null(conflictSame);
     }
+
+    [Fact]
+    public void RoutePlanner_WhenAvoidGoalIfDynamicBlockedTrue_ReturnsNullIfGoalBlocked()
+    {
+        var topology = TopologyAndStateStoreTests.CreateSampleTopology();
+        var planner = new RoutePlanner();
+
+        var start = new GridCoord(1, 2, 1);
+        var goal = new GridCoord(1, 2, 4);
+        var dynamicAvoid = new HashSet<GridCoord> { goal };
+
+        // 默认 avoidGoalIfDynamicBlocked = false 时仍允许以动态占用格作为终点
+        var defaultPath = planner.FindPath(
+            topology,
+            start,
+            goal,
+            isLoaded: false,
+            blockedCargoCells: new HashSet<GridCoord>(),
+            occupiedChargingStations: new HashSet<GridCoord>(),
+            dynamicAvoidCells: dynamicAvoid,
+            preferConflictFree: true,
+            allowFallbackOnDynamicBlock: false);
+        Assert.NotNull(defaultPath);
+
+        // 开启 avoidGoalIfDynamicBlocked = true 且禁止回退时，终点被动态占用应返回 null
+        var blockedGoalPath = planner.FindPath(
+            topology,
+            start,
+            goal,
+            isLoaded: false,
+            blockedCargoCells: new HashSet<GridCoord>(),
+            occupiedChargingStations: new HashSet<GridCoord>(),
+            dynamicAvoidCells: dynamicAvoid,
+            preferConflictFree: true,
+            allowFallbackOnDynamicBlock: false,
+            avoidGoalIfDynamicBlocked: true);
+        Assert.Null(blockedGoalPath);
+    }
 }

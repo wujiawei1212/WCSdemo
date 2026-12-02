@@ -23,9 +23,28 @@ public sealed class SpaceReservationManager
         var now = _timeProvider.GetUtcNow();
         lock (_gate)
         {
-            if (_reservations.TryGetValue(key, out var existing)
-                && !string.Equals(existing.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
+            // 清理该设备残留的其他 Physical 物理格，避免超时迟到/状态跳转产生永久幽灵障碍
+            var stalePhysicalKeys = _reservations
+                .Where(kv => kv.Key.Type == ReservationResourceType.Cell
+                    && kv.Key != key
+                    && kv.Value.Kind == ReservationKind.Physical
+                    && string.Equals(kv.Value.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
+                .Select(kv => kv.Key)
+                .ToList();
+            foreach (var stale in stalePhysicalKeys)
+                _reservations.Remove(stale);
+
+            if (_reservations.TryGetValue(key, out var existing))
             {
+                if (!string.Equals(existing.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                _reservations[key] = existing with
+                {
+                    Kind = ReservationKind.Physical,
+                    TaskId = taskId ?? existing.TaskId,
+                    AcquiredAt = now,
+                };
                 return;
             }
 
@@ -102,7 +121,7 @@ public sealed class SpaceReservationManager
         }
     }
 
-    public void AdvanceMoveWindow(string deviceId, GridCoord previousCoord, GridCoord currentCoord)
+    public void AdvanceMoveWindow(string deviceId, GridCoord previousCoord, GridCoord currentCoord, bool clearDirection = false)
     {
         var prevKey = ReservationResourceKey.Cell(previousCoord);
         var currKey = ReservationResourceKey.Cell(currentCoord);
@@ -123,6 +142,7 @@ public sealed class SpaceReservationManager
                 _reservations[currKey] = currEntry with
                 {
                     Kind = ReservationKind.Physical,
+                    Direction = clearDirection ? StepDirection.None : currEntry.Direction,
                     AcquiredAt = now,
                 };
             }
@@ -318,6 +338,29 @@ public sealed class SpaceReservationManager
         }
     }
 
+    /// <summary>释放指定提升机的全部井道、轿厢及各层井道口预约资源。</summary>
+    public void ReleaseHoistAll(string hoistId)
+    {
+        if (string.IsNullOrWhiteSpace(hoistId))
+            return;
+
+        var normalizedHoistId = hoistId.Trim().ToUpperInvariant();
+        var shaftKey = ReservationResourceKey.HoistShaft(normalizedHoistId);
+        var cabinKey = ReservationResourceKey.HoistCabin(normalizedHoistId);
+        lock (_gate)
+        {
+            _reservations.Remove(shaftKey);
+            _reservations.Remove(cabinKey);
+
+            var accessKeys = _reservations.Keys
+                .Where(k => k.Type == ReservationResourceType.HoistAccess
+                    && string.Equals(k.HoistId, normalizedHoistId, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            foreach (var key in accessKeys)
+                _reservations.Remove(key);
+        }
+    }
+
     /// <summary>按精确充电桩坐标 (Layer, Row, Column) 获取独占预约。</summary>
     public bool TryAcquireChargingStation(string deviceId, long? taskId, GridCoord stationCoord, out string? conflictKey)
     {
@@ -356,11 +399,21 @@ public sealed class SpaceReservationManager
     /// <summary>释放指定设备持有的全部充电桩独占预约。</summary>
     public void ReleaseChargingStationsForDevice(string deviceId)
     {
+        ReleaseChargingStationsExcept(deviceId, keepCoord: null);
+    }
+
+    /// <summary>释放指定设备除 keepCoord 之外的全部充电桩独占预约。</summary>
+    public void ReleaseChargingStationsExcept(string deviceId, GridCoord? keepCoord)
+    {
+        ReservationResourceKey? keepKey = keepCoord.HasValue
+            ? ReservationResourceKey.ChargingStation(keepCoord.Value)
+            : null;
         lock (_gate)
         {
             var keys = _reservations.Values
                 .Where(e => e.Resource.Type == ReservationResourceType.ChargingStation
-                    && string.Equals(e.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
+                    && string.Equals(e.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase)
+                    && (!keepKey.HasValue || e.Resource != keepKey.Value))
                 .Select(e => e.Resource)
                 .ToList();
             foreach (var key in keys)
@@ -493,6 +546,20 @@ public sealed class SpaceReservationManager
         {
             return _reservations.Values
                 .Where(e => e.Resource.Type == ReservationResourceType.Cell
+                    && !string.Equals(e.DeviceId, excludeDeviceId, StringComparison.OrdinalIgnoreCase))
+                .Select(e => new GridCoord(e.Resource.Layer, e.Resource.Row, e.Resource.Column))
+                .ToHashSet();
+        }
+    }
+
+    /// <summary>仅返回其他设备当前实际占用的物理格坐标集合（不含滑动窗口前瞻格）。</summary>
+    public HashSet<GridCoord> GetPhysicalCellsByOthers(string excludeDeviceId)
+    {
+        lock (_gate)
+        {
+            return _reservations.Values
+                .Where(e => e.Resource.Type == ReservationResourceType.Cell
+                    && e.Kind == ReservationKind.Physical
                     && !string.Equals(e.DeviceId, excludeDeviceId, StringComparison.OrdinalIgnoreCase))
                 .Select(e => new GridCoord(e.Resource.Layer, e.Resource.Row, e.Resource.Column))
                 .ToHashSet();
