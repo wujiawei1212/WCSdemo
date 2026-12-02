@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
+import type Konva from 'konva'
 import WarehouseCanvas from '@/components/warehouse-canvas/WarehouseCanvas.vue'
 import { WarehouseKonvaRenderer } from '@/components/warehouse-canvas/renderer'
 import {
@@ -464,6 +465,164 @@ describe('WarehouseCanvas 组件', () => {
     } finally {
       renderSpy.mockRestore()
       hasDeviceAtSpy.mockRestore()
+      getContextSpy.mockRestore()
+    }
+  })
+
+  it('监控模式点击有设备的格子后松手移动鼠标不会进入拖拽状态或平移画布，拖拽设备格松手后也不粘滞', async () => {
+    const getContextSpy = mockCanvas2dContext()
+    const setViewportSpy = vi.spyOn(WarehouseKonvaRenderer.prototype, 'setViewport')
+    let capturedStage: ReturnType<WarehouseKonvaRenderer['getStage']> | null = null
+    const originalRender = WarehouseKonvaRenderer.prototype.render
+    const renderSpy = vi
+      .spyOn(WarehouseKonvaRenderer.prototype, 'render')
+      .mockImplementation(function (this: WarehouseKonvaRenderer, state) {
+        capturedStage = this.getStage()
+        return originalRender.call(this, state)
+      })
+
+    const attachHost = document.createElement('div')
+    document.body.appendChild(attachHost)
+
+    try {
+      const layout = createStarterLayout()
+      const wrapper = mount(WarehouseCanvas, {
+        attachTo: attachHost,
+        props: {
+          mode: 'monitor',
+          rows: layout.rows,
+          columns: layout.columns,
+          layer: 1,
+          cells: layout.cells.filter((c) => c.layer === 1),
+          devices: layout.devices,
+        },
+        global: { plugins: [ElementPlus] },
+      })
+
+      const stageEl = wrapper.get('.canvas-stage')
+      mockStageRect(stageEl.element)
+      const konvaContent = capturedStage!.content
+      mockStageRect(konvaContent)
+
+      const deviceLayer = capturedStage!.getLayers()[2]
+      const deviceGroup = deviceLayer.getChildren()[0] as Konva.Group
+      // 取设备组内可响应命中的主图形（Circle 或 Rect），模拟真实 Konva 命中与 _pointerup -> click 链路
+      const hitShape = deviceGroup
+        .getChildren()
+        .find((node) => node.listening()) as Konva.Shape
+      const intersectionSpy = vi
+        .spyOn(deviceLayer, 'getIntersection')
+        .mockReturnValue(hitShape)
+
+      try {
+        const initialVp = computeFitViewport(800, 540, layout.rows, layout.columns)
+        const r1c1 = cellRect(1, 1)
+        const devPt = worldToClient(
+          r1c1.x + r1c1.width / 2,
+          r1c1.y + r1c1.height / 2,
+          layout.rows,
+          layout.columns,
+        )
+        setViewportSpy.mockClear()
+
+        // 1. 真实点击有设备的格子（在 Konva 内容容器上派发冒泡的 mousedown + mouseup）
+        konvaContent.dispatchEvent(
+          new MouseEvent('mousedown', {
+            bubbles: true,
+            cancelable: true,
+            button: 0,
+            clientX: devPt.clientX,
+            clientY: devPt.clientY,
+          }),
+        )
+        konvaContent.dispatchEvent(
+          new MouseEvent('mouseup', {
+            bubbles: true,
+            cancelable: true,
+            button: 0,
+            clientX: devPt.clientX,
+            clientY: devPt.clientY,
+          }),
+        )
+        await nextTick()
+
+        expect(wrapper.emitted('select-device')?.length).toBe(1)
+        expect(wrapper.emitted('select-cell')).toBeUndefined()
+        expect(stageEl.classes()).not.toContain('is-panning')
+
+        // 松手后移动鼠标超过拖拽阈值：绝不能进入拖拽态或移动画布
+        window.dispatchEvent(
+          new MouseEvent('mousemove', {
+            bubbles: true,
+            clientX: devPt.clientX + 50,
+            clientY: devPt.clientY + 35,
+          }),
+        )
+        await nextTick()
+
+        expect(stageEl.classes()).not.toContain('is-panning')
+        expect(setViewportSpy).not.toHaveBeenCalled()
+
+        // 2. 从有设备的格子起手真正拖拽平移，松手后（光标仍在同一设备上）退出拖拽态且不再粘滞
+        konvaContent.dispatchEvent(
+          new MouseEvent('mousedown', {
+            bubbles: true,
+            cancelable: true,
+            button: 0,
+            clientX: devPt.clientX,
+            clientY: devPt.clientY,
+          }),
+        )
+        window.dispatchEvent(
+          new MouseEvent('mousemove', {
+            bubbles: true,
+            clientX: devPt.clientX + 30,
+            clientY: devPt.clientY + 20,
+          }),
+        )
+        await nextTick()
+
+        expect(stageEl.classes()).toContain('is-panning')
+        expect(setViewportSpy).toHaveBeenLastCalledWith({
+          scale: initialVp.scale,
+          offsetX: initialVp.offsetX + 30,
+          offsetY: initialVp.offsetY + 20,
+        })
+
+        konvaContent.dispatchEvent(
+          new MouseEvent('mouseup', {
+            bubbles: true,
+            cancelable: true,
+            button: 0,
+            clientX: devPt.clientX + 30,
+            clientY: devPt.clientY + 20,
+          }),
+        )
+        await nextTick()
+
+        expect(stageEl.classes()).not.toContain('is-panning')
+        expect(wrapper.emitted('select-device')?.length).toBe(1)
+
+        setViewportSpy.mockClear()
+        window.dispatchEvent(
+          new MouseEvent('mousemove', {
+            bubbles: true,
+            clientX: devPt.clientX + 90,
+            clientY: devPt.clientY + 60,
+          }),
+        )
+        await nextTick()
+
+        expect(stageEl.classes()).not.toContain('is-panning')
+        expect(setViewportSpy).not.toHaveBeenCalled()
+      } finally {
+        intersectionSpy.mockRestore()
+        wrapper.unmount()
+      }
+    } finally {
+      attachHost.remove()
+      renderSpy.mockRestore()
+      setViewportSpy.mockRestore()
       getContextSpy.mockRestore()
     }
   })

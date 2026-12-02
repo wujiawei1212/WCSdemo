@@ -648,8 +648,8 @@ export class WarehouseKonvaRenderer {
       })
 
       group.on('click tap', (evt) => {
+        // Konva 在原生 mouseup/touchend 内合成 click/tap，仅阻止 Konva 内部冒泡，不能调用 evt.evt.stopPropagation() 吞掉原生松手事件
         evt.cancelBubble = true
-        evt.evt?.stopPropagation?.()
         if (this.callbacks.shouldSuppressClick?.()) return
         this.callbacks.onSelectDevice(dev.deviceId)
       })

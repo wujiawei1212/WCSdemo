@@ -190,6 +190,30 @@ describe('WarehouseKonvaRenderer', () => {
     renderer.destroy()
   })
 
+  it('设备 click 仅阻止 Konva 内部冒泡而不阻止原生 mouseup 冒泡，避免中断画布平移收尾', () => {
+    const onSelectDevice = vi.fn()
+    const renderer = new WarehouseKonvaRenderer(host, 800, 600, {
+      onSelectDevice,
+      onMoveDevice: vi.fn(),
+    })
+    renderer.render(createBaseState({ mode: 'monitor' }))
+
+    const deviceLayer = renderer.getStage().getLayers()[2]
+    const deviceGroup = deviceLayer.getChildren()[0] as Konva.Group
+
+    // Konva 在原生 DOM mouseup 处理器内合成并派发 click，evt.evt 即原生 mouseup 事件
+    const nativeMouseUp = new MouseEvent('mouseup', { bubbles: true, cancelable: true })
+    const stopPropagationSpy = vi.spyOn(nativeMouseUp, 'stopPropagation')
+    const konvaEvt = { evt: nativeMouseUp, cancelBubble: false }
+
+    deviceGroup.fire('click', konvaEvt)
+    expect(konvaEvt.cancelBubble).toBe(true)
+    expect(stopPropagationSpy).not.toHaveBeenCalled()
+    expect(onSelectDevice).toHaveBeenCalledWith('SHUTTLE-01')
+
+    renderer.destroy()
+  })
+
   it('shouldSuppressClick 返回 true 时阻止设备 click 触发 onSelectDevice', () => {
     const onSelectDevice = vi.fn()
     let suppress = true

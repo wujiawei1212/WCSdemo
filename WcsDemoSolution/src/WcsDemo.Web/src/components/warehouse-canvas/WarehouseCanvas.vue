@@ -230,14 +230,15 @@ function handleWindowMouseUp(): void {
 function attachWindowPanListeners(): void {
   if (windowPanListening) return
   window.addEventListener('mousemove', handleWindowMouseMove)
-  window.addEventListener('mouseup', handleWindowMouseUp)
+  // 使用捕获阶段监听 mouseup，确保任何子节点的事件处理都不会吞掉平移结束信号
+  window.addEventListener('mouseup', handleWindowMouseUp, true)
   windowPanListening = true
 }
 
 function detachWindowPanListeners(): void {
   if (!windowPanListening) return
   window.removeEventListener('mousemove', handleWindowMouseMove)
-  window.removeEventListener('mouseup', handleWindowMouseUp)
+  window.removeEventListener('mouseup', handleWindowMouseUp, true)
   windowPanListening = false
 }
 
@@ -267,6 +268,12 @@ function startDirectPan(evt: MouseEvent): void {
 function handlePanMove(evt: MouseEvent): void {
   if (evt === lastHandledPanMoveEvent) return
   lastHandledPanMoveEvent = evt
+
+  // 真实浏览器事件中若已无任何按键按下（如在窗口外松手丢弃了 mouseup），自动兜底退出平移态
+  if (evt.isTrusted && evt.buttons === 0) {
+    cancelPanState()
+    return
+  }
 
   if (directPanStart) {
     viewport.value = {
