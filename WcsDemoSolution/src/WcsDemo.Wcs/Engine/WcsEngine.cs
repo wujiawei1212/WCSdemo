@@ -1043,15 +1043,27 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
                 if (shuttleCoord != hoist.SourceWaitingCoord && !shuttleInFlight && shuttleState.State == DeviceRunState.Idle)
                 {
-                    await AdvanceShuttleMoveTowardAsync(
-                        ctx,
-                        new ShuttleMoveStage(hoist.ShuttleId, hoist.SourceWaitingCoord, hoist.IsLoaded),
-                        clearStageOnArrival: false,
-                        now,
-                        ct);
-                    if (!_activeTasks.ContainsKey(ctx.TaskId))
-                        return;
-                    shuttleInFlight = ctx.HasInFlightForDevice(hoist.ShuttleId);
+                    var (handledBlockedWait, switchedHoistOrWait, updatedHoist) =
+                        await TryHandleSourceWaitingBlockedTimeoutAsync(ctx, hoist, shuttleCoord, now, ct);
+                    if (switchedHoistOrWait)
+                    {
+                        hoist = updatedHoist;
+                        liftState = _stateStore.TryGet(hoist.HoistId);
+                        shuttleAtWaiting = shuttleCoord == hoist.SourceWaitingCoord;
+                    }
+
+                    if ((!handledBlockedWait || switchedHoistOrWait) && shuttleCoord != hoist.SourceWaitingCoord)
+                    {
+                        await AdvanceShuttleMoveTowardAsync(
+                            ctx,
+                            new ShuttleMoveStage(hoist.ShuttleId, hoist.SourceWaitingCoord, hoist.IsLoaded),
+                            clearStageOnArrival: false,
+                            now,
+                            ct);
+                        if (!_activeTasks.ContainsKey(ctx.TaskId))
+                            return;
+                        shuttleInFlight = ctx.HasInFlightForDevice(hoist.ShuttleId);
+                    }
                 }
 
                 // 2. 提升机侧：独立异步推进！若提升机不在源层且无在途指令，满足 EmptyMove 策略立即发车呼梯，不等穿梭车到位
@@ -1180,6 +1192,8 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                     hoist.HoistId, ctx.TaskId, hoist.TargetLayer, hoist.ShuttleId,
                     out var shaftConflict, allowedShuttleInCabin: hoist.ShuttleId))
                 {
+                    // 井道暂不可用时保留轿厢锁，但释放刚锁定的目标层井道口与外侧出梯格未用窗口，避免持续占住目标层资源
+                    _reservations.ReleaseHoistTargetExit(hoist.ShuttleId, hoist.HoistId, hoist.TargetLayer, hoist.TargetExitCoord);
                     await RecordWaitingAsync(ctx, hoist.HoistId, shaftConflict ?? hoist.HoistId, now, ct);
                     return;
                 }
@@ -1274,7 +1288,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return (false, hoist, conflictResourceKey);
     }
 
-    private async Task TryReselectHoistOnWaitTimeoutAsync(
+    private async Task<(bool Handled, bool Switched, HoistTransferStage UpdatedHoist)> TryHandleSourceWaitingBlockedTimeoutAsync(
         TaskExecutionContext ctx,
         HoistTransferStage hoist,
         GridCoord shuttleCoord,
@@ -1282,11 +1296,125 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         CancellationToken ct)
     {
         if (!ctx.ResourceWaitSince.HasValue)
-            return;
+            return (false, false, hoist);
 
         var (waitTimeoutSeconds, _) = await LoadSimulationThresholdsAsync(ct);
         if (now - ctx.ResourceWaitSince.Value < TimeSpan.FromSeconds(waitTimeoutSeconds))
-            return;
+            return (false, false, hoist);
+
+        var otherPhysical = _reservations.GetPhysicalCellsByOthers(hoist.ShuttleId);
+        if (!otherPhysical.Contains(hoist.SourceWaitingCoord))
+            return (false, false, hoist);
+
+        var topology = _topology!;
+        var candidates = topology.GetHoistWaitingCells(hoist.HoistId, hoist.SourceLayer);
+        var blockedCargo = await LoadBlockedCargoCellsAsync(ct);
+        var occupiedStations = _reservations.GetOccupiedChargingStationCoords(hoist.ShuttleId);
+        var occupiedConveyors = _reservations.GetOccupiedConveyorCoords(topology, excludeTaskId: ctx.TaskId);
+        var dynamicAvoidPhysical = new HashSet<GridCoord>(otherPhysical);
+        foreach (var convCoord in occupiedConveyors)
+            dynamicAvoidPhysical.Add(convCoord);
+
+        GridCoord? bestAltWait = null;
+        var bestDist = int.MaxValue;
+        foreach (var altWait in candidates)
+        {
+            if (altWait == hoist.SourceWaitingCoord)
+                continue;
+            if (otherPhysical.Contains(altWait))
+                continue;
+            if (occupiedStations.Contains(altWait))
+                continue;
+            if (hoist.IsLoaded && altWait != shuttleCoord && blockedCargo.Contains(altWait))
+                continue;
+
+            int dist;
+            if (altWait == shuttleCoord)
+            {
+                dist = 0;
+            }
+            else
+            {
+                var path = _routePlanner.FindPath(
+                    topology,
+                    shuttleCoord,
+                    altWait,
+                    hoist.IsLoaded,
+                    blockedCargo,
+                    occupiedStations,
+                    dynamicAvoidPhysical,
+                    preferConflictFree: true,
+                    allowFallbackOnDynamicBlock: false,
+                    avoidGoalIfDynamicBlocked: true,
+                    allowHoistAccess: false);
+                if (path is null || path.Count < 2)
+                    continue;
+                dist = path.Count - 1;
+            }
+
+            if (dist < bestDist)
+            {
+                bestDist = dist;
+                bestAltWait = altWait;
+            }
+        }
+
+        if (bestAltWait.HasValue)
+        {
+            _reservations.ReleaseUnusedWindow(hoist.ShuttleId, shuttleCoord);
+            ctx.ActiveMoveSession = null;
+            ClearWaiting(ctx);
+
+            var updated = hoist with { SourceWaitingCoord = bestAltWait.Value };
+            ctx.CurrentStage = updated;
+            ctx.RerouteCount++;
+
+            var detail = $"提升机 {hoist.HoistId} 外侧等候格 {hoist.SourceWaitingCoord} 被物理占用超时 {waitTimeoutSeconds}s，已切换至同梯外侧等候格 {bestAltWait.Value}";
+            using (var scope = _scopeFactory.CreateScope())
+            {
+                var taskRepo = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+                var eventRepo = scope.ServiceProvider.GetRequiredService<ITaskEventRepository>();
+                var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+                var task = await taskRepo.GetByIdAsync(ctx.TaskId, ct);
+                if (task is not null)
+                {
+                    task.RecordReroute();
+                    await eventRepo.AddAsync(new TaskEvent(task.Id, TaskEventType.Reroute, detail), ct);
+                    await uow.SaveChangesAsync(ct);
+                }
+            }
+
+            await _notifier.NotifyTaskReroutedAsync(new TaskReroutedEvent(
+                ctx.TaskId, ctx.TaskNo, hoist.ShuttleId, ctx.RerouteCount, Succeeded: true, detail, now.UtcDateTime), ct);
+            return (true, true, updated);
+        }
+
+        // 当前提升机全部外侧等候格均不可用：若提升机无在途指令，尝试重选空闲备用提升机
+        if (ctx.HasInFlightForDevice(hoist.HoistId))
+            return (true, false, hoist);
+
+        if (await TryReselectHoistOnWaitTimeoutAsync(ctx, hoist, shuttleCoord, now, ct)
+            && ctx.CurrentStage is HoistTransferStage reselected)
+        {
+            return (true, true, reselected);
+        }
+
+        return (false, false, hoist);
+    }
+
+    private async Task<bool> TryReselectHoistOnWaitTimeoutAsync(
+        TaskExecutionContext ctx,
+        HoistTransferStage hoist,
+        GridCoord shuttleCoord,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        if (!ctx.ResourceWaitSince.HasValue)
+            return false;
+
+        var (waitTimeoutSeconds, _) = await LoadSimulationThresholdsAsync(ct);
+        if (now - ctx.ResourceWaitSince.Value < TimeSpan.FromSeconds(waitTimeoutSeconds))
+            return false;
 
         var topology = _topology!;
         var blockedCargo = await LoadBlockedCargoCellsAsync(ct);
@@ -1307,13 +1435,13 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             exclude);
 
         if (alt is null)
-            return;
+            return false;
 
         // 仅当备选提升机当前空闲且轿厢可用时才切换，避免在多台都忙的提升机间抖动
         if (!HoistTaskPolicy.CanDispatchLiftMove(
             LiftTaskKind.EmptyMove, alt.HoistId, hoist.ShuttleId, _stateStore, _reservations, out _))
         {
-            return;
+            return false;
         }
 
         _reservations.ReleaseUnusedWindow(hoist.ShuttleId, shuttleCoord);
@@ -1352,6 +1480,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
         await _notifier.NotifyTaskReroutedAsync(new TaskReroutedEvent(
             ctx.TaskId, ctx.TaskNo, hoist.ShuttleId, ctx.RerouteCount, Succeeded: true, detail, now.UtcDateTime), ct);
+        return true;
     }
 
     private static void EnsurePostHoistMoveIfNeeded(

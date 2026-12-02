@@ -327,5 +327,30 @@ public sealed class SpaceReservationAndRoutingTests
         Assert.True(HoistTaskPolicy.CanDispatchLiftMove(LiftTaskKind.CarryShuttle, "LIFT-01", "SHUTTLE-01", store, reservations, out var reasonShuttle));
         Assert.Null(reasonShuttle);
         Assert.False(HoistTaskPolicy.CanDispatchLiftMove(LiftTaskKind.EmptyMove, "LIFT-01", "SHUTTLE-01", store, reservations, out _));
+
+        // 3c. CarryShuttle：提升机同时独立载货（lift.IsLoaded == true）-> 互斥拒绝
+        store.ApplyStatusReport(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 2), IsLoaded: true));
+        Assert.False(HoistTaskPolicy.CanDispatchLiftMove(LiftTaskKind.CarryShuttle, "LIFT-01", "SHUTTLE-01", store, reservations, out var loadedReason));
+        Assert.Equal("HoistLoaded(LIFT-01)", loadedReason);
+    }
+
+    [Fact]
+    public void SpaceReservationManager_ReleaseHoistTargetExit_RetainsCabinAndReleasesTargetAccessAndExitWindow()
+    {
+        var time = new TestTimeProvider();
+        var mgr = new SpaceReservationManager(time);
+        var exitCoord = new GridCoord(2, 2, 1);
+
+        Assert.True(mgr.TryAcquireHoistTransfer("SHUTTLE-01", 10, "LIFT-01", targetLayer: 2, exitCoord, out _));
+        Assert.False(mgr.IsHoistCabinFree("LIFT-01", "SHUTTLE-02"));
+
+        // 井道获取失败时释放目标层井道口与外侧出梯格未用窗口，但保留轿厢锁
+        mgr.ReleaseHoistTargetExit("SHUTTLE-01", "LIFT-01", targetLayer: 2, exitCoord);
+
+        Assert.False(mgr.IsHoistCabinFree("LIFT-01", "SHUTTLE-02"));
+        Assert.True(mgr.IsHoistCabinFree("LIFT-01", "SHUTTLE-01"));
+        // 其他穿梭车可正常使用该外侧出梯格与目标层井道口
+        Assert.True(mgr.TryAcquireMoveWindow("SHUTTLE-02", 20, [new GridCoord(2, 2, 2), exitCoord], 2, out _));
+        Assert.True(mgr.TryAcquireHoistShaft("LIFT-01", 20, targetLayer: 2, allowedShuttleAtTargetAccess: null, out _, allowedShuttleInCabin: "SHUTTLE-01"));
     }
 }

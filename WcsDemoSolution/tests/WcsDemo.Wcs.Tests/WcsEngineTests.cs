@@ -2911,4 +2911,264 @@ public sealed class WcsEngineTests
 
         await engine.StopAsync(CancellationToken.None);
     }
+
+    [Fact]
+    public async Task CrossLayerApproach_SourceWaitingCellPhysicallyBlocked_WaitTimeoutSwitchesToAltWaitingCell()
+    {
+        var dbName = $"wcs-hoist-alt-wait-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedLayoutAsync(sp, twoShuttles: true);
+
+        long taskId;
+        using (var scope = sp.CreateScope())
+        {
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+            var task = new TransferTask("TSK-ALT-WAIT-1", TransferTaskType.LeaveCharger, 90, "R2-C02-L01", "R2-C02-L02", "SHUTTLE-01");
+            task.Start();
+            await tasks.AddAsync(task);
+            await db.SaveChangesAsync();
+            taskId = task.Id;
+        }
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+
+        // SHUTTLE-01 在 (2,2,1)，面向 LIFT-01 的源层外侧等候格 (2,1,1)；
+        // SHUTTLE-02 物理占用 (2,1,1)，而同梯另一外侧等候格 (1,2,1) 空闲可达
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 2, 1), 85));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
+
+        var ctx = new TaskExecutionContext(
+            taskId,
+            "TSK-ALT-WAIT-1",
+            TransferTaskType.LeaveCharger,
+            "SHUTTLE-01",
+            [
+                new HoistTransferStage(
+                    "SHUTTLE-01",
+                    "LIFT-01",
+                    SourceLayer: 1,
+                    TargetLayer: 2,
+                    SourceAccess: new WcsDemo.Wcs.Topology.GridCoord(1, 1, 1),
+                    SourceWaitingCoord: new WcsDemo.Wcs.Topology.GridCoord(1, 2, 1),
+                    TargetAccess: new WcsDemo.Wcs.Topology.GridCoord(2, 1, 1),
+                    TargetExitCoord: new WcsDemo.Wcs.Topology.GridCoord(2, 2, 1),
+                    IsLoaded: false),
+                new ShuttleMoveStage("SHUTTLE-01", new WcsDemo.Wcs.Topology.GridCoord(2, 2, 2), IsLoaded: false),
+            ]);
+        engine.RegisterActiveTaskForTest(ctx);
+        fake.PostWakeup("alt-wait-start");
+
+        // 等待进入资源等待（(2,1,1) 被 SHUTTLE-02 物理占用）
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && notifier.WaitingEvents.Count == 0)
+            await Task.Delay(20);
+        Assert.NotEmpty(notifier.WaitingEvents);
+
+        // 推进 61s 触发超时：应切换至 LIFT-01 同层另一空闲外侧等候格 (1,2,1) 并移动过去
+        time.Advance(TimeSpan.FromSeconds(61));
+        fake.PostWakeup("alt-wait-timeout");
+
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && notifier.ReroutedEvents.Count == 0)
+            await Task.Delay(20);
+        Assert.Contains(notifier.ReroutedEvents, e => e.Succeeded);
+
+        // 驱动穿梭车经 (1,2,1) 进入 LIFT-01 并完成跨层任务
+        var handled = 0;
+        var shuttlePos = new Position(2, 2, 1);
+        var shuttleInHoist = false;
+        string? hoistId = null;
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && notifier.CompletedEvents.All(e => e.TaskId != taskId))
+        {
+            while (handled < fake.SentTasks.Count)
+            {
+                var (devId, corr, cmd, args) = fake.SentTasks[handled++];
+                fake.PushAccepted(devId, corr);
+                var json = System.Text.Json.JsonSerializer.SerializeToElement(args);
+                if (devId == "LIFT-01")
+                {
+                    var layer = json.GetProperty("layer").GetInt32();
+                    fake.PushStatus(new DeviceStatus(devId, DeviceType.Lift, DeviceState.Idle, new Position(1, 1, layer)));
+                    if (shuttleInHoist)
+                    {
+                        shuttlePos = new Position(1, 1, layer);
+                        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, shuttlePos, 84, InHoist: true, HoistId: hoistId));
+                    }
+                }
+                else if (devId == "SHUTTLE-01")
+                {
+                    if (cmd == DeviceCommands.MoveTo)
+                    {
+                        shuttlePos = new Position(json.GetProperty("row").GetInt32(), json.GetProperty("column").GetInt32(), shuttlePos.Layer);
+                    }
+                    else if (cmd == DeviceCommands.EnterHoist)
+                    {
+                        shuttleInHoist = true;
+                        hoistId = json.GetProperty("hoistId").GetString();
+                        shuttlePos = new Position(1, 1, shuttlePos.Layer);
+                    }
+                    else if (cmd == DeviceCommands.ExitHoist)
+                    {
+                        shuttleInHoist = false;
+                        hoistId = null;
+                        shuttlePos = new Position(json.GetProperty("row").GetInt32(), json.GetProperty("column").GetInt32(), shuttlePos.Layer);
+                    }
+                    fake.PushStatus(new DeviceStatus(devId, DeviceType.Shuttle, DeviceState.Idle, shuttlePos, 83, InHoist: shuttleInHoist, HoistId: hoistId));
+                }
+                fake.PushCompleted(devId, corr);
+            }
+            await Task.Delay(20);
+        }
+
+        Assert.Contains(notifier.CompletedEvents, e => e.TaskId == taskId);
+        // 确认仍在原 LIFT-01 完成进梯，且先移动到了同梯备选外侧格 (1,2,1)
+        Assert.Contains(fake.SentTasks, t => t.DeviceId == "SHUTTLE-01" && t.Command == DeviceCommands.MoveTo
+            && System.Text.Json.JsonSerializer.SerializeToElement(t.Args).GetProperty("row").GetInt32() == 1
+            && System.Text.Json.JsonSerializer.SerializeToElement(t.Args).GetProperty("column").GetInt32() == 2);
+        Assert.Contains(fake.SentTasks, t => t.DeviceId == "SHUTTLE-01" && t.Command == DeviceCommands.EnterHoist
+            && System.Text.Json.JsonSerializer.SerializeToElement(t.Args).GetProperty("hoistId").GetString() == "LIFT-01");
+
+        await engine.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task CrossLayerApproach_AllSourceWaitingCellsPhysicallyBlocked_WaitTimeoutReselectsAlternativeHoist()
+    {
+        var dbName = $"wcs-hoist-all-wait-blocked-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedLayoutAsync(sp, twoShuttles: true);
+
+        long taskId;
+        using (var scope = sp.CreateScope())
+        {
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+            var task = new TransferTask("TSK-ALL-WAIT-1", TransferTaskType.LeaveCharger, 90, "R2-C02-L01", "R2-C02-L02", "SHUTTLE-01");
+            task.Start();
+            await tasks.AddAsync(task);
+            await db.SaveChangesAsync();
+            taskId = task.Id;
+        }
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+
+        // LIFT-01 的全部源层外侧等候格 (2,1,1) 与 (1,2,1) 均被他车物理占用；LIFT-02 在 L1 空闲且外侧格可用
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 2, 1), 85));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
+
+        var reservations = sp.GetRequiredService<WcsDemo.Wcs.Routing.SpaceReservationManager>();
+        reservations.RegisterPhysicalCell("SHUTTLE-BLOCKER", new WcsDemo.Wcs.Topology.GridCoord(1, 1, 2));
+
+        var ctx = new TaskExecutionContext(
+            taskId,
+            "TSK-ALL-WAIT-1",
+            TransferTaskType.LeaveCharger,
+            "SHUTTLE-01",
+            [
+                new HoistTransferStage(
+                    "SHUTTLE-01",
+                    "LIFT-01",
+                    SourceLayer: 1,
+                    TargetLayer: 2,
+                    SourceAccess: new WcsDemo.Wcs.Topology.GridCoord(1, 1, 1),
+                    SourceWaitingCoord: new WcsDemo.Wcs.Topology.GridCoord(1, 2, 1),
+                    TargetAccess: new WcsDemo.Wcs.Topology.GridCoord(2, 1, 1),
+                    TargetExitCoord: new WcsDemo.Wcs.Topology.GridCoord(2, 2, 1),
+                    IsLoaded: false),
+                new ShuttleMoveStage("SHUTTLE-01", new WcsDemo.Wcs.Topology.GridCoord(2, 2, 2), IsLoaded: false),
+            ]);
+        engine.RegisterActiveTaskForTest(ctx);
+        fake.PostWakeup("all-wait-start");
+
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && notifier.WaitingEvents.Count == 0)
+            await Task.Delay(20);
+        Assert.NotEmpty(notifier.WaitingEvents);
+
+        // 推进 61s：LIFT-01 全部外侧格均被物理占用，应重选空闲备用提升机 LIFT-02
+        time.Advance(TimeSpan.FromSeconds(61));
+        fake.PostWakeup("all-wait-timeout");
+
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && notifier.ReroutedEvents.Count == 0)
+            await Task.Delay(20);
+        Assert.Contains(notifier.ReroutedEvents, e => e.Succeeded);
+
+        var handled = 0;
+        var shuttlePos = new Position(2, 2, 1);
+        var shuttleInHoist = false;
+        string? hoistId = null;
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && notifier.CompletedEvents.All(e => e.TaskId != taskId))
+        {
+            while (handled < fake.SentTasks.Count)
+            {
+                var (devId, corr, cmd, args) = fake.SentTasks[handled++];
+                fake.PushAccepted(devId, corr);
+                var json = System.Text.Json.JsonSerializer.SerializeToElement(args);
+                if (devId == "LIFT-02")
+                {
+                    var layer = json.GetProperty("layer").GetInt32();
+                    fake.PushStatus(new DeviceStatus(devId, DeviceType.Lift, DeviceState.Idle, new Position(1, 4, layer)));
+                    if (shuttleInHoist)
+                    {
+                        shuttlePos = new Position(1, 4, layer);
+                        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, shuttlePos, 84, InHoist: true, HoistId: hoistId));
+                    }
+                }
+                else if (devId == "SHUTTLE-01")
+                {
+                    if (cmd == DeviceCommands.MoveTo)
+                    {
+                        shuttlePos = new Position(json.GetProperty("row").GetInt32(), json.GetProperty("column").GetInt32(), shuttlePos.Layer);
+                    }
+                    else if (cmd == DeviceCommands.EnterHoist)
+                    {
+                        shuttleInHoist = true;
+                        hoistId = json.GetProperty("hoistId").GetString();
+                        shuttlePos = new Position(1, 4, shuttlePos.Layer);
+                    }
+                    else if (cmd == DeviceCommands.ExitHoist)
+                    {
+                        shuttleInHoist = false;
+                        hoistId = null;
+                        shuttlePos = new Position(json.GetProperty("row").GetInt32(), json.GetProperty("column").GetInt32(), shuttlePos.Layer);
+                    }
+                    fake.PushStatus(new DeviceStatus(devId, DeviceType.Shuttle, DeviceState.Idle, shuttlePos, 83, InHoist: shuttleInHoist, HoistId: hoistId));
+                }
+                fake.PushCompleted(devId, corr);
+            }
+            await Task.Delay(20);
+        }
+
+        Assert.Contains(notifier.CompletedEvents, e => e.TaskId == taskId);
+        Assert.Contains(fake.SentTasks, t => t.DeviceId == "SHUTTLE-01" && t.Command == DeviceCommands.EnterHoist
+            && System.Text.Json.JsonSerializer.SerializeToElement(t.Args).GetProperty("hoistId").GetString() == "LIFT-02");
+
+        await engine.StopAsync(CancellationToken.None);
+    }
 }

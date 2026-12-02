@@ -81,6 +81,12 @@ public static class HoistTaskPolicy
                     return false;
                 }
 
+                if (lift.IsLoaded)
+                {
+                    waitReason = $"HoistLoaded({hoistId})";
+                    return false;
+                }
+
                 var shuttle = stateStore.TryGet(expectedShuttleId);
                 if (shuttle is null
                     || !shuttle.IsConnected

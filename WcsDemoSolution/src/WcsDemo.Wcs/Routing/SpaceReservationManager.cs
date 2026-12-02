@@ -369,6 +369,28 @@ public sealed class SpaceReservationManager
         }
     }
 
+    /// <summary>释放提升机目标层井道口锁与未使用的外侧出梯格窗口（保留轿厢独占锁，避免井道繁忙期间长占目标层资源）。</summary>
+    public void ReleaseHoistTargetExit(string shuttleId, string hoistId, int targetLayer, GridCoord targetExitCoord)
+    {
+        var accessKey = ReservationResourceKey.HoistAccess(hoistId, targetLayer);
+        var cellKey = ReservationResourceKey.Cell(targetExitCoord);
+        lock (_gate)
+        {
+            if (_reservations.TryGetValue(accessKey, out var access)
+                && string.Equals(access.DeviceId, shuttleId, StringComparison.OrdinalIgnoreCase))
+            {
+                _reservations.Remove(accessKey);
+            }
+
+            if (_reservations.TryGetValue(cellKey, out var cell)
+                && cell.Kind == ReservationKind.Window
+                && string.Equals(cell.DeviceId, shuttleId, StringComparison.OrdinalIgnoreCase))
+            {
+                _reservations.Remove(cellKey);
+            }
+        }
+    }
+
     public void ReleaseHoistTransfer(string shuttleId, string hoistId, int targetLayer, GridCoord? keepPhysicalCoord = null)
     {
         var cabinKey = ReservationResourceKey.HoistCabin(hoistId);
