@@ -1,5 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using WcsDemo.Domain.Common;
+using WcsDemo.Domain.Layout;
+using WcsDemo.Domain.Layout.Repositories;
 using WcsDemo.Domain.System;
 using WcsDemo.Domain.System.Repositories;
 using WcsDemo.Domain.Wcs;
@@ -9,6 +11,7 @@ using WcsDemo.Domain.Wms.Repositories;
 using WcsDemo.Wcs.Drivers;
 using WcsDemo.Wcs.Routing;
 using WcsDemo.Wcs.State;
+using WcsDemo.Wcs.Topology;
 
 namespace WcsDemo.Wcs.Engine;
 
@@ -22,6 +25,8 @@ public sealed class WcsControlService(
     ITaskEventRepository taskEvents,
     IMoveOrderRepository moveOrders,
     ILocationRepository locations,
+    ILayoutRepository layouts,
+    IDeviceStateSnapshotRepository snapshots,
     IOperationLogRepository operationLogs,
     ITaskCompletionCallback taskCompletionCallback,
     IWcsMonitorNotifier notifier,
@@ -212,6 +217,175 @@ public sealed class WcsControlService(
 
         return await ConfirmTaskPickupAsync(targetTask.Id, operatorName, cancellationToken);
     }
+
+    public async Task<DeviceViewDto> ResetDeviceAsync(
+        string deviceId,
+        string? operatorName = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+            throw new DomainException("设备编号不能为空");
+
+        var normalized = deviceId.Trim();
+        var handledByEngine = await engineControl.ResetDeviceAsync(normalized, cancellationToken);
+        if (handledByEngine)
+        {
+            await operationLogs.AddAsync(
+                new OperationLog("DeviceControl", $"人工复位设备 {normalized} 至默认状态", operatorName),
+                cancellationToken);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+
+            var current = stateStore.TryGet(normalized)
+                ?? throw new KeyNotFoundException($"设备 {normalized} 不存在");
+            return ToDto(current);
+        }
+
+        // WCS 引擎未启用时的快照回退路径
+        var device = await FindActiveLayoutDeviceAsync(normalized, cancellationToken)
+            ?? throw new KeyNotFoundException($"设备 {normalized} 不存在或尚未加载到当前布局");
+
+        if (device.Kind == DeviceKind.Conveyor)
+        {
+            var waiting = await tasks.ListWaitingPickupAsync(cancellationToken);
+            if (waiting.Any(t => t.Type == TransferTaskType.Outbound
+                && string.Equals(t.TargetCode?.Trim(), device.DeviceId, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException($"出库口 {device.DeviceId} 存在等待人工确认搬离的任务，请先确认搬离后再复位");
+            }
+        }
+
+        IReadOnlyList<DeviceRuntimeState> unboundShuttles = [];
+        switch (device.Kind)
+        {
+            case DeviceKind.Shuttle:
+                reservations.ReleaseAllForDevice(device.DeviceId);
+                reservations.ReleaseChargingStationsForDevice(device.DeviceId);
+                reservations.RegisterPhysicalCell(device.DeviceId, new GridCoord(device.Layer, device.Row, device.Column));
+                break;
+            case DeviceKind.Lift:
+                reservations.ReleaseHoistAll(device.DeviceId);
+                unboundShuttles = stateStore.ClearShuttleHoistBindings(device.DeviceId);
+                break;
+            case DeviceKind.Conveyor:
+                reservations.ReleaseConveyorPort(device.DeviceId);
+                break;
+        }
+
+        var restored = stateStore.ResetDeviceToDefault(device, overrideState: DeviceRunState.Idle);
+        await UpsertSnapshotAsync(restored, cancellationToken);
+        foreach (var unbound in unboundShuttles)
+            await UpsertSnapshotAsync(unbound, cancellationToken);
+
+        await operationLogs.AddAsync(
+            new OperationLog("DeviceControl", $"人工复位设备 {device.DeviceId} 至默认状态", operatorName),
+            cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await notifier.NotifyDeviceStatusChangedAsync(ToStatusEvent(restored), cancellationToken);
+        foreach (var unbound in unboundShuttles)
+            await notifier.NotifyDeviceStatusChangedAsync(ToStatusEvent(unbound), cancellationToken);
+
+        return ToDto(restored);
+    }
+
+    public async Task<DeviceViewDto> UpdateConveyorStateAsync(
+        string deviceId,
+        DeviceRunState state,
+        bool isLoaded,
+        string? operatorName = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+            throw new DomainException("设备编号不能为空");
+        if (state is not (DeviceRunState.Idle or DeviceRunState.Fault))
+            throw new DomainException("输送线手动覆盖仅支持 Idle 或 Fault 状态");
+
+        var normalized = deviceId.Trim();
+        var handledByEngine = await engineControl.UpdateConveyorStateAsync(normalized, state, isLoaded, cancellationToken);
+        if (handledByEngine)
+        {
+            await operationLogs.AddAsync(
+                new OperationLog("DeviceControl", $"人工覆盖输送线 {normalized} 状态（State={state}, IsLoaded={isLoaded}）", operatorName),
+                cancellationToken);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+
+            var current = stateStore.TryGet(normalized)
+                ?? throw new KeyNotFoundException($"设备 {normalized} 不存在");
+            return ToDto(current);
+        }
+
+        // WCS 引擎未启用时的快照回退路径
+        var device = await FindActiveLayoutDeviceAsync(normalized, cancellationToken)
+            ?? throw new KeyNotFoundException($"设备 {normalized} 不存在或尚未加载到当前布局");
+
+        if (device.Kind != DeviceKind.Conveyor)
+            throw new DomainException($"设备 {device.DeviceId} 不是输送线，无法修改输送线状态");
+
+        if (!isLoaded)
+        {
+            var waiting = await tasks.ListWaitingPickupAsync(cancellationToken);
+            if (waiting.Any(t => t.Type == TransferTaskType.Outbound
+                && string.Equals(t.TargetCode?.Trim(), device.DeviceId, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException($"出库口 {device.DeviceId} 存在等待人工确认搬离的任务，不能将载货状态置为空");
+            }
+        }
+
+        var updated = stateStore.ApplyConveyorManualState(device.DeviceId, state, isLoaded, device)!;
+        await UpsertSnapshotAsync(updated, cancellationToken);
+
+        await operationLogs.AddAsync(
+            new OperationLog("DeviceControl", $"人工覆盖输送线 {device.DeviceId} 状态（State={state}, IsLoaded={isLoaded}）", operatorName),
+            cancellationToken);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await notifier.NotifyDeviceStatusChangedAsync(ToStatusEvent(updated), cancellationToken);
+        return ToDto(updated);
+    }
+
+    private async Task<DeviceInstance?> FindActiveLayoutDeviceAsync(string deviceId, CancellationToken ct)
+    {
+        var warehouse = await layouts.GetDefaultWarehouseAsync(ct);
+        if (warehouse is null)
+            return null;
+        var version = await layouts.GetCurrentVersionAsync(warehouse.Id, ct);
+        if (version is null)
+            return null;
+        var devices = await layouts.ListDeviceInstancesAsync(version.Id, ct);
+        return devices.FirstOrDefault(d => string.Equals(d.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private Task UpsertSnapshotAsync(DeviceRuntimeState runtime, CancellationToken ct)
+    {
+        var inHoist = runtime.InHoist && !string.IsNullOrWhiteSpace(runtime.HoistId);
+        var snap = new DeviceStateSnapshot(runtime.DeviceId, runtime.Kind);
+        snap.Update(
+            runtime.State,
+            runtime.BatteryLevel,
+            runtime.Position?.Row,
+            runtime.Position?.Column,
+            runtime.Position?.Layer,
+            runtime.IsLoaded,
+            inHoist,
+            inHoist ? runtime.HoistId : null,
+            runtime.ChargingState,
+            runtime.Kind);
+        return snapshots.UpsertAsync(snap, ct);
+    }
+
+    private static DeviceStatusChangedEvent ToStatusEvent(DeviceRuntimeState s) => new(
+        s.DeviceId,
+        s.Kind,
+        s.State,
+        s.BatteryLevel,
+        s.ChargingState,
+        s.Position?.Row,
+        s.Position?.Column,
+        s.Position?.Layer,
+        s.IsLoaded,
+        s.InHoist,
+        s.HoistId,
+        s.UpdatedAt.UtcDateTime);
 
     private static DeviceViewDto ToDto(DeviceRuntimeState s) => new(
         s.DeviceId,

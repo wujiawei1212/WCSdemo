@@ -16,7 +16,8 @@ public sealed class InboundOutboundServiceTests
     {
         var reachability = new ReachabilityService(ctx.Layouts, ctx.Locations, ctx.Containers);
         var strategy = new DefaultLocationAllocationStrategy(ctx.Locations, ctx.Containers, reachability);
-        var locationService = new LocationService(ctx.Locations, strategy, ctx.OperationLogs, ctx.UnitOfWork);
+        var locationService = new LocationService(
+            ctx.Locations, strategy, ctx.Containers, ctx.Items, ctx.Transactions, ctx.Tasks, ctx.OperationLogs, ctx.UnitOfWork);
         var relocation = new RelocationService(
             ctx.MoveOrders, ctx.Containers, ctx.Locations, ctx.Layouts, ctx.Tasks,
             ctx.TaskEvents, ctx.OperationLogs, reachability, ctx.UnitOfWork);

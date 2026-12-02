@@ -189,9 +189,7 @@ public class ItemLocationInventoryServiceTests
     {
         await using var ctx = new InMemoryWmsTestContext();
         await ctx.SeedStandardLayoutAsync();
-        var reachability = new ReachabilityService(ctx.Layouts, ctx.Locations, ctx.Containers);
-        var strategy = new DefaultLocationAllocationStrategy(ctx.Locations, ctx.Containers, reachability);
-        var service = new LocationService(ctx.Locations, strategy, ctx.OperationLogs, ctx.UnitOfWork);
+        var service = CreateLocationService(ctx);
 
         var loc = await ctx.Locations.GetByCodeAsync("R2-C01-L01");
         var disabled = await service.DisableAsync(loc!.Id, "admin");
@@ -207,9 +205,7 @@ public class ItemLocationInventoryServiceTests
     {
         await using var ctx = new InMemoryWmsTestContext();
         await ctx.SeedStandardLayoutAsync();
-        var reachability = new ReachabilityService(ctx.Layouts, ctx.Locations, ctx.Containers);
-        var strategy = new DefaultLocationAllocationStrategy(ctx.Locations, ctx.Containers, reachability);
-        var service = new LocationService(ctx.Locations, strategy, ctx.OperationLogs, ctx.UnitOfWork);
+        var service = CreateLocationService(ctx);
 
         var locL1 = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
         await service.DisableAsync(locL1.Id, "admin");
@@ -318,5 +314,202 @@ public class ItemLocationInventoryServiceTests
         await Assert.ThrowsAsync<DomainException>(() => service.ListTransactionsAsync(take: 0));
         await Assert.ThrowsAsync<DomainException>(() => service.ListTransactionsAsync(take: -1));
         await Assert.ThrowsAsync<DomainException>(() => service.ListTransactionsAsync(take: 501));
+    }
+
+    private static LocationService CreateLocationService(InMemoryWmsTestContext ctx)
+    {
+        var reachability = new ReachabilityService(ctx.Layouts, ctx.Locations, ctx.Containers);
+        var strategy = new DefaultLocationAllocationStrategy(ctx.Locations, ctx.Containers, reachability);
+        return new LocationService(
+            ctx.Locations,
+            strategy,
+            ctx.Containers,
+            ctx.Items,
+            ctx.Transactions,
+            ctx.Tasks,
+            ctx.OperationLogs,
+            ctx.UnitOfWork);
+    }
+
+    [Fact]
+    public async Task UpdateManuallyAsync_FreeToOccupied_CreatesContainerAndLogsAuditAndTransaction()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await ctx.SeedStandardLayoutAsync();
+        var item = new Item("SKU-MAN-1", "手动入库物料");
+        await ctx.Items.AddAsync(item);
+        await ctx.Db.SaveChangesAsync();
+
+        var service = CreateLocationService(ctx);
+        var loc = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+
+        var updated = await service.UpdateManuallyAsync(
+            loc.Id,
+            new UpdateLocationManualRequest(
+                LocationStatus.Occupied,
+                HasContainer: true,
+                ContainerBarcode: "PAL-MAN-01",
+                ItemId: item.Id,
+                Quantity: 12,
+                Remark: "人工盘点补录"),
+            "op1");
+
+        Assert.Equal(LocationStatus.Occupied, updated.Status);
+
+        var container = await ctx.Containers.GetByLocationAsync(loc.Id);
+        Assert.NotNull(container);
+        Assert.Equal("PAL-MAN-01", container!.Barcode);
+        Assert.Equal(item.Id, container.ItemId);
+        Assert.Equal(12, container.Quantity);
+        Assert.Equal(ContainerStatus.InStock, container.Status);
+
+        var txs = await ctx.Transactions.ListByContainerAsync(container.Id);
+        Assert.Single(txs);
+        Assert.Equal(InventoryTransactionType.ManualAdjust, txs[0].Type);
+        Assert.Equal(12, txs[0].Quantity);
+        Assert.Null(txs[0].FromLocationId);
+        Assert.Equal(loc.Id, txs[0].ToLocationId);
+
+        var logs = await ctx.OperationLogs.ListRecentAsync(10);
+        Assert.Contains(logs, l => l.Category == "Location" && l.UserName == "op1");
+    }
+
+    [Fact]
+    public async Task UpdateManuallyAsync_OccupiedToFree_ClearsContainerAndUpdatesStatus()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await ctx.SeedStandardLayoutAsync();
+        var item = new Item("SKU-MAN-2", "清空物料");
+        await ctx.Items.AddAsync(item);
+        await ctx.Db.SaveChangesAsync();
+
+        var loc = (await ctx.Locations.GetByCodeAsync("R2-C02-L01"))!;
+        loc.Occupy();
+        var container = new Container("PAL-CLR-01", item.Id, 8, loc.Id);
+        await ctx.Containers.AddAsync(container);
+        await ctx.Db.SaveChangesAsync();
+
+        var service = CreateLocationService(ctx);
+
+        // 空闲态不允许携带在库容器
+        await Assert.ThrowsAsync<DomainException>(() => service.UpdateManuallyAsync(
+            loc.Id,
+            new UpdateLocationManualRequest(LocationStatus.Free, HasContainer: true, "PAL-CLR-01", item.Id, 8, null),
+            "op1"));
+
+        var updated = await service.UpdateManuallyAsync(
+            loc.Id,
+            new UpdateLocationManualRequest(LocationStatus.Free, HasContainer: false, null, null, null, "人工清零"),
+            "op1");
+
+        Assert.Equal(LocationStatus.Free, updated.Status);
+        var cleared = await ctx.Containers.GetByIdAsync(container.Id);
+        Assert.NotNull(cleared);
+        Assert.Equal(ContainerStatus.Outbound, cleared!.Status);
+        Assert.Null(cleared.LocationId);
+
+        var txs = await ctx.Transactions.ListByContainerAsync(container.Id);
+        Assert.Single(txs);
+        Assert.Equal(InventoryTransactionType.ManualAdjust, txs[0].Type);
+        Assert.Equal(8, txs[0].Quantity);
+        Assert.Equal(loc.Id, txs[0].FromLocationId);
+        Assert.Null(txs[0].ToLocationId);
+    }
+
+    [Fact]
+    public async Task UpdateManuallyAsync_OccupiedEditContainerInfo_UpdatesBarcodeItemAndQuantity()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await ctx.SeedStandardLayoutAsync();
+        var item1 = new Item("SKU-EDIT-1", "物料1");
+        var item2 = new Item("SKU-EDIT-2", "物料2");
+        await ctx.Items.AddAsync(item1);
+        await ctx.Items.AddAsync(item2);
+        await ctx.Db.SaveChangesAsync();
+
+        var loc1 = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+        var loc2 = (await ctx.Locations.GetByCodeAsync("R2-C02-L01"))!;
+        loc1.Occupy();
+        loc2.Occupy();
+        var c1 = new Container("PAL-EDIT-1", item1.Id, 10, loc1.Id);
+        var c2 = new Container("PAL-OTHER", item1.Id, 5, loc2.Id);
+        await ctx.Containers.AddAsync(c1);
+        await ctx.Containers.AddAsync(c2);
+        await ctx.Db.SaveChangesAsync();
+
+        var service = CreateLocationService(ctx);
+
+        // 与其他容器条码冲突抛 DomainException
+        await Assert.ThrowsAsync<DomainException>(() => service.UpdateManuallyAsync(
+            loc1.Id,
+            new UpdateLocationManualRequest(LocationStatus.Occupied, true, "PAL-OTHER", item2.Id, 20, null),
+            "op1"));
+
+        var updated = await service.UpdateManuallyAsync(
+            loc1.Id,
+            new UpdateLocationManualRequest(LocationStatus.Occupied, true, "PAL-EDIT-NEW", item2.Id, 25, "修正账实"),
+            "op1");
+
+        Assert.Equal(LocationStatus.Occupied, updated.Status);
+        var edited = await ctx.Containers.GetByIdAsync(c1.Id);
+        Assert.Equal("PAL-EDIT-NEW", edited!.Barcode);
+        Assert.Equal(item2.Id, edited.ItemId);
+        Assert.Equal(25, edited.Quantity);
+
+        var txs = await ctx.Transactions.ListByContainerAsync(c1.Id);
+        Assert.NotEmpty(txs);
+        Assert.All(txs, t => Assert.Equal(InventoryTransactionType.ManualAdjust, t.Type));
+    }
+
+    [Fact]
+    public async Task UpdateManuallyAsync_RejectsWhenActiveTaskOrStagedContainerReferencesLocation()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await ctx.SeedStandardLayoutAsync();
+        var item = new Item("SKU-GUARD", "防护物料");
+        await ctx.Items.AddAsync(item);
+        await ctx.Db.SaveChangesAsync();
+
+        var loc1 = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+        var loc2 = (await ctx.Locations.GetByCodeAsync("R2-C02-L01"))!;
+        var loc3 = (await ctx.Locations.GetByCodeAsync("R2-C03-L01"))!;
+
+        // 1. 存在 Queued / Executing / WaitingPickup 任务引用时抛 InvalidOperationException (409)
+        var activeTask = new WcsDemo.Domain.Wcs.TransferTask(
+            "TSK-ACT-1", WcsDemo.Domain.Wcs.TransferTaskType.Inbound, 50, "CONVEYOR-01", loc1.Code, "IN-ACT");
+        await ctx.Tasks.AddAsync(activeTask);
+        await ctx.Db.SaveChangesAsync();
+
+        var service = CreateLocationService(ctx);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.UpdateManuallyAsync(
+            loc1.Id,
+            new UpdateLocationManualRequest(LocationStatus.Occupied, true, "PAL-G1", item.Id, 5, null),
+            "op1"));
+
+        // 2. 存在 Staged 容器引用 OriginalLocationId 时抛 InvalidOperationException (409)
+        loc2.Occupy();
+        var stagedContainer = new Container("PAL-STAGED", item.Id, 5, loc2.Id);
+        stagedContainer.StageTo(bufferPositionId: 1, originalLocationId: loc2.Id, parentTaskId: 100);
+        await ctx.Containers.AddAsync(stagedContainer);
+        await ctx.Db.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.UpdateManuallyAsync(
+            loc2.Id,
+            new UpdateLocationManualRequest(LocationStatus.Free, false, null, null, null, null),
+            "op1"));
+
+        // 3. 任务为 Failed / Completed 时允许人工恢复修改
+        var failedTask = new WcsDemo.Domain.Wcs.TransferTask(
+            "TSK-FAIL-1", WcsDemo.Domain.Wcs.TransferTaskType.Inbound, 50, "CONVEYOR-01", loc3.Code, "IN-FAIL");
+        failedTask.Start();
+        failedTask.Fail("DEVICE_RESET");
+        await ctx.Tasks.AddAsync(failedTask);
+        await ctx.Db.SaveChangesAsync();
+
+        var recovered = await service.UpdateManuallyAsync(
+            loc3.Id,
+            new UpdateLocationManualRequest(LocationStatus.Occupied, true, "PAL-REC-1", item.Id, 9, "失败任务人工恢复"),
+            "admin");
+        Assert.Equal(LocationStatus.Occupied, recovered.Status);
     }
 }

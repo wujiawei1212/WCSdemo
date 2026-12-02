@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using WcsDemo.Contracts.Devices;
 using WcsDemo.Contracts.Protocol;
 using WcsDemo.Contracts.Protocol.Messages;
 
@@ -109,6 +110,40 @@ public sealed class DeviceClientManager : IDeviceClientManager
             deviceId,
             new StatusQueryPayload(),
             correlationId);
+
+        return Task.FromResult(conn.TryEnqueue(envelope));
+    }
+
+    public Task<bool> SendResetDeviceAsync(
+        string deviceId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_connections.TryGetValue(deviceId, out var conn))
+            return Task.FromResult(false);
+
+        var envelope = Envelope.Create(
+            MessageType.ResetDevice,
+            deviceId,
+            new ResetDevicePayload(),
+            $"reset-{Guid.NewGuid():N}");
+
+        return Task.FromResult(conn.TryEnqueue(envelope));
+    }
+
+    public Task<bool> SendSetConveyorStateAsync(
+        string deviceId,
+        DeviceState state,
+        bool isLoaded,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_connections.TryGetValue(deviceId, out var conn))
+            return Task.FromResult(false);
+
+        var envelope = Envelope.Create(
+            MessageType.SetConveyorState,
+            deviceId,
+            new SetConveyorStatePayload(state, isLoaded),
+            $"conv-{Guid.NewGuid():N}");
 
         return Task.FromResult(conn.TryEnqueue(envelope));
     }

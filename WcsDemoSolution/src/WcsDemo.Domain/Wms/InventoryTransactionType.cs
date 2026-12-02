@@ -8,4 +8,5 @@ public enum InventoryTransactionType
     Move,
     Clearance,
     Restore,
+    ManualAdjust,
 }

@@ -85,6 +85,9 @@ public sealed class Location : Entity
         Status = LocationStatus.Free;
     }
 
+    /// <summary>人工介入恢复：强制设置库位状态（由应用服务保证与容器及活跃任务的一致性）。</summary>
+    public void SetStatusManually(LocationStatus status) => Status = status;
+
     private void Require(LocationStatus expected, string action)
     {
         if (Status != expected)

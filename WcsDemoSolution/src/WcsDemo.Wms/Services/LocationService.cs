@@ -1,13 +1,24 @@
 using WcsDemo.Domain.Common;
 using WcsDemo.Domain.System;
 using WcsDemo.Domain.System.Repositories;
+using WcsDemo.Domain.Wcs;
+using WcsDemo.Domain.Wcs.Repositories;
 using WcsDemo.Domain.Wms;
 using WcsDemo.Domain.Wms.Repositories;
 using WcsDemo.Wms.Grid;
 
 namespace WcsDemo.Wms.Services;
 
-/// <summary>库位查询、启禁用与入库分配服务。</summary>
+/// <summary>人工介入修改库位状态与容器信息的请求 DTO。</summary>
+public sealed record UpdateLocationManualRequest(
+    LocationStatus Status,
+    bool HasContainer,
+    string? ContainerBarcode,
+    long? ItemId,
+    int? Quantity,
+    string? Remark);
+
+/// <summary>库位查询、启禁用、人工恢复编辑与入库分配服务。</summary>
 public interface ILocationService
 {
     Task<IReadOnlyList<Location>> ListAsync(
@@ -27,6 +38,12 @@ public interface ILocationService
         string? operatorName = null,
         CancellationToken ct = default);
 
+    Task<Location> UpdateManuallyAsync(
+        long id,
+        UpdateLocationManualRequest request,
+        string? operatorName = null,
+        CancellationToken ct = default);
+
     Task<Location?> AllocateForInboundAsync(
         long itemId,
         IReadOnlySet<long>? excludedLocationIds = null,
@@ -37,6 +54,10 @@ public interface ILocationService
 public sealed class LocationService(
     ILocationRepository locations,
     ILocationAllocationStrategy allocationStrategy,
+    IContainerRepository containers,
+    IItemRepository items,
+    IInventoryTransactionRepository transactions,
+    ITransferTaskRepository tasks,
     IOperationLogRepository operationLogs,
     IUnitOfWork unitOfWork) : ILocationService
 {
@@ -88,6 +109,199 @@ public sealed class LocationService(
             ct);
         await unitOfWork.SaveChangesAsync(ct);
         return location;
+    }
+
+    public async Task<Location> UpdateManuallyAsync(
+        long id,
+        UpdateLocationManualRequest request,
+        string? operatorName = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        Location? result = null;
+        await unitOfWork.ExecuteInTransactionAsync(async innerCt =>
+        {
+            var location = await locations.GetByIdAsync(id, innerCt)
+                ?? throw new KeyNotFoundException($"库位 {id} 不存在");
+
+            // 1. 活跃任务与清障暂存防护：存在 Queued/Executing/WaitingPickup 任务或 Staged 容器引用该库位时拒绝
+            var queuedTasks = await tasks.ListQueuedAsync(innerCt);
+            var executingTasks = await tasks.ListAllAsync(TransferTaskStatus.Executing, null, 500, innerCt);
+            var waitingPickupTasks = await tasks.ListWaitingPickupAsync(innerCt);
+            var hasActiveTask = queuedTasks
+                .Concat(executingTasks)
+                .Concat(waitingPickupTasks)
+                .Any(t => string.Equals(t.SourceCode, location.Code, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(t.TargetCode, location.Code, StringComparison.OrdinalIgnoreCase));
+
+            var allContainers = await containers.ListAllAsync(innerCt);
+            var hasStagedRef = allContainers.Any(c =>
+                c.Status == ContainerStatus.Staged && c.OriginalLocationId == location.Id);
+
+            if (hasActiveTask || hasStagedRef)
+                throw new InvalidOperationException("该库位存在进行中任务或暂存关联，请先处理对应任务后再手动修改");
+
+            var existing = await containers.GetByLocationAsync(location.Id, innerCt);
+            var rawOrderNo = string.IsNullOrWhiteSpace(request.Remark)
+                ? $"MANUAL-{location.Code}"
+                : request.Remark.Trim();
+            var orderNo = rawOrderNo.Length > 64 ? rawOrderNo[..64] : rawOrderNo;
+
+            // 2. 状态与容器一致性校验与更新
+            if (request.Status is LocationStatus.Free or LocationStatus.Disabled or LocationStatus.Locked)
+            {
+                if (request.HasContainer)
+                    throw new DomainException("空闲/锁定/禁用库位不能绑定在库容器");
+
+                if (existing is not null)
+                {
+                    var oldItemId = existing.ItemId;
+                    var oldQty = existing.Quantity;
+                    existing.ClearFromLocationManually();
+                    await transactions.AddAsync(
+                        new InventoryTransaction(
+                            InventoryTransactionType.ManualAdjust,
+                            oldItemId,
+                            oldQty,
+                            existing.Id,
+                            fromLocationId: location.Id,
+                            toLocationId: null,
+                            orderNo: orderNo),
+                        innerCt);
+                }
+            }
+            else if (request.Status is LocationStatus.Occupied or LocationStatus.Reserved)
+            {
+                if (!request.HasContainer)
+                    throw new DomainException("占用/预留库位必须绑定在库容器");
+                if (string.IsNullOrWhiteSpace(request.ContainerBarcode))
+                    throw new DomainException("容器条码不能为空");
+                var barcode = request.ContainerBarcode.Trim();
+                if (barcode.Length > 64)
+                    throw new DomainException("容器条码长度不能超过 64");
+                if (request.ItemId is null or < 1)
+                    throw new DomainException("必须指定有效的物料");
+                if (request.Quantity is null or <= 0)
+                    throw new DomainException("容器数量必须大于 0");
+
+                var item = await items.GetByIdAsync(request.ItemId.Value, innerCt)
+                    ?? throw new DomainException($"物料 {request.ItemId.Value} 不存在");
+
+                var sameBarcode = await containers.GetByBarcodeAsync(barcode, innerCt);
+                if (sameBarcode is not null && (existing is null || sameBarcode.Id != existing.Id))
+                    throw new DomainException($"容器条码 {barcode} 已被其他容器占用");
+
+                if (existing is not null)
+                {
+                    var oldItemId = existing.ItemId;
+                    var oldQty = existing.Quantity;
+                    var oldBarcode = existing.Barcode;
+                    existing.UpdateInfoManually(barcode, item.Id, request.Quantity.Value);
+
+                    if (oldItemId != item.Id)
+                    {
+                        await transactions.AddAsync(
+                            new InventoryTransaction(
+                                InventoryTransactionType.ManualAdjust,
+                                oldItemId,
+                                oldQty,
+                                existing.Id,
+                                fromLocationId: location.Id,
+                                toLocationId: null,
+                                orderNo: orderNo),
+                            innerCt);
+                        await transactions.AddAsync(
+                            new InventoryTransaction(
+                                InventoryTransactionType.ManualAdjust,
+                                item.Id,
+                                request.Quantity.Value,
+                                existing.Id,
+                                fromLocationId: null,
+                                toLocationId: location.Id,
+                                orderNo: orderNo),
+                            innerCt);
+                    }
+                    else if (request.Quantity.Value > oldQty)
+                    {
+                        await transactions.AddAsync(
+                            new InventoryTransaction(
+                                InventoryTransactionType.ManualAdjust,
+                                item.Id,
+                                request.Quantity.Value - oldQty,
+                                existing.Id,
+                                fromLocationId: null,
+                                toLocationId: location.Id,
+                                orderNo: orderNo),
+                            innerCt);
+                    }
+                    else if (request.Quantity.Value < oldQty)
+                    {
+                        await transactions.AddAsync(
+                            new InventoryTransaction(
+                                InventoryTransactionType.ManualAdjust,
+                                item.Id,
+                                oldQty - request.Quantity.Value,
+                                existing.Id,
+                                fromLocationId: location.Id,
+                                toLocationId: null,
+                                orderNo: orderNo),
+                            innerCt);
+                    }
+                    else if (!string.Equals(oldBarcode, barcode, StringComparison.Ordinal))
+                    {
+                        await transactions.AddAsync(
+                            new InventoryTransaction(
+                                InventoryTransactionType.ManualAdjust,
+                                item.Id,
+                                request.Quantity.Value,
+                                existing.Id,
+                                fromLocationId: location.Id,
+                                toLocationId: location.Id,
+                                orderNo: orderNo),
+                            innerCt);
+                    }
+                }
+                else
+                {
+                    var created = new Container(barcode, item.Id, request.Quantity.Value, location.Id);
+                    await containers.AddAsync(created, innerCt);
+                    await unitOfWork.SaveChangesAsync(innerCt);
+                    await transactions.AddAsync(
+                        new InventoryTransaction(
+                            InventoryTransactionType.ManualAdjust,
+                            item.Id,
+                            request.Quantity.Value,
+                            created.Id,
+                            fromLocationId: null,
+                            toLocationId: location.Id,
+                            orderNo: orderNo),
+                        innerCt);
+                }
+            }
+            else
+            {
+                throw new DomainException($"不支持的库位状态：{request.Status}");
+            }
+
+            var oldStatus = location.Status;
+            location.SetStatusManually(request.Status);
+
+            var remarkPart = string.IsNullOrWhiteSpace(request.Remark)
+                ? string.Empty
+                : $"，备注：{request.Remark.Trim()}";
+            await operationLogs.AddAsync(
+                new OperationLog(
+                    "Location",
+                    $"人工修改库位 {location.Code}（状态：{oldStatus} -> {request.Status}，有货：{request.HasContainer}{remarkPart}）",
+                    operatorName),
+                innerCt);
+
+            await unitOfWork.SaveChangesAsync(innerCt);
+            result = location;
+        }, ct);
+
+        return result!;
     }
 
     public Task<Location?> AllocateForInboundAsync(

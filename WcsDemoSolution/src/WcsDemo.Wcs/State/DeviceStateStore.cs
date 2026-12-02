@@ -132,6 +132,109 @@ public sealed class DeviceStateStore
         }
     }
 
+    /// <summary>人工复位单台设备为当前布局默认状态并标记脏快照。</summary>
+    public DeviceRuntimeState ResetDeviceToDefault(DeviceInstance device, DeviceRunState? overrideState = null)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        var now = _timeProvider.GetUtcNow();
+
+        lock (_gate)
+        {
+            if (!_states.TryGetValue(device.DeviceId, out var entry))
+            {
+                entry = new MutableDeviceState
+                {
+                    DeviceId = device.DeviceId,
+                    Kind = device.Kind,
+                    Port = device.Port,
+                    IsConnected = false,
+                };
+                _states[device.DeviceId] = entry;
+            }
+
+            entry.Kind = device.Kind;
+            entry.Port = device.Port;
+            entry.HasEverReported = true;
+            if (entry.IsConnected)
+                entry.HasReported = true;
+            entry.State = overrideState ?? (entry.IsConnected ? DeviceRunState.Idle : DeviceRunState.Offline);
+            entry.BatteryLevel = device.InitialBattery;
+            entry.ChargingState = DeviceChargingState.NotCharging;
+            entry.Position = new GridCoord(device.Layer, device.Row, device.Column);
+            entry.IsLoaded = false;
+            entry.InHoist = false;
+            entry.HoistId = null;
+            entry.UpdatedAt = now;
+            entry.IsDirty = true;
+            return entry.ToSnapshot();
+        }
+    }
+
+    /// <summary>提升机复位时清理所有绑定在该轿厢内的穿梭车 InHoist 状态。</summary>
+    public IReadOnlyList<DeviceRuntimeState> ClearShuttleHoistBindings(string hoistId)
+    {
+        if (string.IsNullOrWhiteSpace(hoistId))
+            return [];
+
+        var now = _timeProvider.GetUtcNow();
+        lock (_gate)
+        {
+            var affected = new List<DeviceRuntimeState>();
+            foreach (var entry in _states.Values)
+            {
+                if (entry.Kind == DeviceKind.Shuttle
+                    && entry.InHoist
+                    && string.Equals(entry.HoistId, hoistId, StringComparison.OrdinalIgnoreCase))
+                {
+                    entry.InHoist = false;
+                    entry.HoistId = null;
+                    entry.HasEverReported = true;
+                    entry.UpdatedAt = now;
+                    entry.IsDirty = true;
+                    affected.Add(entry.ToSnapshot());
+                }
+            }
+            return affected;
+        }
+    }
+
+    /// <summary>人工覆盖输送线运行状态与载货标志并标记脏快照。</summary>
+    public DeviceRuntimeState? ApplyConveyorManualState(
+        string deviceId,
+        DeviceRunState state,
+        bool isLoaded,
+        DeviceInstance? fallbackDefinition = null)
+    {
+        var now = _timeProvider.GetUtcNow();
+        lock (_gate)
+        {
+            if (!_states.TryGetValue(deviceId, out var entry))
+            {
+                if (fallbackDefinition is null)
+                    return null;
+
+                entry = new MutableDeviceState
+                {
+                    DeviceId = fallbackDefinition.DeviceId,
+                    Kind = fallbackDefinition.Kind,
+                    Port = fallbackDefinition.Port,
+                    IsConnected = false,
+                    Position = new GridCoord(fallbackDefinition.Layer, fallbackDefinition.Row, fallbackDefinition.Column),
+                };
+                _states[fallbackDefinition.DeviceId] = entry;
+            }
+
+            entry.State = state;
+            entry.IsLoaded = isLoaded;
+            entry.HasEverReported = true;
+            if (entry.IsConnected)
+                entry.HasReported = true;
+            entry.UpdatedAt = now;
+            entry.IsDirty = true;
+            return entry.ToSnapshot();
+        }
+    }
+
     public DeviceRuntimeState? TryGet(string deviceId)
     {
         lock (_gate)

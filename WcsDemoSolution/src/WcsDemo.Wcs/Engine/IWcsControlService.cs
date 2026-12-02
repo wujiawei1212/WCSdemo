@@ -60,4 +60,18 @@ public interface IWcsControlService
         string deviceId,
         string? operatorName = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>人工介入：将单台设备恢复至当前布局默认状态（清任务、清预约、发复位、刷库并广播）。</summary>
+    Task<DeviceViewDto> ResetDeviceAsync(
+        string deviceId,
+        string? operatorName = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>人工介入：覆盖输送线站台的运行状态（Idle/Fault）与载货标志。</summary>
+    Task<DeviceViewDto> UpdateConveyorStateAsync(
+        string deviceId,
+        DeviceRunState state,
+        bool isLoaded,
+        string? operatorName = null,
+        CancellationToken cancellationToken = default);
 }

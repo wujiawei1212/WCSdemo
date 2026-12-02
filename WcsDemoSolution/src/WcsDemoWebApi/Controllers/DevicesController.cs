@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using WcsDemo.Domain.Wcs;
 using WcsDemo.Wcs.Engine;
 using WcsDemoWebApi.Auth;
 using WcsDemoWebApi.Common;
@@ -12,6 +13,8 @@ namespace WcsDemoWebApi.Controllers;
 [Authorize(Policy = AuthPolicies.ViewerOrAbove)]
 public sealed class DevicesController(IWcsControlService wcsControl) : ControllerBase
 {
+    /// <summary>人工覆盖输送线站台状态请求 DTO。</summary>
+    public sealed record UpdateConveyorStateRequest(DeviceRunState State, bool IsLoaded);
     /// <summary>查询全部设备实时状态。</summary>
     [HttpGet]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<DeviceViewDto>>>> List(
@@ -72,5 +75,33 @@ public sealed class DevicesController(IWcsControlService wcsControl) : Controlle
         return Ok(ApiResponse<TasksController.TransferTaskResponse>.Ok(
             TasksController.ToTaskResponse(task),
             $"已确认出库口 {deviceId} 货物搬离，任务 {task.TaskNo} 已完成"));
+    }
+
+    /// <summary>人工恢复单台设备为当前布局默认状态（操作员及以上）。</summary>
+    [HttpPost("{deviceId}/reset")]
+    [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
+    public async Task<ActionResult<ApiResponse<DeviceViewDto>>> ResetDevice(
+        string deviceId,
+        CancellationToken cancellationToken)
+    {
+        var device = await wcsControl.ResetDeviceAsync(deviceId, User.Identity?.Name, cancellationToken);
+        return Ok(ApiResponse<DeviceViewDto>.Ok(device, $"设备 {device.DeviceId} 已恢复默认状态"));
+    }
+
+    /// <summary>人工修改输送线站台状态与载货标志（操作员及以上）。</summary>
+    [HttpPut("{deviceId}/conveyor-state")]
+    [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
+    public async Task<ActionResult<ApiResponse<DeviceViewDto>>> UpdateConveyorState(
+        string deviceId,
+        [FromBody] UpdateConveyorStateRequest request,
+        CancellationToken cancellationToken)
+    {
+        var device = await wcsControl.UpdateConveyorStateAsync(
+            deviceId,
+            request.State,
+            request.IsLoaded,
+            User.Identity?.Name,
+            cancellationToken);
+        return Ok(ApiResponse<DeviceViewDto>.Ok(device, $"输送线 {device.DeviceId} 状态已更新"));
     }
 }

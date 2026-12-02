@@ -351,6 +351,8 @@ public sealed class WcsAndSignalRApiTests
         public void NotifyWakeup(string reason) { }
         public Task RequestLayoutReloadAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<bool> ConfirmConveyorPickupAsync(long taskId, string? operatorName = null, CancellationToken cancellationToken = default) => Task.FromResult(false);
+        public Task<bool> ResetDeviceAsync(string deviceId, CancellationToken cancellationToken = default) => Task.FromResult(false);
+        public Task<bool> UpdateConveyorStateAsync(string deviceId, DeviceRunState state, bool isLoaded, CancellationToken cancellationToken = default) => Task.FromResult(false);
         public WcsHealthSnapshot GetHealthSnapshot() => snapshot;
     }
 
@@ -485,5 +487,120 @@ public sealed class WcsAndSignalRApiTests
             .CheckHealthAsync(context);
         Assert.Equal(HealthStatus.Healthy, allConnected.Status);
         Assert.Equal(2, allConnected.Data["layoutVersionNumber"]);
+    }
+
+    [Fact]
+    public async Task ManualRecoveryEndpoints_EnforceOperatorOrAboveRbacAndWriteAuditLogs()
+    {
+        using var factory = new WcsWebApiFactory(enableWcsEngine: false);
+        var viewerName = $"vw_{Guid.NewGuid():N}"[..16];
+        var opName = $"op_{Guid.NewGuid():N}"[..16];
+        await factory.SeedUserAsync(viewerName, "View@123", AppRoles.Viewer);
+        await factory.SeedUserAsync(opName, "Oper@123", AppRoles.Operator);
+
+        using var anonClient = factory.CreateClient();
+        using var adminClient = await factory.CreateAuthenticatedClientAsync("admin", "Admin@123");
+        using var viewerClient = await factory.CreateAuthenticatedClientAsync(viewerName, "View@123");
+        using var opClient = await factory.CreateAuthenticatedClientAsync(opName, "Oper@123");
+
+        // 1. 发布有效布局并准备物料和库位
+        var publishResp = await adminClient.PostAsJsonAsync("/api/v1/layouts/publish", CreateValidDraft(), WcsWebApiFactory.JsonOptions);
+        publishResp.EnsureSuccessStatusCode();
+
+        long itemId;
+        long locId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var locations = scope.ServiceProvider.GetRequiredService<WcsDemo.Domain.Wms.Repositories.ILocationRepository>();
+            var item = await items.CreateAsync("SKU-REC-API", "恢复接口物料", "箱");
+            itemId = item.Id;
+            locId = (await locations.GetByCodeAsync("R2-C01-L01"))!.Id;
+        }
+
+        var conveyorPayload = new { state = "Fault", isLoaded = true };
+        var locationOccupyPayload = new
+        {
+            status = "Occupied",
+            hasContainer = true,
+            containerBarcode = "PAL-API-REC-1",
+            itemId,
+            quantity = 6,
+            remark = "API恢复补录"
+        };
+        var locationFreePayload = new
+        {
+            status = "Free",
+            hasContainer = false,
+            containerBarcode = (string?)null,
+            itemId = (long?)null,
+            quantity = (int?)null,
+            remark = "API恢复清空"
+        };
+
+        // 2. 未登录访问三个写接口均返回 401 Unauthorized
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await anonClient.PostAsync("/api/v1/devices/SHUTTLE-01/reset", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await anonClient.PutAsJsonAsync("/api/v1/devices/CONVEYOR-01/conveyor-state", conveyorPayload, WcsWebApiFactory.JsonOptions)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await anonClient.PutAsJsonAsync($"/api/v1/locations/{locId}", locationOccupyPayload, WcsWebApiFactory.JsonOptions)).StatusCode);
+
+        // 3. Viewer 访问三个写接口全部返回 403 Forbidden
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await viewerClient.PostAsync("/api/v1/devices/SHUTTLE-01/reset", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await viewerClient.PutAsJsonAsync("/api/v1/devices/CONVEYOR-01/conveyor-state", conveyorPayload, WcsWebApiFactory.JsonOptions)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await viewerClient.PutAsJsonAsync($"/api/v1/locations/{locId}", locationOccupyPayload, WcsWebApiFactory.JsonOptions)).StatusCode);
+
+        // 4. Operator 调用三个写接口均返回 200 OK
+        var opReset = await opClient.PostAsync("/api/v1/devices/SHUTTLE-01/reset", null);
+        Assert.Equal(HttpStatusCode.OK, opReset.StatusCode);
+
+        var opConv = await opClient.PutAsJsonAsync("/api/v1/devices/CONVEYOR-01/conveyor-state", conveyorPayload, WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, opConv.StatusCode);
+        using (var convDoc = await JsonDocument.ParseAsync(await opConv.Content.ReadAsStreamAsync()))
+        {
+            var data = convDoc.RootElement.GetProperty("data");
+            Assert.Equal("Fault", data.GetProperty("state").GetString());
+            Assert.True(data.GetProperty("isLoaded").GetBoolean());
+        }
+
+        var opLoc = await opClient.PutAsJsonAsync($"/api/v1/locations/{locId}", locationOccupyPayload, WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, opLoc.StatusCode);
+        using (var locDoc = await JsonDocument.ParseAsync(await opLoc.Content.ReadAsStreamAsync()))
+        {
+            Assert.Equal("Occupied", locDoc.RootElement.GetProperty("data").GetProperty("status").GetString());
+        }
+
+        // 5. Admin 调用三个写接口均返回 200 OK
+        var adminReset = await adminClient.PostAsync("/api/v1/devices/CONVEYOR-01/reset", null);
+        Assert.Equal(HttpStatusCode.OK, adminReset.StatusCode);
+
+        var adminConv = await adminClient.PutAsJsonAsync(
+            "/api/v1/devices/CONVEYOR-01/conveyor-state",
+            new { state = "Idle", isLoaded = false },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, adminConv.StatusCode);
+
+        var adminLoc = await adminClient.PutAsJsonAsync($"/api/v1/locations/{locId}", locationFreePayload, WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, adminLoc.StatusCode);
+        using (var locFreeDoc = await JsonDocument.ParseAsync(await adminLoc.Content.ReadAsStreamAsync()))
+        {
+            Assert.Equal("Free", locFreeDoc.RootElement.GetProperty("data").GetProperty("status").GetString());
+        }
+
+        // 6. 验证 OperationLogs 审计记录均已落库
+        using (var verifyScope = factory.Services.CreateScope())
+        {
+            var opLogs = verifyScope.ServiceProvider.GetRequiredService<WcsDemo.Domain.System.Repositories.IOperationLogRepository>();
+            var recent = await opLogs.ListRecentAsync(50);
+            Assert.Contains(recent, l => l.Category == "DeviceControl" && l.UserName == opName && l.Message.Contains("SHUTTLE-01"));
+            Assert.Contains(recent, l => l.Category == "DeviceControl" && l.UserName == opName && l.Message.Contains("CONVEYOR-01"));
+            Assert.Contains(recent, l => l.Category == "Location" && l.UserName == opName);
+            Assert.Contains(recent, l => l.Category == "DeviceControl" && l.UserName == "admin" && l.Message.Contains("CONVEYOR-01"));
+            Assert.Contains(recent, l => l.Category == "Location" && l.UserName == "admin");
+        }
     }
 }

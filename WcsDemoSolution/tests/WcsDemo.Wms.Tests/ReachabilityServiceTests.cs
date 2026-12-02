@@ -686,7 +686,8 @@ public sealed class ReachabilityServiceTests
 
         var reachability = CreateService(ctx);
         var strategy = new DefaultLocationAllocationStrategy(ctx.Locations, ctx.Containers, reachability);
-        var locationService = new LocationService(ctx.Locations, strategy, ctx.OperationLogs, ctx.UnitOfWork);
+        var locationService = new LocationService(
+            ctx.Locations, strategy, ctx.Containers, ctx.Items, ctx.Transactions, ctx.Tasks, ctx.OperationLogs, ctx.UnitOfWork);
         var convCoord = new GridCoord(1, 3, 1);
 
         // 无同 SKU 时，从 (1,3,1) 输送线入库应优先同层且距离最近的 R2-C01-L01

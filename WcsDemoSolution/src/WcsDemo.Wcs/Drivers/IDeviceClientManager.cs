@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using WcsDemo.Contracts.Devices;
 using WcsDemo.Domain.Layout;
 
 namespace WcsDemo.Wcs.Drivers;
@@ -31,6 +32,16 @@ public interface IDeviceClientManager : IAsyncDisposable
         string deviceId,
         string correlationId,
         CancellationToken cancellationToken);
+
+    Task<bool> SendResetDeviceAsync(
+        string deviceId,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> SendSetConveyorStateAsync(
+        string deviceId,
+        DeviceState state,
+        bool isLoaded,
+        CancellationToken cancellationToken = default);
 
     bool IsConnected(string deviceId);
 

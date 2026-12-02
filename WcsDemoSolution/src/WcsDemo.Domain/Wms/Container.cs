@@ -98,6 +98,34 @@ public sealed class Container : Entity
         LocationId = null;
     }
 
+    /// <summary>人工介入恢复：就地修正容器条码、物料与数量。</summary>
+    public void UpdateInfoManually(string barcode, long itemId, int quantity)
+    {
+        if (string.IsNullOrWhiteSpace(barcode))
+            throw new DomainException("容器条码不能为空");
+        var trimmed = barcode.Trim();
+        if (trimmed.Length > 64)
+            throw new DomainException("容器条码长度不能超过 64");
+        if (itemId < 1)
+            throw new DomainException("容器必须关联物料");
+        if (quantity <= 0)
+            throw new DomainException("容器数量必须大于 0");
+
+        Barcode = trimmed;
+        ItemId = itemId;
+        Quantity = quantity;
+    }
+
+    /// <summary>人工介入恢复：将容器从库位清空并标记为已出库（保留历史库存流水关联）。</summary>
+    public void ClearFromLocationManually()
+    {
+        Status = ContainerStatus.Outbound;
+        LocationId = null;
+        StagingBufferId = null;
+        OriginalLocationId = null;
+        StagedByTaskId = null;
+    }
+
     private void RequireInStock(string action)
     {
         if (Status != ContainerStatus.InStock)

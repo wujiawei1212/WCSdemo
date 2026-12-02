@@ -46,10 +46,22 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         string? OperatorName,
         TaskCompletionSource<bool> Completion);
 
+    private sealed record ResetDeviceRequest(
+        string DeviceId,
+        TaskCompletionSource<bool> Completion);
+
+    private sealed record UpdateConveyorStateRequest(
+        string DeviceId,
+        DeviceRunState State,
+        bool IsLoaded,
+        TaskCompletionSource<bool> Completion);
+
     private readonly Dictionary<long, TaskExecutionContext> _activeTasks = new();
     private readonly HashSet<string> _notifiedLowBatteryTasks = new(StringComparer.Ordinal);
     private readonly HashSet<string> _notifiedStandbyUnavailable = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentQueue<ConfirmPickupRequest> _confirmPickupQueue = new();
+    private readonly ConcurrentQueue<ResetDeviceRequest> _resetDeviceQueue = new();
+    private readonly ConcurrentQueue<UpdateConveyorStateRequest> _conveyorStateQueue = new();
     private readonly SemaphoreSlim _snapshotFlushGate = new(1, 1);
 
     private volatile WcsGridTopology? _topology;
@@ -117,11 +129,55 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         // 二次校验防止停机竞态：若 Enqueue 发生在 ExecuteAsync finally 置位并排空之后，立即排空避免调用方永久阻塞
         if (!Volatile.Read(ref _engineRunning))
         {
-            DrainPendingConfirmPickupRequests();
+            DrainPendingManualRequests();
             return await tcs.Task;
         }
 
         _clientManager.PostWakeup($"ConfirmPickup:{taskId}");
+        return await tcs.Task.WaitAsync(cancellationToken);
+    }
+
+    public async Task<bool> ResetDeviceAsync(
+        string deviceId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_options.Enabled || !Volatile.Read(ref _engineRunning))
+            return false;
+
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _resetDeviceQueue.Enqueue(new ResetDeviceRequest(deviceId, tcs));
+        Interlocked.MemoryBarrier();
+
+        if (!Volatile.Read(ref _engineRunning))
+        {
+            DrainPendingManualRequests();
+            return await tcs.Task;
+        }
+
+        _clientManager.PostWakeup($"ResetDevice:{deviceId}");
+        return await tcs.Task.WaitAsync(cancellationToken);
+    }
+
+    public async Task<bool> UpdateConveyorStateAsync(
+        string deviceId,
+        DeviceRunState state,
+        bool isLoaded,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_options.Enabled || !Volatile.Read(ref _engineRunning))
+            return false;
+
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _conveyorStateQueue.Enqueue(new UpdateConveyorStateRequest(deviceId, state, isLoaded, tcs));
+        Interlocked.MemoryBarrier();
+
+        if (!Volatile.Read(ref _engineRunning))
+        {
+            DrainPendingManualRequests();
+            return await tcs.Task;
+        }
+
+        _clientManager.PostWakeup($"UpdateConveyorState:{deviceId}");
         return await tcs.Task.WaitAsync(cancellationToken);
     }
 
@@ -159,7 +215,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 try
                 {
                     await DrainEventsAsync(stoppingToken);
-                    await ProcessConfirmPickupRequestsAsync(stoppingToken);
+                    await ProcessManualCommandsAsync(stoppingToken);
 
                     if (Volatile.Read(ref _reloadRequested))
                     {
@@ -206,7 +262,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         {
             Volatile.Write(ref _engineRunning, false);
             Interlocked.MemoryBarrier();
-            DrainPendingConfirmPickupRequests();
+            DrainPendingManualRequests();
         }
     }
 
@@ -2550,6 +2606,13 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         await DispatchQueuedTasksAsync(now, ct);
     }
 
+    private async Task ProcessManualCommandsAsync(CancellationToken ct)
+    {
+        await ProcessConfirmPickupRequestsAsync(ct);
+        await ProcessResetDeviceRequestsAsync(ct);
+        await ProcessConveyorStateRequestsAsync(ct);
+    }
+
     private async Task ProcessConfirmPickupRequestsAsync(CancellationToken ct)
     {
         while (_confirmPickupQueue.TryDequeue(out var req))
@@ -2618,10 +2681,192 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
-    private void DrainPendingConfirmPickupRequests()
+    private async Task ProcessResetDeviceRequestsAsync(CancellationToken ct)
+    {
+        while (_resetDeviceQueue.TryDequeue(out var req))
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(req.DeviceId))
+                    throw new DomainException("设备编号不能为空");
+
+                var normalized = req.DeviceId.Trim();
+                var topology = _topology
+                    ?? throw new InvalidOperationException("当前尚未加载有效仓库布局");
+
+                var device = topology.GetDevices()
+                    .FirstOrDefault(d => string.Equals(d.DeviceId, normalized, StringComparison.OrdinalIgnoreCase))
+                    ?? throw new KeyNotFoundException($"设备 {normalized} 不存在或尚未加载到当前布局");
+
+                if (device.Kind == DeviceKind.Conveyor)
+                {
+                    using var scope = _scopeFactory.CreateScope();
+                    var taskRepo = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+                    var waitingTasks = await taskRepo.ListWaitingPickupAsync(ct);
+                    var hasWaiting = waitingTasks.Any(t =>
+                        t.Type == TransferTaskType.Outbound
+                        && string.Equals(t.TargetCode?.Trim(), device.DeviceId, StringComparison.OrdinalIgnoreCase));
+                    if (hasWaiting)
+                        throw new InvalidOperationException($"出库口 {device.DeviceId} 存在等待人工确认搬离的任务，请先确认搬离后再复位");
+                }
+
+                // 1. 中止并标记所有关联该设备的活跃任务为 Failed(DEVICE_RESET)
+                var relatedTasks = _activeTasks.Values
+                    .Where(ctx => IsTaskAssociatedWithDevice(ctx, device.DeviceId))
+                    .ToList();
+                foreach (var ctx in relatedTasks)
+                {
+                    await FailStepAndTaskAsync(
+                        ctx,
+                        "DEVICE_RESET",
+                        $"设备 {device.DeviceId} 已执行人工复位，中止当前任务",
+                        ct);
+                }
+
+                // 2. 按设备类型彻底清理预约并恢复初始占位
+                IReadOnlyList<DeviceRuntimeState> unboundShuttles = [];
+                switch (device.Kind)
+                {
+                    case DeviceKind.Shuttle:
+                        _reservations.ReleaseAllForDevice(device.DeviceId);
+                        _reservations.ReleaseChargingStationsForDevice(device.DeviceId);
+                        _reservations.RegisterPhysicalCell(
+                            device.DeviceId,
+                            new GridCoord(device.Layer, device.Row, device.Column));
+                        break;
+
+                    case DeviceKind.Lift:
+                        _reservations.ReleaseHoistAll(device.DeviceId);
+                        unboundShuttles = _stateStore.ClearShuttleHoistBindings(device.DeviceId);
+                        foreach (var unbound in unboundShuttles)
+                        {
+                            if (unbound.Position is GridCoord pos)
+                                _reservations.RegisterPhysicalCell(unbound.DeviceId, pos);
+                        }
+                        break;
+
+                    case DeviceKind.Conveyor:
+                        _reservations.ReleaseConveyorPort(device.DeviceId);
+                        break;
+                }
+
+                // 3. 若已连接则向模拟器下发 ResetDevice
+                if (_clientManager.IsConnected(device.DeviceId))
+                    await _clientManager.SendResetDeviceAsync(device.DeviceId, ct);
+
+                // 4. 更新内存状态、立刻刷库并广播 SignalR
+                var restored = _stateStore.ResetDeviceToDefault(device);
+                await FlushDirtySnapshotsAsync(forceAll: false, ct, ignoreInterval: true);
+                await _notifier.NotifyDeviceStatusChangedAsync(ToStatusEvent(restored), ct);
+                foreach (var unbound in unboundShuttles)
+                    await _notifier.NotifyDeviceStatusChangedAsync(ToStatusEvent(unbound), ct);
+
+                _logger.LogInformation("设备 {DeviceId} ({Kind}) 已人工复位为布局默认状态", device.DeviceId, device.Kind);
+                req.Completion.TrySetResult(true);
+            }
+            catch (Exception ex)
+            {
+                req.Completion.TrySetException(ex);
+            }
+        }
+    }
+
+    private async Task ProcessConveyorStateRequestsAsync(CancellationToken ct)
+    {
+        while (_conveyorStateQueue.TryDequeue(out var req))
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(req.DeviceId))
+                    throw new DomainException("设备编号不能为空");
+
+                if (req.State is not (DeviceRunState.Idle or DeviceRunState.Fault))
+                    throw new DomainException("输送线手动覆盖仅支持 Idle 或 Fault 状态");
+
+                var normalized = req.DeviceId.Trim();
+                var topology = _topology
+                    ?? throw new InvalidOperationException("当前尚未加载有效仓库布局");
+
+                var device = topology.GetDevices()
+                    .FirstOrDefault(d => string.Equals(d.DeviceId, normalized, StringComparison.OrdinalIgnoreCase))
+                    ?? throw new KeyNotFoundException($"设备 {normalized} 不存在或尚未加载到当前布局");
+
+                if (device.Kind != DeviceKind.Conveyor)
+                    throw new DomainException($"设备 {device.DeviceId} 不是输送线，无法修改输送线状态");
+
+                var isConveyorBusy = _activeTasks.Values.Any(ctx =>
+                    (ctx.CurrentStage is ConveyorTransferStage stage
+                        && string.Equals(stage.ConveyorId, device.DeviceId, StringComparison.OrdinalIgnoreCase))
+                    || ctx.HasInFlightForDevice(device.DeviceId));
+                if (isConveyorBusy)
+                    throw new InvalidOperationException($"输送线 {device.DeviceId} 正在执行搬运任务，无法手动覆盖状态");
+
+                if (!req.IsLoaded)
+                {
+                    using var scope = _scopeFactory.CreateScope();
+                    var taskRepo = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+                    var waitingTasks = await taskRepo.ListWaitingPickupAsync(ct);
+                    var hasWaiting = waitingTasks.Any(t =>
+                        t.Type == TransferTaskType.Outbound
+                        && string.Equals(t.TargetCode?.Trim(), device.DeviceId, StringComparison.OrdinalIgnoreCase));
+                    if (hasWaiting)
+                        throw new InvalidOperationException($"出库口 {device.DeviceId} 存在等待人工确认搬离的任务，不能将载货状态置为空");
+                }
+
+                var protoState = req.State == DeviceRunState.Fault ? DeviceState.Fault : DeviceState.Idle;
+                if (_clientManager.IsConnected(device.DeviceId))
+                    await _clientManager.SendSetConveyorStateAsync(device.DeviceId, protoState, req.IsLoaded, ct);
+
+                var updated = _stateStore.ApplyConveyorManualState(device.DeviceId, req.State, req.IsLoaded, device)!;
+                await FlushDirtySnapshotsAsync(forceAll: false, ct, ignoreInterval: true);
+                await _notifier.NotifyDeviceStatusChangedAsync(ToStatusEvent(updated), ct);
+
+                _logger.LogInformation("输送线 {DeviceId} 已人工覆盖状态：State={State}, IsLoaded={IsLoaded}",
+                    device.DeviceId, req.State, req.IsLoaded);
+                req.Completion.TrySetResult(true);
+                _clientManager.PostWakeup($"ConveyorState:{device.DeviceId}");
+            }
+            catch (Exception ex)
+            {
+                req.Completion.TrySetException(ex);
+            }
+        }
+    }
+
+    private static bool IsTaskAssociatedWithDevice(TaskExecutionContext ctx, string deviceId)
+    {
+        if (string.Equals(ctx.AssignedShuttleId, deviceId, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (ctx.HasInFlightForDevice(deviceId))
+            return true;
+        if (!string.IsNullOrWhiteSpace(ctx.HeldConveyorId)
+            && string.Equals(ctx.HeldConveyorId.Trim(), deviceId, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return ctx.CurrentStage switch
+        {
+            HoistTransferStage h => string.Equals(h.HoistId, deviceId, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(h.ShuttleId, deviceId, StringComparison.OrdinalIgnoreCase),
+            LiftMoveStage l => string.Equals(l.HoistId, deviceId, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(l.ExpectedShuttleId, deviceId, StringComparison.OrdinalIgnoreCase),
+            ShuttleExitHoistStage e => string.Equals(e.HoistId, deviceId, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(e.ShuttleId, deviceId, StringComparison.OrdinalIgnoreCase),
+            ConveyorTransferStage c => string.Equals(c.ConveyorId, deviceId, StringComparison.OrdinalIgnoreCase),
+            ShuttleMoveStage m => string.Equals(m.ShuttleId, deviceId, StringComparison.OrdinalIgnoreCase),
+            ShuttleForkStage f => string.Equals(f.ShuttleId, deviceId, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(f.ConveyorId, deviceId, StringComparison.OrdinalIgnoreCase),
+            _ => false,
+        };
+    }
+
+    private void DrainPendingManualRequests()
     {
         while (_confirmPickupQueue.TryDequeue(out var pending))
             pending.Completion.TrySetResult(false);
+        while (_resetDeviceQueue.TryDequeue(out var pendingReset))
+            pendingReset.Completion.TrySetResult(false);
+        while (_conveyorStateQueue.TryDequeue(out var pendingConv))
+            pendingConv.Completion.TrySetResult(false);
     }
 
     private async Task RestoreWaitingPickupConveyorLocksAsync(IServiceProvider sp, CancellationToken ct)
@@ -2666,10 +2911,10 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
-    private async Task FlushDirtySnapshotsAsync(bool forceAll, CancellationToken ct)
+    private async Task FlushDirtySnapshotsAsync(bool forceAll, CancellationToken ct, bool ignoreInterval = false)
     {
         var now = _timeProvider.GetUtcNow();
-        if (!forceAll && now - _lastSnapshotFlushAt < TimeSpan.FromSeconds(Math.Max(1, _options.SnapshotFlushIntervalSeconds)))
+        if (!forceAll && !ignoreInterval && now - _lastSnapshotFlushAt < TimeSpan.FromSeconds(Math.Max(1, _options.SnapshotFlushIntervalSeconds)))
             return;
 
         await _snapshotFlushGate.WaitAsync(ct);
@@ -2678,7 +2923,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             if (_finalFlushDone)
                 return;
 
-            await FlushDirtySnapshotsCoreAsync(forceAll, ct);
+            await FlushDirtySnapshotsCoreAsync(forceAll, ct, ignoreInterval);
         }
         finally
         {
@@ -2686,10 +2931,10 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
-    private async Task FlushDirtySnapshotsCoreAsync(bool forceAll, CancellationToken ct)
+    private async Task FlushDirtySnapshotsCoreAsync(bool forceAll, CancellationToken ct, bool ignoreInterval = false)
     {
         var now = _timeProvider.GetUtcNow();
-        if (!forceAll && now - _lastSnapshotFlushAt < TimeSpan.FromSeconds(Math.Max(1, _options.SnapshotFlushIntervalSeconds)))
+        if (!forceAll && !ignoreInterval && now - _lastSnapshotFlushAt < TimeSpan.FromSeconds(Math.Max(1, _options.SnapshotFlushIntervalSeconds)))
             return;
 
         _lastSnapshotFlushAt = now;

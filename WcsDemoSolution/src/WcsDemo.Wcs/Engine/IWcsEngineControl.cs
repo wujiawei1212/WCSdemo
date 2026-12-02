@@ -1,3 +1,5 @@
+using WcsDemo.Domain.Wcs;
+
 namespace WcsDemo.Wcs.Engine;
 
 /// <summary>WCS 引擎运行时健康快照（供 /health 探针读取）。</summary>
@@ -22,6 +24,18 @@ public interface IWcsEngineControl
     Task<bool> ConfirmConveyorPickupAsync(
         long taskId,
         string? operatorName = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>将设备恢复至布局默认状态的请求入队至 WCS 单循环执行；引擎未启用时返回 false。</summary>
+    Task<bool> ResetDeviceAsync(
+        string deviceId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>将输送线站台状态人工覆盖请求入队至 WCS 单循环执行；引擎未启用时返回 false。</summary>
+    Task<bool> UpdateConveyorStateAsync(
+        string deviceId,
+        DeviceRunState state,
+        bool isLoaded,
         CancellationToken cancellationToken = default);
 
     WcsHealthSnapshot GetHealthSnapshot();

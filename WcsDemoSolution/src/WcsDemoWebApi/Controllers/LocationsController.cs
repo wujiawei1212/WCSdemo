@@ -2,16 +2,19 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using WcsDemo.Domain.Common;
 using WcsDemo.Domain.Wms;
+using WcsDemo.Wcs.Engine;
 using WcsDemo.Wms.Services;
 using WcsDemoWebApi.Auth;
 using WcsDemoWebApi.Common;
 
 namespace WcsDemoWebApi.Controllers;
 
-/// <summary>仓库库位查询与启禁用接口。</summary>
+/// <summary>仓库库位查询、启禁用与人工介入恢复编辑接口。</summary>
 [ApiController]
 [Route("api/v1/locations")]
-public sealed class LocationsController(ILocationService locationService) : ControllerBase
+public sealed class LocationsController(
+    ILocationService locationService,
+    IWcsEngineControl engineControl) : ControllerBase
 {
     /// <summary>库位响应视图。</summary>
     public sealed record LocationResponse(
@@ -70,6 +73,19 @@ public sealed class LocationsController(ILocationService locationService) : Cont
     {
         var location = await locationService.DisableAsync(id, User.Identity?.Name, cancellationToken);
         return Ok(ApiResponse<LocationResponse>.Ok(ToResponse(location), $"库位 {location.Code} 已禁用"));
+    }
+
+    /// <summary>人工介入修改库位信息（容器条码/物料/数量）与状态（操作员及以上）。</summary>
+    [HttpPut("{id:long}")]
+    [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
+    public async Task<ActionResult<ApiResponse<LocationResponse>>> UpdateManually(
+        long id,
+        [FromBody] UpdateLocationManualRequest request,
+        CancellationToken cancellationToken)
+    {
+        var location = await locationService.UpdateManuallyAsync(id, request, User.Identity?.Name, cancellationToken);
+        engineControl.NotifyWakeup("LocationManualUpdated");
+        return Ok(ApiResponse<LocationResponse>.Ok(ToResponse(location), $"库位 {location.Code} 已手动更新"));
     }
 
     private static LocationResponse ToResponse(Location location) =>
