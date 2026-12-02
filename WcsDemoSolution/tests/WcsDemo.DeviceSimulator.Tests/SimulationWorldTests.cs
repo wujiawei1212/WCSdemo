@@ -28,7 +28,7 @@ public class SimulationWorldTests
         string deviceId,
         int port,
         FaultInjector? faultInjector = null) =>
-        new(new DeviceSpec(deviceId, DeviceType.Shuttle, port, Row: 2, Column: 1, Layer: 1),
+        new(new DeviceSpec(deviceId, DeviceType.Shuttle, port, Row: 2, Column: 2, Layer: 1),
             grid,
             new SimulationParameters(),
             faultInjector ?? NoFaults(),
@@ -137,5 +137,36 @@ public class SimulationWorldTests
 
         var result = other.HandleCommand("step-2", "EnterHoist", EnterArgs());
         Assert.True(result.Accepted);
+    }
+
+    [Fact]
+    public void FindLiftAt_ReturnsLiftMatchingRowAndColumn()
+    {
+        var grid = Grid();
+        var world = new SimulationWorld(grid);
+        var lift = CreateLift(grid);
+        world.Register(lift);
+
+        Assert.Same(lift, world.FindLiftAt(2, 1));
+        Assert.Null(world.FindLiftAt(1, 1));
+    }
+
+    [Fact]
+    public void UnbindByHoist_ClearsLoadedAndReservedState()
+    {
+        var grid = Grid();
+        var world = new SimulationWorld(grid);
+        var first = CreateShuttle(grid, world, "SHUTTLE-01", 5101);
+        var second = CreateShuttle(grid, world, "SHUTTLE-02", 5102);
+
+        Assert.True(world.TryReserve("LIFT-01", first));
+        world.Bind("LIFT-01", first);
+        Assert.Same(first, world.FindLoadedShuttle("LIFT-01"));
+
+        world.UnbindByHoist("LIFT-01");
+
+        Assert.Null(world.FindLoadedShuttle("LIFT-01"));
+        Assert.False(world.IsReserved("LIFT-01"));
+        Assert.True(world.TryReserve("LIFT-01", second));
     }
 }

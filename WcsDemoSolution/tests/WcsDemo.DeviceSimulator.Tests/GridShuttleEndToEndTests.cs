@@ -99,20 +99,17 @@ public class GridShuttleEndToEndTests : IAsyncLifetime
         var shuttle = shuttleClient.GetStream();
         var lift = liftClient.GetStream();
 
-        // 空车从货架格移动到井道口（L1-R1-C1）
-        await SendAsync(shuttle, Envelope.Create(
-            MessageType.TaskRequest, "SHUTTLE-01",
-            TaskRequestPayload.For("MoveTo", new { row = 1, column = 1 }),
-            "move-1"));
-        await ReadUntilAsync(shuttle, MessageType.TaskCompleted, TimeSpan.FromSeconds(5));
-
+        // 穿梭车已停靠在提升机相邻外侧格 (L1-R2-C1)，直接 EnterHoist 一步进入井道 (L1-R1-C1)
         await SendAsync(shuttle, Envelope.Create(
             MessageType.TaskRequest, "SHUTTLE-01",
             TaskRequestPayload.For("EnterHoist", new { hoistId = "LIFT-01" }),
             "enter-1"));
         await ReadUntilAsync(shuttle, MessageType.TaskCompleted, TimeSpan.FromSeconds(5));
         var entered = await ReadUntilAsync(shuttle, MessageType.StatusReport, TimeSpan.FromSeconds(5));
-        Assert.True(entered.Payload.GetProperty("status").GetProperty("inHoist").GetBoolean());
+        var enteredStatus = entered.Payload.GetProperty("status");
+        Assert.True(enteredStatus.GetProperty("inHoist").GetBoolean());
+        Assert.Equal(1, enteredStatus.GetProperty("position").GetProperty("row").GetInt32());
+        Assert.Equal(1, enteredStatus.GetProperty("position").GetProperty("column").GetInt32());
 
         await SendAsync(lift, Envelope.Create(
             MessageType.TaskRequest, "LIFT-01",
@@ -136,6 +133,8 @@ public class GridShuttleEndToEndTests : IAsyncLifetime
         var status = exited.Payload.GetProperty("status");
         Assert.False(status.GetProperty("inHoist").GetBoolean());
         Assert.Equal(2, status.GetProperty("position").GetProperty("layer").GetInt32());
+        Assert.Equal(2, status.GetProperty("position").GetProperty("row").GetInt32());
+        Assert.Equal(1, status.GetProperty("position").GetProperty("column").GetInt32());
     }
 
     [Fact]
@@ -144,10 +143,10 @@ public class GridShuttleEndToEndTests : IAsyncLifetime
         using var client = await ConnectAsync(_shuttlePort);
         var stream = client.GetStream();
 
-        // 分段下发：先向北一格，再向东一格
+        // 分段下发（绕开 (1,1) 井道格）：先向东至 (2,2)，再向北至 (1,2)
         await SendAsync(stream, Envelope.Create(
             MessageType.TaskRequest, "SHUTTLE-01",
-            TaskRequestPayload.For("MoveTo", new { row = 1, column = 1 }),
+            TaskRequestPayload.For("MoveTo", new { row = 2, column = 2 }),
             "move-1"));
         await ReadUntilAsync(stream, MessageType.TaskCompleted, TimeSpan.FromSeconds(5));
 

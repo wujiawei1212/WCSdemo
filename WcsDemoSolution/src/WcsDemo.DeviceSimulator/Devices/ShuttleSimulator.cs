@@ -66,8 +66,21 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
             throw new CommandRejectedException("LAYER_MISMATCH", "穿梭车移动目标必须在同一层，跨层请乘提升机");
 
         var target = new Position(targetRow, targetColumn, CurrentPosition.Layer);
-        var path = _grid.FindPath(CurrentPosition, target)
-            ?? throw new CommandRejectedException("UNREACHABLE", "目标格不可达");
+        var path = _grid.FindPath(
+            CurrentPosition,
+            target,
+            p => _grid.IsHoistAccess(p.Layer, p.Row, p.Column));
+        if (path is null)
+        {
+            var rawPath = _grid.FindPath(CurrentPosition, target);
+            if (rawPath is not null
+                && rawPath.Skip(1).Any(p => _grid.IsHoistAccess(p.Layer, p.Row, p.Column)))
+                throw new CommandRejectedException(
+                    "HOIST_ACCESS_FORBIDDEN",
+                    "普通移动不可进入提升机格，请通过 EnterHoist 进梯");
+
+            throw new CommandRejectedException("UNREACHABLE", "目标格不可达");
+        }
 
         if (isFetch || isStore)
         {
@@ -101,10 +114,17 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
             ?? throw new InvalidOperationException("hoistId 不能为空");
         var lift = _world?.FindLift(hoistId)
             ?? throw new CommandRejectedException("UNKNOWN_HOIST", $"提升机不存在：{hoistId}");
-        if (_world!.FindLoadedShuttle(hoistId) is not null || lift.State != DeviceState.Idle)
+        if (lift.State != DeviceState.Idle)
             throw new CommandRejectedException("HOIST_BUSY", "提升机忙");
-        if (lift.CurrentPosition != CurrentPosition)
-            throw new CommandRejectedException("NOT_AT_HOIST", "请先移动到井道口");
+        if (lift.CurrentPosition.Layer != CurrentPosition.Layer)
+            throw new CommandRejectedException("LIFT_NOT_AT_LAYER", "提升机不在当前层，禁止进梯");
+        if (lift.HasCargo)
+            throw new CommandRejectedException("HOIST_HAS_CARGO", "提升机当前载货，禁止穿梭车进梯");
+        if (_world!.FindLoadedShuttle(hoistId) is not null)
+            throw new CommandRejectedException("HOIST_BUSY", "提升机忙");
+        if (_grid.IsHoistAccess(CurrentPosition.Layer, CurrentPosition.Row, CurrentPosition.Column)
+            || !_grid.CanMove(CurrentPosition, lift.CurrentPosition))
+            throw new CommandRejectedException("NOT_ADJACENT_TO_HOIST", "穿梭车必须位于提升机相邻联通的非井道格才能进梯");
         if (!_world!.TryReserve(hoistId, this))
             throw new CommandRejectedException("HOIST_BUSY", "提升机忙");
 
@@ -113,7 +133,7 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
             DeviceCommands.EnterHoist,
             TimeSpan.FromSeconds(Parameters.TravelSecondsPerCell),
             Parameters.BatteryDrainPerCell,
-            CurrentPosition);
+            lift.CurrentPosition);
     }
 
     private DeviceCommandPlan PlanExitHoist(JsonElement args)
@@ -128,16 +148,15 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
         var targetRow = args.GetProperty("row").GetInt32();
         var targetColumn = args.GetProperty("column").GetInt32();
         var target = new Position(targetRow, targetColumn, CurrentPosition.Layer);
-        if (!_grid.Contains(target.Layer, target.Row, target.Column))
-            throw new CommandRejectedException("UNREACHABLE", "目标格越界");
+        if (!_grid.Contains(target.Layer, target.Row, target.Column)
+            || _grid.IsHoistAccess(target.Layer, target.Row, target.Column)
+            || !_grid.CanMove(CurrentPosition, target))
+            throw new CommandRejectedException("INVALID_EXIT_TARGET", "出梯目标必须为同层相邻联通的非井道格");
 
-        var path = _grid.FindPath(CurrentPosition, target)
-            ?? throw new CommandRejectedException("UNREACHABLE", "目标格不可达");
-        var cells = path.Count - 1;
         return new DeviceCommandPlan(
             DeviceCommands.ExitHoist,
-            TimeSpan.FromSeconds(cells * Parameters.TravelSecondsPerCell),
-            cells * Parameters.BatteryDrainPerCell,
+            TimeSpan.FromSeconds(Parameters.TravelSecondsPerCell),
+            Parameters.BatteryDrainPerCell,
             target);
     }
 

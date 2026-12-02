@@ -36,6 +36,13 @@ public sealed class SimulationWorld(GridMap grid)
             return _lifts.GetValueOrDefault(hoistId);
     }
 
+    public LiftSimulator? FindLiftAt(int row, int column)
+    {
+        lock (_gate)
+            return _lifts.Values.FirstOrDefault(
+                l => l.CurrentPosition.Row == row && l.CurrentPosition.Column == column);
+    }
+
     public ConveyorSimulator? FindConveyorAt(Position position)
     {
         lock (_gate)
@@ -101,6 +108,16 @@ public sealed class SimulationWorld(GridMap grid)
             var reservedKey = _reserved.FirstOrDefault(p => ReferenceEquals(p.Value, shuttle)).Key;
             if (reservedKey is not null)
                 _reserved.Remove(reservedKey);
+        }
+    }
+
+    /// <summary>按提升机编号解绑载车与预留状态。</summary>
+    public void UnbindByHoist(string hoistId)
+    {
+        lock (_gate)
+        {
+            _loaded.Remove(hoistId);
+            _reserved.Remove(hoistId);
         }
     }
 

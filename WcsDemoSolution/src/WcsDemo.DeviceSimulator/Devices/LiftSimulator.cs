@@ -4,10 +4,12 @@ using WcsDemo.DeviceSimulator.Layout;
 
 namespace WcsDemo.DeviceSimulator.Devices;
 
-/// <summary>提升机：命令 MoveTo，轿厢可载一台穿梭车。</summary>
+/// <summary>提升机：命令 MoveTo，轿厢可载一台穿梭车或独立载货。</summary>
 public sealed class LiftSimulator : SimulatedDeviceBase
 {
     private readonly SimulationWorld? _world;
+    private readonly object _gate = new();
+    private bool _hasCargo;
 
     public LiftSimulator(
         DeviceSpec spec,
@@ -17,6 +19,21 @@ public sealed class LiftSimulator : SimulatedDeviceBase
         : base(spec, parameters, faultInjector)
     {
         _world = world;
+    }
+
+    public bool HasCargo
+    {
+        get
+        {
+            lock (_gate)
+                return _hasCargo;
+        }
+    }
+
+    public void SetCargo(bool hasCargo)
+    {
+        lock (_gate)
+            _hasCargo = hasCargo;
     }
 
     protected override DeviceCommandPlan? TryPlan(string command, JsonElement args)
@@ -29,6 +46,8 @@ public sealed class LiftSimulator : SimulatedDeviceBase
             throw new CommandRejectedException("INVALID_LAYER", $"目标层越界：{layer}");
         if (_world is not null && _world.IsReserved(DeviceId))
             throw new CommandRejectedException("HOIST_RESERVED", "穿梭车正在进入轿厢，提升机不可移动");
+        if (_world?.FindLoadedShuttle(DeviceId) is { State: not DeviceState.Idle })
+            throw new CommandRejectedException("SHUTTLE_BUSY_IN_HOIST", "轿厢内穿梭车正在作业，禁止升降");
 
         var floors = Math.Abs(layer - CurrentPosition.Layer);
         var target = new Position(CurrentPosition.Row, CurrentPosition.Column, layer);
@@ -56,5 +75,5 @@ public sealed class LiftSimulator : SimulatedDeviceBase
 
     protected override DeviceStatus SnapshotCore() =>
         new(DeviceId, DeviceType, State, CurrentPosition, null, ChargingState.NotCharging,
-            IsLoaded: _world?.FindLoadedShuttle(DeviceId) is not null);
+            IsLoaded: HasCargo);
 }
