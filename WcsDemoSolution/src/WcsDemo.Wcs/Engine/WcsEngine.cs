@@ -381,20 +381,19 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                         c.TaskType != TransferTaskType.Charge
                         && string.Equals(c.AssignedShuttleId, runtime.DeviceId, StringComparison.OrdinalIgnoreCase));
                     var atStation = topology?.IsChargingStation(coord) == true;
-
-                    if (!onNonChargeTask
+                    var isChargingOrFullOnStation = !onNonChargeTask
                         && atStation
                         && (runtime.State == DeviceRunState.Charging
-                            || runtime.ChargingState is DeviceChargingState.Charging or DeviceChargingState.FullyCharged))
+                            || runtime.ChargingState is DeviceChargingState.Charging or DeviceChargingState.FullyCharged);
+
+                    if (isChargingOrFullOnStation)
                     {
                         _reservations.TryAcquireChargingStation(runtime.DeviceId, null, coord, out _);
                     }
-                    else if (runtime.ChargingState == DeviceChargingState.NotCharging
-                             && topology is not null
-                             && !atStation)
-                    {
-                        _reservations.ReleaseChargingStationsForDevice(runtime.DeviceId);
-                    }
+
+                    _reservations.ReleaseChargingStationsExcept(
+                        runtime.DeviceId,
+                        keepCoord: isChargingOrFullOnStation ? coord : null);
                 }
                 else
                 {
@@ -502,12 +501,20 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 {
                     var prev = session.RemainingPath[0];
                     var curr = session.RemainingPath[1];
-                    _reservations.AdvanceMoveWindow(moveStage.ShuttleId, prev, curr);
+                    var arrivedTarget = session.RemainingPath.Count <= 2;
+                    _reservations.AdvanceMoveWindow(moveStage.ShuttleId, prev, curr, clearDirection: arrivedTarget);
                     session.RemainingPath.RemoveAt(0);
+                    if (session.RemainingPath.Count <= 1)
+                    {
+                        _reservations.ReleaseUnusedWindow(moveStage.ShuttleId, curr);
+                        ctx.CurrentStage = null;
+                        ctx.ActiveMoveSession = null;
+                    }
                 }
-
-                if (session.RemainingPath.Count <= 1)
+                else
                 {
+                    if (session.RemainingPath.Count == 1)
+                        _reservations.ReleaseUnusedWindow(moveStage.ShuttleId, session.RemainingPath[0]);
                     ctx.CurrentStage = null;
                     ctx.ActiveMoveSession = null;
                 }
@@ -980,6 +987,11 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                         hoist.HoistId, ctx.TaskId, hoist.SourceLayer, hoist.ShuttleId,
                         out var shaftConflict, allowedShuttleInCabin: hoist.ShuttleId))
                     {
+                        // 井道申请失败时立即回滚先前预留的轿厢、目标层井道口与目标层接驳格，防止预约泄漏阻塞目标层车辆
+                        _reservations.ReleaseHoistTransfer(
+                            hoist.ShuttleId, hoist.HoistId, hoist.TargetLayer, keepPhysicalCoord: null);
+                        if (shuttleState.Position is GridCoord shuttleCoord)
+                            _reservations.ReleaseUnusedWindow(hoist.ShuttleId, shuttleCoord);
                         await RecordWaitingAsync(ctx, hoist.HoistId, shaftConflict ?? hoist.HoistId, now, ct);
                         return;
                     }
@@ -1103,8 +1115,12 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             return;
 
         var currentCoord = shuttleState.Position.Value;
+        // 故障/离线恢复或状态跳转后，第一时间收回自身真实物理占位并清理过期残留物理格
+        _reservations.RegisterPhysicalCell(move.ShuttleId, currentCoord, ctx.TaskId);
+
         if (currentCoord == move.Target)
         {
+            _reservations.ReleaseUnusedWindow(move.ShuttleId, currentCoord);
             ctx.CurrentStage = null;
             ctx.ActiveMoveSession = null;
             return;
@@ -1113,6 +1129,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         if (ctx.ActiveMoveSession is not null && ctx.ActiveMoveSession.RemainingPath.Count > 0
             && ctx.ActiveMoveSession.RemainingPath[0] != currentCoord)
         {
+            _reservations.ReleaseUnusedWindow(move.ShuttleId, currentCoord);
             var idx = ctx.ActiveMoveSession.RemainingPath.IndexOf(currentCoord);
             if (idx > 0)
                 ctx.ActiveMoveSession.RemainingPath.RemoveRange(0, idx);
@@ -1135,6 +1152,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
             if (path is null || path.Count < 2)
             {
+                _reservations.ReleaseUnusedWindow(move.ShuttleId, currentCoord);
                 await RecordWaitingAsync(ctx, move.ShuttleId, $"Path({currentCoord}->{move.Target})", now, ct);
                 if (!await TryHandleMoveWaitTimeoutAsync(ctx, move, currentCoord, now, ct))
                     return;
@@ -1148,6 +1166,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         var session = ctx.ActiveMoveSession!;
         if (session.RemainingPath.Count < 2)
         {
+            _reservations.ReleaseUnusedWindow(move.ShuttleId, currentCoord);
             ctx.CurrentStage = null;
             ctx.ActiveMoveSession = null;
             return;
@@ -1214,14 +1233,56 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         if (!_reservations.TryAcquireMoveWindow(
             move.ShuttleId, ctx.TaskId, session.RemainingPath, _options.ReservationWindowAhead, out var conflictKey))
         {
+            // 进入等待前立即释放未用前瞻 Window，只保留自身物理占位，防止双车相向互锁
+            _reservations.ReleaseUnusedWindow(move.ShuttleId, currentCoord);
             await RecordWaitingAsync(ctx, move.ShuttleId, conflictKey ?? "WindowConflict", now, ct);
             if (!await TryHandleMoveWaitTimeoutAsync(ctx, move, currentCoord, now, ct))
                 return;
 
             session = ctx.ActiveMoveSession!;
+            // 改道成功后基于新路径重新计算前瞻窗口内的出库目标输送线并校验输送线口锁
+            outboundTargetConveyorId = null;
+            foreach (var windowCoord in session.RemainingPath.Skip(1).Take(lookaheadCount))
+            {
+                var conveyorAtCell = topology.TryGetConveyorAt(windowCoord);
+                if (conveyorAtCell is null)
+                    continue;
+
+                if (_reservations.IsConveyorPortOccupied(conveyorAtCell.DeviceId, excludeTaskId: ctx.TaskId))
+                {
+                    _reservations.ReleaseUnusedWindow(move.ShuttleId, currentCoord);
+                    await RecordWaitingAsync(
+                        ctx,
+                        move.ShuttleId,
+                        ReservationResourceKey.ConveyorPort(conveyorAtCell.DeviceId).ToKeyString(),
+                        now,
+                        ct);
+                    return;
+                }
+
+                if (windowCoord == move.Target && ctx.TaskType == TransferTaskType.Outbound)
+                {
+                    var convState = _stateStore.TryGet(conveyorAtCell.DeviceId);
+                    if (convState is { IsLoaded: true })
+                    {
+                        _reservations.ReleaseUnusedWindow(move.ShuttleId, currentCoord);
+                        await RecordWaitingAsync(
+                            ctx,
+                            move.ShuttleId,
+                            ReservationResourceKey.ConveyorPort(conveyorAtCell.DeviceId).ToKeyString(),
+                            now,
+                            ct);
+                        return;
+                    }
+
+                    outboundTargetConveyorId = conveyorAtCell.DeviceId;
+                }
+            }
+
             if (!_reservations.TryAcquireMoveWindow(
                 move.ShuttleId, ctx.TaskId, session.RemainingPath, _options.ReservationWindowAhead, out var retryConflict))
             {
+                _reservations.ReleaseUnusedWindow(move.ShuttleId, currentCoord);
                 await RecordWaitingAsync(ctx, move.ShuttleId, retryConflict ?? "WindowConflict", now, ct);
                 return;
             }
@@ -1274,16 +1335,86 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
         _reservations.ReleaseUnusedWindow(move.ShuttleId, currentCoord);
 
+        var topology = _topology!;
+        var lookaheadCount = Math.Max(1, _options.ReservationWindowAhead);
+        var occupiedConveyors = _reservations.GetOccupiedConveyorCoords(topology, excludeTaskId: ctx.TaskId);
+
+        // 原路畅通快检：若原路径当前窗口无输送线占用且可直接通过 TryAcquireMoveWindow 试探，直接恢复行驶不误记改道失败
+        if (ctx.ActiveMoveSession is { RemainingPath.Count: >= 2 } existingSession
+            && existingSession.RemainingPath[0] == currentCoord)
+        {
+            var originalBlockedByConveyor = existingSession.RemainingPath
+                .Skip(1)
+                .Take(lookaheadCount)
+                .Any(c => occupiedConveyors.Contains(c));
+            if (!originalBlockedByConveyor
+                && _reservations.TryAcquireMoveWindow(
+                    move.ShuttleId, ctx.TaskId, existingSession.RemainingPath, _options.ReservationWindowAhead, out _))
+            {
+                _reservations.ReleaseUnusedWindow(move.ShuttleId, currentCoord);
+                ClearWaiting(ctx);
+                return true;
+            }
+        }
+
+        // 目标格物理被占保护：目标格正被他车物理占用且位于当前窗口或邻近范围内时，继续等待释放而不消耗改道次数
+        var otherPhysical = _reservations.GetPhysicalCellsByOthers(move.ShuttleId);
+        var targetInWindow = ctx.ActiveMoveSession is not null
+            && ctx.ActiveMoveSession.RemainingPath.Skip(1).Take(lookaheadCount).Contains(move.Target);
+        var manhattanToTarget = currentCoord.Layer == move.Target.Layer
+            ? Math.Abs(currentCoord.Row - move.Target.Row) + Math.Abs(currentCoord.Column - move.Target.Column)
+            : int.MaxValue;
+        if (otherPhysical.Contains(move.Target) && (targetInWindow || manhattanToTarget <= lookaheadCount))
+        {
+            ctx.ResourceWaitSince = now;
+            return false;
+        }
+
         var blockedCargo = await LoadBlockedCargoCellsAsync(ct);
         var occupiedStations = _reservations.GetOccupiedChargingStationCoords(move.ShuttleId);
-        var dynamicAvoid = _reservations.GetOccupiedCellsByOthers(move.ShuttleId);
-        foreach (var convCoord in _reservations.GetOccupiedConveyorCoords(_topology!, excludeTaskId: ctx.TaskId))
-            dynamicAvoid.Add(convCoord);
+
+        // 两级避障寻路 Tier 1：避让全量他车占用（Physical + Window）与占线输送线
+        var dynamicAvoidAll = _reservations.GetOccupiedCellsByOthers(move.ShuttleId);
+        foreach (var convCoord in occupiedConveyors)
+            dynamicAvoidAll.Add(convCoord);
 
         var newPath = _routePlanner.FindPath(
-            _topology!, currentCoord, move.Target, move.IsLoaded,
-            blockedCargo, occupiedStations, dynamicAvoid,
-            preferConflictFree: true, allowFallbackOnDynamicBlock: false);
+            topology, currentCoord, move.Target, move.IsLoaded,
+            blockedCargo, occupiedStations, dynamicAvoidAll,
+            preferConflictFree: true, allowFallbackOnDynamicBlock: false, avoidGoalIfDynamicBlocked: true);
+
+        var usedTier2 = false;
+        if (newPath is null
+            || newPath.Count < 2
+            || (ctx.ActiveMoveSession is not null && newPath.SequenceEqual(ctx.ActiveMoveSession.RemainingPath)))
+        {
+            // 两级避障寻路 Tier 2：仅避让真实物理占位（Physical）与占线输送线，绕过他车瞬时移动窗口
+            var dynamicAvoidPhysical = new HashSet<GridCoord>(otherPhysical);
+            foreach (var convCoord in occupiedConveyors)
+                dynamicAvoidPhysical.Add(convCoord);
+
+            var tier2Path = _routePlanner.FindPath(
+                topology, currentCoord, move.Target, move.IsLoaded,
+                blockedCargo, occupiedStations, dynamicAvoidPhysical,
+                preferConflictFree: true, allowFallbackOnDynamicBlock: false, avoidGoalIfDynamicBlocked: true);
+
+            if (tier2Path is not null
+                && tier2Path.Count >= 2
+                && !otherPhysical.Contains(tier2Path[1])
+                && (ctx.ActiveMoveSession is null || !tier2Path.SequenceEqual(ctx.ActiveMoveSession.RemainingPath)))
+            {
+                newPath = tier2Path;
+                usedTier2 = true;
+            }
+            else if (ctx.ActiveMoveSession is null)
+            {
+                // 初始无会话且两级避障均不可达时，回退建立基础路径会话以便后续逐步推进
+                newPath = _routePlanner.FindPath(
+                    topology, currentCoord, move.Target, move.IsLoaded,
+                    blockedCargo, occupiedStations, dynamicAvoidPhysical,
+                    preferConflictFree: true, allowFallbackOnDynamicBlock: true, avoidGoalIfDynamicBlocked: false);
+            }
+        }
 
         var rerouteSucceeded = newPath is not null
             && newPath.Count >= 2
@@ -1291,7 +1422,9 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
         ctx.RerouteCount++;
         var detail = rerouteSucceeded
-            ? $"等待超时 {waitTimeoutSeconds}s 改道成功：{string.Join(" -> ", newPath!)}"
+            ? (usedTier2
+                ? $"等待超时 {waitTimeoutSeconds}s 二级避障改道成功：{string.Join(" -> ", newPath!)}"
+                : $"等待超时 {waitTimeoutSeconds}s 改道成功：{string.Join(" -> ", newPath!)}")
             : $"等待超时 {waitTimeoutSeconds}s 改道失败：无可用无冲突替代路径";
 
         using (var scope = _scopeFactory.CreateScope())
@@ -1450,7 +1583,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                     continue;
                 }
 
-                if (task.Type == TransferTaskType.LeaveCharger)
+                if (task.Type != TransferTaskType.Charge)
                 {
                     _reservations.ReleaseChargingStationsForDevice(shuttleId);
                 }
@@ -1632,12 +1765,12 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         Volatile.Write(ref _activeTaskCount, _activeTasks.Count);
         _notifiedLowBatteryTasks.Remove(ctx.TaskNo);
 
-        if (ctx.TaskType == TransferTaskType.Charge)
-        {
-            var st = _stateStore.TryGet(ctx.AssignedShuttleId);
-            if (st?.Position is GridCoord stationCoord)
-                _reservations.TryAcquireChargingStation(ctx.AssignedShuttleId, ctx.TaskId, stationCoord, out _);
-        }
+        var st = _stateStore.TryGet(ctx.AssignedShuttleId);
+        if (st is { InHoist: false, Position: GridCoord finalCoord })
+            _reservations.ReleaseUnusedWindow(ctx.AssignedShuttleId, finalCoord);
+
+        if (ctx.TaskType == TransferTaskType.Charge && st?.Position is GridCoord stationCoord)
+            _reservations.TryAcquireChargingStation(ctx.AssignedShuttleId, ctx.TaskId, stationCoord, out _);
 
         // 防御性清理：若任务正常完成时仍残留未释放的输送线口独占锁，在此兜底释放
         if (!string.IsNullOrWhiteSpace(ctx.HeldConveyorId))
@@ -1781,9 +1914,15 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         DateTimeOffset now,
         CancellationToken ct)
     {
-        if (!ctx.ResourceWaitSince.HasValue || ctx.ResourceWaitKey != resourceKey)
+        var isNewWait = !ctx.ResourceWaitSince.HasValue;
+        var keyChanged = !string.Equals(ctx.ResourceWaitKey, resourceKey, StringComparison.Ordinal);
+
+        if (isNewWait || keyChanged)
         {
-            ctx.ResourceWaitSince = now;
+            // 仅首次进入等待周期时记录起始时间；同一等待周期内冲突资源键变化绝不重置计时器
+            if (isNewWait)
+                ctx.ResourceWaitSince = now;
+
             ctx.ResourceWaitKey = resourceKey;
             ctx.LastWaitNotifyAt = now;
 
@@ -1796,15 +1935,16 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 await uow.SaveChangesAsync(ct);
             }
 
+            var waitedSeconds = (int)(now - ctx.ResourceWaitSince!.Value).TotalSeconds;
             await _notifier.NotifyTaskWaitingAsync(new TaskWaitingEvent(
-                ctx.TaskId, ctx.TaskNo, deviceId, resourceKey, 0, now.UtcDateTime), ct);
+                ctx.TaskId, ctx.TaskNo, deviceId, resourceKey, waitedSeconds, now.UtcDateTime), ct);
             return;
         }
 
         if (!ctx.LastWaitNotifyAt.HasValue || now - ctx.LastWaitNotifyAt.Value >= TimeSpan.FromSeconds(5))
         {
             ctx.LastWaitNotifyAt = now;
-            var waitedSeconds = (int)(now - ctx.ResourceWaitSince.Value).TotalSeconds;
+            var waitedSeconds = (int)(now - ctx.ResourceWaitSince!.Value).TotalSeconds;
             await _notifier.NotifyTaskWaitingAsync(new TaskWaitingEvent(
                 ctx.TaskId, ctx.TaskNo, deviceId, resourceKey, waitedSeconds, now.UtcDateTime), ct);
         }
