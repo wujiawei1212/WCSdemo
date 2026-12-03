@@ -56,13 +56,16 @@ public sealed record ShuttleExitHoistStage(
     string HoistId,
     GridCoord ExitCoord) : ExecutionStage;
 
-/// <summary>穿梭车乘提升机跨层 5 态子状态机。</summary>
+/// <summary>穿梭车乘提升机跨层 6 态子状态机。</summary>
 public enum HoistTransferSubState
 {
-    /// <summary>异步并发阶段：穿梭车靠近源层外侧等候格，同时提升机空箱升降到源层。</summary>
+    /// <summary>尚未占用提升机：原地等待并动态选取空闲未占用提升机，占用成功前不移动穿梭车。</summary>
+    WaitingHoistAcquire,
+
+    /// <summary>已独占占用提升机：异步并发推进穿梭车到源层外侧等候格，同时提升机空箱升降到源层。</summary>
     ApproachingAndCallingLift,
 
-    /// <summary>双到位后锁定轿厢并下发 1 格进梯指令。</summary>
+    /// <summary>双到位后下发 1 格进梯指令。</summary>
     EnteringHoist,
 
     /// <summary>穿梭车已入梯且空闲，锁定井道、目标层井道口及可用外侧出梯格。</summary>
@@ -71,7 +74,7 @@ public enum HoistTransferSubState
     /// <summary>提升机载车升降至目标层。</summary>
     MovingLift,
 
-    /// <summary>提升机到达并空闲后，穿梭车 1 格驶出至目标层外侧格。</summary>
+    /// <summary>提升机到达并空闲后，穿梭车 1 格驶出至目标层外侧格，出梯完成后释放提升机占用。</summary>
     ExitingHoist,
 }
 
