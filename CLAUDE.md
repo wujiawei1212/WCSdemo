@@ -23,9 +23,12 @@
 
 修改任何代码前先读该文档，遵循其中的项目结构与依赖方向（Domain/Contracts 零依赖，依赖只指向内侧）。
 
-## 当前阶段（2026年12月02日）
+## 当前阶段（2026年12月03日）
 
-阶段 1–10 已**全部完成并合并至 `main`**，离线全量 **783 个测试全绿**（后端 606 + 前端 177，另含 4 个真实 MySQL 8 集成测试在 CI / 本地 Docker 环境下运行，总计 **787 个用例**）。
+阶段 1–10 及阶段 10.5 修复已**全部完成并合并至 `main`**，离线全量 **791 个测试全绿**（后端 614 + 前端 177，另含 4 个真实 MySQL 8 集成测试在 CI / 本地 Docker 环境下运行，总计 **795 个用例**）。
+阶段 10.5 修复交付（提升机跨层独占占用与开始状态选车，零数据库迁移）：
+- **开始状态选车与提升机先占后走、出梯释放**：`WcsEngine.DispatchQueuedTasksAsync` 对源输送线被占/繁忙/有货的新入库任务保持 `Queued` 不提前选车；`HoistTransferSubState` 新增首位 `WaitingHoistAcquire`，跨层前先经 `HoistScheduler.SelectBestHoist(..., requireFreeAndIdle: true)` 选定空闲未占用提升机并 `TryAcquireHoistCabin` 独占锁，无空闲梯时穿梭车原地等待不移动，全程持锁直至目标层 `ExitingHoist` 完成后释放；`ReleaseHoistShaft` 增加 `expectedTaskId` 防跨任务误释。
+- **路径冲突超时原子切梯**：`SpaceReservationManager` 新增 `TrySwitchHoistCabin` 与 `IsHoistShaftFree`，`HoistScheduler.SelectBestHoist` 新增 `requireConflictFreeApproach`；路径冲突超时无同梯绕行路径时自动探测空闲未占用且无冲突可达的备用提升机，原子占用新梯并释放旧梯。
 阶段 10 交付（人工介入恢复、提升机防坠机与三类任务异步节拍、冲突改道根治与建模器导入导出，零数据库迁移）：
 - **仓库建模器 JSON 导入导出（10.1）**：新增 `layoutPortability.ts` 与 `useLayoutStore().importDraft()`（支持 `Ctrl+Z` 撤销），无损导出 `wcs-demo-layout` v1 并兼容导入 4 种 JSON 格式（v1 信封 / 草稿或已发布 DTO / `ApiResponse` / 模拟器 `layout.json`）与严格结构校验；权限隔离（导出全角色可用，导入仅 `Admin`）。
 - **穿梭车冲突改道与预约泄漏根治（10.2）**：根治 7 处内存预约与计时器缺陷——`RegisterPhysicalCell` 原子清理同车旧物理格防幽灵墙；等待冲突前立即释放未用前瞻 `Window`；`RecordWaitingAsync` 变更冲突键不重置 60s 计时器；两级避障改道（全量占用 → 真实物理占位）+ 原路畅通快检 + 目标格被占保护；`HoistShaft` 申请失败回滚 `HoistTransfer` 与未用窗口；相邻充电桩切换自动释放旧桩锁。

@@ -18,10 +18,15 @@
 | 8 | 测试补齐 + Docker Compose + CI + README | ✅ 完成（2026年12月01日，main `c9d3e51`，离线 590 全绿 + 4 MySQL 集成测试 = 594） |
 | 9 | 实测反馈修复与建模交互增强（第 1 层边界输送线出入口与提升机解耦、自动/手动搬离确认、醒目出库接货引导、单层多充电桩、画布拖拽平移） | ✅ 完成（2026年12月02日，main `df74ae0`，离线 712 全绿 + 4 MySQL 集成测试 = 716） |
 | 10 | 人工介入恢复、提升机防坠机与三类任务异步节拍、冲突改道根治与建模器 JSON 导入导出（零数据库迁移） | ✅ 完成（2026年12月02日，main `3cc521f`，离线 783 全绿 + 4 MySQL 集成测试 = 787） |
+| 10.5 | 提升机跨层独占占用（先占后走、出梯释放）、开始状态选车与路径冲突超时原子切梯（零数据库迁移） | ✅ 完成（2026年12月03日，main `6941731`，离线 791 全绿 + 4 MySQL 集成测试 = 795） |
 
-## 当前状态（2026年12月02日）
+## 当前状态（2026年12月03日）
 
-- 分支：`main`（阶段 10 已合并，`3cc521f`）
+- 分支：`main`（阶段 10.5 已合并，`6941731`）
+- **阶段 10.5 修复已完成**（2026年12月03日，后端离线 **614 通过** + 4 MySQL 集成测试 + 前端 **177 通过**，总计 **791 离线全绿 / 795 全量**，0 失败，零数据库迁移），交付要点：
+  - **开始状态选车**：`WcsEngine.DispatchQueuedTasksAsync` 对源输送线被占/繁忙/有货/同 tick 已申领的新入库任务保持 `Queued` 状态，不提前选车；仅在任务真正可开始时选车并 `Start()`。
+  - **提升机先占后走、出梯释放**：`HoistTransferSubState` 扩展为 6 态（新增首位 `WaitingHoistAcquire`）；进入跨层阶段先经 `HoistScheduler.SelectBestHoist(..., requireFreeAndIdle: true)` 选定空闲未占用提升机并 `TryAcquireHoistCabin` 独占锁，再进入 `ApproachingAndCallingLift` 异步移动穿梭车与空箱呼梯（无空闲梯时穿梭车原地等待不移动）；修复 `HandleStatusReportedAsync` 接近阶段持锁保护、`TryAcquireHoistShaft` 持锁者自身空箱呼梯校验与 `ReleaseHoistShaft(..., expectedTaskId)` 任务归属校验，全程持锁直至 `ExitingHoist` 完成后释放。
+  - **路径冲突超时原子切梯**：`SpaceReservationManager` 新增原子 `TrySwitchHoistCabin` 与 `IsHoistShaftFree`；`HoistScheduler.SelectBestHoist` 新增 `requireConflictFreeApproach` 与 `extraDynamicAvoid`；`WcsEngine` 在等候格被占或中间过道路径冲突超时且无同梯绕行路径时，探测空闲未占用且无冲突可达的备用提升机并原子占用新梯、释放旧梯。
 - **阶段 10 已完成**（2026年12月02日，后端 `dotnet build` 0 警告 0 错误、606 通过 + 4 个真实 MySQL 集成测试离线跳过 + 0 失败；前端 `typecheck`/`lint`/`build` 0 错误、31 文件 177 个 Vitest 用例全绿；离线 **783 个用例全绿**，含 CI MySQL 共 **787 个用例**），交付要点：
   - **仓库建模器 JSON 导入导出（阶段 10.1）**：新增 `layoutPortability.ts`（`wcs-demo-layout` v1 无损导出与 4 种格式兼容解析、严格维度/坐标/联通性校验、`Map` 防原型链穿透）与 `useLayoutStore().importDraft()`（支持 `Ctrl+Z` 撤销）；`ModelerToolbar.vue` / `LayoutModelerView.vue` 新增导出（全角色）与导入（仅 `Admin`，5 MB 上限，支持重复选同名文件）。
   - **穿梭车冲突改道与空间预约根治（阶段 10.2）**：`SpaceReservationManager` 新增 `RegisterPhysicalCell` 自动清理同车旧物理格、`GetPhysicalCellsByOthers`、`ReleaseChargingStationsExcept`、`ReleaseHoistAll`、`AdvanceMoveWindow(..., clearDirection)`；`RoutePlanner` 新增 `avoidGoalIfDynamicBlocked`；`WcsEngine` 根治 7 处预约与计时器缺陷（等待立即释放未用窗口、`RecordWaitingAsync` 换键不重置 60s 计时器、原路快检 + 目标格物理被占保护 + Tier 1/Tier 2 两级避障改道、`NeedAcquire` 井道争用回滚与延迟 `ClearWaiting`、相邻充电桩切桩释放）。
@@ -39,6 +44,7 @@
 - 阶段 8 计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-01-wcs-wms-phase-8-testing-docker-ci-readme.md`（已完成）
 - 阶段 9 计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-01-wcs-wms-phase-9-conveyor-ports-multi-charger-canvas-pan.md`（已完成）
 - 阶段 10 计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-02-wcs-wms-phase-10-recovery-hoist-reroute-portability.md`（已完成）
+- 阶段 10.5 计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-03-hoist-exclusive-occupancy-and-dispatch-fix.md`（已完成）
 
 ## 待办 / 已延后的技术债（演进备忘）
 
