@@ -398,4 +398,64 @@ public sealed class SpaceReservationAndRoutingTests
         mgr.ReleaseHoistShaft("LIFT-01", expectedTaskId: 101);
         Assert.True(mgr.IsHoistShaftFree("LIFT-01"));
     }
+
+    [Fact]
+    public void HoistScheduler_RequireFreeAndIdle_SkipsOccupiedOrShaftLockedHoists()
+    {
+        var topology = TopologyAndStateStoreTests.CreateSampleTopology();
+        var time = new TestTimeProvider();
+        var store = new DeviceStateStore(time);
+        store.ResetForLayout(topology);
+        store.ApplyStatusReport(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        store.ApplyStatusReport(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 2)));
+
+        var reservations = new SpaceReservationManager(time);
+        var planner = new RoutePlanner();
+        var scheduler = new HoistScheduler(planner, reservations, store);
+
+        // LIFT-01 轿厢已被 SHUTTLE-02 占用，LIFT-02 空闲 -> 必须选 LIFT-02
+        reservations.TryAcquireHoistCabin("SHUTTLE-02", 1, "LIFT-01", out _);
+        var sel1 = scheduler.SelectBestHoist(
+            topology, "SHUTTLE-01", new GridCoord(1, 2, 1), 1, 2,
+            isLoaded: false, new HashSet<GridCoord>(),
+            requireFreeAndIdle: true);
+        Assert.NotNull(sel1);
+        Assert.Equal("LIFT-02", sel1.HoistId);
+
+        // LIFT-02 井道也被锁定时，两台都不可用 -> 返回 null
+        reservations.TryAcquireHoistShaft("LIFT-02", 2, 1, null, out _);
+        var sel2 = scheduler.SelectBestHoist(
+            topology, "SHUTTLE-01", new GridCoord(1, 2, 1), 1, 2,
+            isLoaded: false, new HashSet<GridCoord>(),
+            requireFreeAndIdle: true);
+        Assert.Null(sel2);
+    }
+
+    [Fact]
+    public void HoistScheduler_RequireConflictFreeApproach_SkipsPhysicallyBlockedHoist()
+    {
+        var topology = TopologyAndStateStoreTests.CreateSampleTopology();
+        var time = new TestTimeProvider();
+        var store = new DeviceStateStore(time);
+        store.ResetForLayout(topology);
+        store.ApplyStatusReport(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        store.ApplyStatusReport(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
+
+        var reservations = new SpaceReservationManager(time);
+        // 物理堵死 LIFT-01 的全部源层外侧等候格 (1,2,1) 与 (1,1,2)
+        reservations.RegisterPhysicalCell("SHUTTLE-B1", new GridCoord(1, 2, 1));
+        reservations.RegisterPhysicalCell("SHUTTLE-B2", new GridCoord(1, 1, 2));
+
+        var planner = new RoutePlanner();
+        var scheduler = new HoistScheduler(planner, reservations, store);
+
+        var sel = scheduler.SelectBestHoist(
+            topology, "SHUTTLE-01", new GridCoord(1, 2, 2), 1, 2,
+            isLoaded: false, new HashSet<GridCoord>(),
+            requireFreeAndIdle: true,
+            requireConflictFreeApproach: true);
+
+        Assert.NotNull(sel);
+        Assert.Equal("LIFT-02", sel.HoistId);
+    }
 }

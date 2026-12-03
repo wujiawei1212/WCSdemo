@@ -39,11 +39,23 @@ public sealed class HoistScheduler
         bool isLoaded,
         IReadOnlySet<GridCoord> blockedCargoCells,
         GridCoord? targetCoord = null,
-        IReadOnlySet<string>? excludeHoistIds = null)
+        IReadOnlySet<string>? excludeHoistIds = null,
+        bool requireFreeAndIdle = false,
+        bool requireConflictFreeApproach = false,
+        IReadOnlySet<GridCoord>? extraDynamicAvoid = null)
     {
         ArgumentNullException.ThrowIfNull(topology);
         var occupiedStations = _reservations.GetOccupiedChargingStationCoords(shuttleId);
         var dynamicAvoid = _reservations.GetOccupiedCellsByOthers(shuttleId);
+        var approachDynamicAvoid = requireConflictFreeApproach
+            ? _reservations.GetPhysicalCellsByOthers(shuttleId)
+            : dynamicAvoid;
+        if (extraDynamicAvoid is { Count: > 0 })
+        {
+            dynamicAvoid.UnionWith(extraDynamicAvoid);
+            if (!ReferenceEquals(approachDynamicAvoid, dynamicAvoid))
+                approachDynamicAvoid.UnionWith(extraDynamicAvoid);
+        }
 
         HoistSelection? best = null;
         foreach (var lift in topology.GetLifts())
@@ -59,6 +71,14 @@ public sealed class HoistScheduler
             var liftState = _stateStore.TryGet(lift.DeviceId);
             if (liftState is not null && liftState.State is DeviceRunState.Fault or DeviceRunState.Offline)
                 continue;
+
+            if (requireFreeAndIdle
+                && (!HoistTaskPolicy.CanDispatchLiftMove(
+                        LiftTaskKind.EmptyMove, lift.DeviceId, shuttleId, _stateStore, _reservations, out _)
+                    || !_reservations.IsHoistShaftFree(lift.DeviceId)))
+            {
+                continue;
+            }
 
             var sourceWaitCells = topology.GetHoistWaitingCells(lift.DeviceId, sourceLayer);
             var targetExitCells = topology.GetHoistWaitingCells(lift.DeviceId, targetLayer);
@@ -76,6 +96,8 @@ public sealed class HoistScheduler
                     continue;
                 if (isLoaded && waitCell != shuttleCoord && blockedCargoCells.Contains(waitCell))
                     continue;
+                if (requireConflictFreeApproach && waitCell != shuttleCoord && approachDynamicAvoid.Contains(waitCell))
+                    continue;
 
                 var pathToWait = _routePlanner.FindPath(
                     topology,
@@ -84,9 +106,10 @@ public sealed class HoistScheduler
                     isLoaded,
                     blockedCargoCells,
                     occupiedStations,
-                    dynamicAvoid,
+                    approachDynamicAvoid,
                     preferConflictFree: true,
-                    allowFallbackOnDynamicBlock: true,
+                    allowFallbackOnDynamicBlock: !requireConflictFreeApproach,
+                    avoidGoalIfDynamicBlocked: requireConflictFreeApproach,
                     allowHoistAccess: false);
 
                 if (pathToWait is null)
