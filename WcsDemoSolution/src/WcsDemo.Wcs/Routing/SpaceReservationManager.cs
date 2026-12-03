@@ -228,6 +228,41 @@ public sealed class SpaceReservationManager
         }
     }
 
+    /// <summary>原子切换提升机独占占用：先校验并锁定新提升机，成功后再释放旧提升机，失败时不丢失旧锁。</summary>
+    public bool TrySwitchHoistCabin(
+        string shuttleId,
+        long taskId,
+        string oldHoistId,
+        string newHoistId,
+        out string? conflictResourceKey)
+    {
+        conflictResourceKey = null;
+        var oldKey = ReservationResourceKey.HoistCabin(oldHoistId);
+        var newKey = ReservationResourceKey.HoistCabin(newHoistId);
+        var now = _timeProvider.GetUtcNow();
+
+        lock (_gate)
+        {
+            if (IsOccupiedByOther(newKey, shuttleId))
+            {
+                conflictResourceKey = newKey.ToKeyString();
+                return false;
+            }
+
+            _reservations[newKey] = new ReservationEntry(
+                newKey, shuttleId, taskId, ReservationKind.Exclusive, StepDirection.None, now);
+
+            if (oldKey != newKey
+                && _reservations.TryGetValue(oldKey, out var oldEntry)
+                && string.Equals(oldEntry.DeviceId, shuttleId, StringComparison.OrdinalIgnoreCase))
+            {
+                _reservations.Remove(oldKey);
+            }
+
+            return true;
+        }
+    }
+
     /// <summary>释放指定穿梭车持有的全部轿厢独占锁（用于车已实报不在轿厢内时清理残留锁）。</summary>
     public void ReleaseHoistCabinsForShuttle(string shuttleId)
     {
@@ -356,13 +391,15 @@ public sealed class SpaceReservationManager
         }
     }
 
-    public void ReleaseHoistShaft(string hoistId)
+    /// <summary>释放指定提升机的井道锁；指定 expectedTaskId 时仅归属匹配才释放。</summary>
+    public void ReleaseHoistShaft(string hoistId, long? expectedTaskId = null)
     {
         var shaftKey = ReservationResourceKey.HoistShaft(hoistId);
         lock (_gate)
         {
             if (_reservations.TryGetValue(shaftKey, out var entry)
-                && string.Equals(entry.DeviceId, hoistId, StringComparison.OrdinalIgnoreCase))
+                && string.Equals(entry.DeviceId, hoistId, StringComparison.OrdinalIgnoreCase)
+                && (!expectedTaskId.HasValue || entry.TaskId == expectedTaskId.Value))
             {
                 _reservations.Remove(shaftKey);
             }
@@ -654,6 +691,14 @@ public sealed class SpaceReservationManager
                 || (allowedDeviceId is not null
                     && string.Equals(entry.DeviceId, allowedDeviceId, StringComparison.OrdinalIgnoreCase));
         }
+    }
+
+    /// <summary>检查指定提升机井道当前是否空闲（无任务持有井道锁）。</summary>
+    public bool IsHoistShaftFree(string hoistId)
+    {
+        var shaftKey = ReservationResourceKey.HoistShaft(hoistId);
+        lock (_gate)
+            return !_reservations.ContainsKey(shaftKey);
     }
 
     public void ReleasePhysicalCell(string deviceId)

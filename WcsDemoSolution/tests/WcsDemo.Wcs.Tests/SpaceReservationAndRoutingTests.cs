@@ -353,4 +353,49 @@ public sealed class SpaceReservationAndRoutingTests
         Assert.True(mgr.TryAcquireMoveWindow("SHUTTLE-02", 20, [new GridCoord(2, 2, 2), exitCoord], 2, out _));
         Assert.True(mgr.TryAcquireHoistShaft("LIFT-01", 20, targetLayer: 2, allowedShuttleAtTargetAccess: null, out _, allowedShuttleInCabin: "SHUTTLE-01"));
     }
+
+    [Fact]
+    public void TrySwitchHoistCabin_AtomicallyAcquiresNewAndReleasesOld_AndKeepsOldOnConflict()
+    {
+        var time = new TestTimeProvider();
+        var mgr = new SpaceReservationManager(time);
+
+        Assert.True(mgr.TryAcquireHoistCabin("SHUTTLE-01", 10, "LIFT-01", out _));
+        Assert.True(mgr.TryAcquireHoistCabin("SHUTTLE-02", 20, "LIFT-02", out _));
+
+        // LIFT-02 已被 SHUTTLE-02 占用时切换失败，且必须保留 SHUTTLE-01 对 LIFT-01 的原有占用
+        var blocked = mgr.TrySwitchHoistCabin("SHUTTLE-01", 10, "LIFT-01", "LIFT-02", out var conflict);
+        Assert.False(blocked);
+        Assert.Equal("HoistCabin(LIFT-02)", conflict);
+        Assert.True(mgr.IsHoistCabinFree("LIFT-01", "SHUTTLE-01"));
+        Assert.False(mgr.IsHoistCabinFree("LIFT-01", "SHUTTLE-02"));
+
+        // 释放 LIFT-02 后切换成功：原子占用 LIFT-02 并释放 LIFT-01
+        mgr.ReleaseHoistCabin("SHUTTLE-02", "LIFT-02");
+        var switched = mgr.TrySwitchHoistCabin("SHUTTLE-01", 10, "LIFT-01", "LIFT-02", out var switchConflict);
+        Assert.True(switched);
+        Assert.Null(switchConflict);
+        Assert.True(mgr.IsHoistCabinFree("LIFT-01", "SHUTTLE-02"));
+        Assert.True(mgr.IsHoistCabinFree("LIFT-02", "SHUTTLE-01"));
+        Assert.False(mgr.IsHoistCabinFree("LIFT-02", "SHUTTLE-02"));
+    }
+
+    [Fact]
+    public void IsHoistShaftFree_AndReleaseHoistShaft_EnforceTaskOwnership()
+    {
+        var time = new TestTimeProvider();
+        var mgr = new SpaceReservationManager(time);
+
+        Assert.True(mgr.IsHoistShaftFree("LIFT-01"));
+        Assert.True(mgr.TryAcquireHoistShaft("LIFT-01", taskId: 101, targetLayer: 2, null, out _));
+        Assert.False(mgr.IsHoistShaftFree("LIFT-01"));
+
+        // 他任务尝试释放不会误清 task 101 的井道锁
+        mgr.ReleaseHoistShaft("LIFT-01", expectedTaskId: 202);
+        Assert.False(mgr.IsHoistShaftFree("LIFT-01"));
+
+        // 归属任务释放后恢复空闲
+        mgr.ReleaseHoistShaft("LIFT-01", expectedTaskId: 101);
+        Assert.True(mgr.IsHoistShaftFree("LIFT-01"));
+    }
 }
