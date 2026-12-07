@@ -2255,7 +2255,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
                 _notifiedLowBatteryTasks.Remove(task.TaskNo);
                 if (task.Type is TransferTaskType.Charge or TransferTaskType.LeaveCharger)
-                    _suppressedAutoBatteryTasks.Remove((shuttleId.Trim().ToUpperInvariant(), task.Type));
+                    _suppressedAutoBatteryTasks.Remove((NormalizeDeviceKey(shuttleId), task.Type));
                 else
                     _suppressedAutoBatteryTasks.RemoveWhere(k => string.Equals(k.DeviceId, shuttleId, StringComparison.OrdinalIgnoreCase));
                 busyShuttles.Add(shuttleId);
@@ -2316,6 +2316,8 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
         var (globalPolicy, perDevice) = await LoadPoliciesAsync(scope.ServiceProvider, ct);
         ClearResolvedBatterySuppressions(topology, globalPolicy, perDevice);
+        foreach (var suppressed in _suppressedAutoBatteryTasks)
+            activeChargeShuttles.Add(suppressed.DeviceId);
         var actions = _batteryScheduler.EvaluateShuttles(
             topology, globalPolicy, perDevice, busyShuttles, activeChargeShuttles, reservedChargeTargetCoords);
 
@@ -2327,7 +2329,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             {
                 case CreateChargeTaskAction charge:
                 {
-                    if (_suppressedAutoBatteryTasks.Contains((charge.DeviceId.Trim().ToUpperInvariant(), TransferTaskType.Charge)))
+                    if (_suppressedAutoBatteryTasks.Contains((NormalizeDeviceKey(charge.DeviceId), TransferTaskType.Charge)))
                         break;
 
                     var taskNo = $"CHG-{utcNow:HHmmss}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
@@ -2343,7 +2345,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
                 case CreateLeaveChargerTaskAction leave:
                 {
-                    if (_suppressedAutoBatteryTasks.Contains((leave.DeviceId.Trim().ToUpperInvariant(), TransferTaskType.LeaveCharger)))
+                    if (_suppressedAutoBatteryTasks.Contains((NormalizeDeviceKey(leave.DeviceId), TransferTaskType.LeaveCharger)))
                         break;
 
                     _notifiedStandbyUnavailable.Remove(leave.DeviceId);
@@ -2613,7 +2615,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             return;
         }
 
-        var normalizedId = deviceId.Trim().ToUpperInvariant();
+        var normalizedId = NormalizeDeviceKey(deviceId);
         if (_suppressedAutoBatteryTasks.Add((normalizedId, taskType)))
         {
             _logger.LogWarning(
@@ -2649,6 +2651,8 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 _suppressedAutoBatteryTasks.Remove(entry);
         }
     }
+
+    private static string NormalizeDeviceKey(string deviceId) => deviceId.Trim().ToUpperInvariant();
 
     private async Task RecordWaitingAsync(
         TaskExecutionContext ctx,

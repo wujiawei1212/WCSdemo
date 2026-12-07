@@ -4156,7 +4156,8 @@ public sealed class WcsEngineTests
 
             var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
             var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
-            var task = new TransferTask("TSK-RRL-MIX", TransferTaskType.LeaveCharger, 90, "R2-C01-L01", "R1-C03-L01", "SHUTTLE-01");
+            // SHUTTLE-01 从 (3,1,1) 前往 (3,4,1)
+            var task = new TransferTask("TSK-RRL-MIX", TransferTaskType.LeaveCharger, 90, "R3-C01-L01", "R3-C04-L01", "SHUTTLE-01");
             await tasks.AddAsync(task);
             await db.SaveChangesAsync();
             taskId = task.Id;
@@ -4170,47 +4171,70 @@ public sealed class WcsEngineTests
             await Task.Delay(10);
 
         var reservations = sp.GetRequiredService<WcsDemo.Wcs.Routing.SpaceReservationManager>();
-        // 预设一个正在执行的上下文：已经有 2 次成功改道（RerouteCount = 2），但 RerouteFailureCount = 0
-        var ctx = new TaskExecutionContext(
-            taskId, "TSK-RRL-MIX", TransferTaskType.LeaveCharger, "SHUTTLE-01",
-            [new ShuttleMoveStage("SHUTTLE-01", new WcsDemo.Wcs.Topology.GridCoord(1, 1, 3), IsLoaded: false)])
-        {
-            RerouteCount = 2,
-            RerouteFailureCount = 0,
-        };
-        engine.RegisterActiveTaskForTest(ctx);
-
-        using (var startScope = sp.CreateScope())
-        {
-            var tasks = startScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
-            var db = startScope.ServiceProvider.GetRequiredService<WcsDbContext>();
-            var t = (await tasks.GetByIdAsync(taskId))!;
-            t.Start();
-            t.RecordReroute();
-            t.RecordReroute();
-            await db.SaveChangesAsync();
-        }
-
-        reservations.RegisterPhysicalCell("SHUTTLE-BLK-1", new WcsDemo.Wcs.Topology.GridCoord(1, 1, 2));
-        reservations.RegisterPhysicalCell("SHUTTLE-BLK-2", new WcsDemo.Wcs.Topology.GridCoord(1, 2, 3));
+        // 初始先堵住 (3,2,1)，迫使 SHUTTLE-01 走第 2 排主路径 (3,1,1)->(2,1,1)->(2,2,1)->(2,3,1)->(2,4,1)->(3,4,1)
+        reservations.RegisterPhysicalCell("SHUTTLE-BLK-1", new WcsDemo.Wcs.Topology.GridCoord(1, 3, 2));
 
         fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
         fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
-        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
-        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(3, 4, 1), 85));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(3, 1, 1), 85));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Busy, new Position(1, 2, 1), 85));
         fake.PostWakeup("rr-mix-start");
 
+        // 等待首步 MoveTo(2,1) 下发
         var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && !fake.SentTasks.Any(t => t.DeviceId == "SHUTTLE-01" && t.Command == DeviceCommands.MoveTo))
+            await Task.Delay(20);
+        var step1 = Assert.Single(fake.SentTasks, t => t.DeviceId == "SHUTTLE-01" && t.Command == DeviceCommands.MoveTo);
+
+        // 让 SHUTTLE-02 占住 (2,3,1)（不在当前 (2,1)-(2,2) 前瞻窗口内），SHUTTLE-01 抵达 (2,1,1) 后进入等待
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Busy, new Position(2, 3, 1), 85));
+        fake.PushAccepted("SHUTTLE-01", step1.CorrelationId);
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 84));
+        fake.PushCompleted("SHUTTLE-01", step1.CorrelationId);
+
+        deadline = DateTime.UtcNow.AddSeconds(5);
         while (DateTime.UtcNow < deadline && !notifier.WaitingEvents.Any(e => e.TaskId == taskId))
             await Task.Delay(20);
 
-        // 第 1 次改道失败：虽然 RerouteCount 已达 3，但 RerouteFailureCount = 1 < 2，绝不误判超限失败
+        // 释放 (3,2,1)，推进超时后触发第 1 次真实成功改道：经第 3 排 (2,1,1)->(3,1,1)->(3,2,1)->(3,3,1)->(3,4,1)
+        reservations.ReleasePhysicalCell("SHUTTLE-BLK-1");
         time.Advance(TimeSpan.FromSeconds(61));
-        fake.PostWakeup("rr-mix-fail-1");
+        fake.PostWakeup("rr-mix-reroute-ok");
+
         deadline = DateTime.UtcNow.AddSeconds(5);
         while (DateTime.UtcNow < deadline && notifier.ReroutedEvents.Count < 1)
             await Task.Delay(20);
+        Assert.True(notifier.ReroutedEvents[0].Succeeded);
+        Assert.Empty(notifier.FailedEvents);
+
+        // 改道成功后引擎应下发 MoveTo(3,1)（仅占用 (3,1)-(3,2) 窗口，尚未占用 (3,3)）
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && fake.SentTasks.Count(t => t.DeviceId == "SHUTTLE-01" && t.Command == DeviceCommands.MoveTo) < 2)
+            await Task.Delay(20);
+        var step2 = fake.SentTasks.Last(t => t.DeviceId == "SHUTTLE-01" && t.Command == DeviceCommands.MoveTo);
+
+        // 在完成 step2 前堵死 (3,3,1)，与 (2,3,1) 的 SHUTTLE-02 共同封死剩余通路
+        var waitCountBeforeStep2 = notifier.WaitingEvents.Count(e => e.TaskId == taskId);
+        var step2Json = System.Text.Json.JsonSerializer.SerializeToElement(step2.Args);
+        var step2Pos = new Position(step2Json.GetProperty("row").GetInt32(), step2Json.GetProperty("column").GetInt32(), 1);
+        reservations.RegisterPhysicalCell("SHUTTLE-BLK-1", new WcsDemo.Wcs.Topology.GridCoord(1, 3, 3));
+        fake.PushAccepted("SHUTTLE-01", step2.CorrelationId);
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, step2Pos, 83));
+        fake.PushCompleted("SHUTTLE-01", step2.CorrelationId);
+
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && notifier.WaitingEvents.Count(e => e.TaskId == taskId) <= waitCountBeforeStep2)
+            await Task.Delay(20);
+        Assert.True(notifier.WaitingEvents.Count(e => e.TaskId == taskId) > waitCountBeforeStep2);
+
+        // 第 1 次改道失败：虽然总改道次数 RerouteCount 已达 2（1 次成功 + 1 次失败），但 RerouteFailureCount = 1 < 2，绝不误判超限失败
+        time.Advance(TimeSpan.FromSeconds(61));
+        fake.PostWakeup("rr-mix-fail-1");
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && notifier.ReroutedEvents.Count < 2)
+            await Task.Delay(20);
+        Assert.False(notifier.ReroutedEvents[1].Succeeded);
         Assert.Empty(notifier.FailedEvents);
 
         // 第 2 次改道失败：RerouteFailureCount = 2 >= 2，此时才判失败
@@ -4219,6 +4243,8 @@ public sealed class WcsEngineTests
         deadline = DateTime.UtcNow.AddSeconds(5);
         while (DateTime.UtcNow < deadline && !notifier.FailedEvents.Any(e => e.TaskId == taskId))
             await Task.Delay(20);
+        Assert.Equal(3, notifier.ReroutedEvents.Count);
+        Assert.False(notifier.ReroutedEvents[2].Succeeded);
         Assert.Contains(notifier.FailedEvents, e => e.TaskId == taskId && e.ErrorCode == "REROUTE_LIMIT_EXCEEDED");
 
         await engine.StopAsync(CancellationToken.None);
@@ -4276,8 +4302,13 @@ public sealed class WcsEngineTests
             await Task.Delay(20);
         Assert.Contains(notifier.FailedEvents, e => e.ErrorCode == "REROUTE_LIMIT_EXCEEDED");
 
-        // 额外等待数个调度 tick，确认不会重复刷出第 2 个自动充电任务
-        await Task.Delay(100);
+        // 推进时钟并触发多个调度 tick，确认不会重复刷出第 2 个自动充电任务
+        for (var i = 0; i < 3; i++)
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            fake.PostWakeup($"chg-suppress-tick-{i}");
+            await Task.Delay(40);
+        }
         using (var checkScope = sp.CreateScope())
         {
             var tasks = checkScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
@@ -4302,6 +4333,93 @@ public sealed class WcsEngineTests
             await Task.Delay(20);
         }
         Assert.Equal(2, chargeTaskCount);
+
+        await engine.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task SuppressedChargeShuttle_DoesNotStarveOtherLowBatteryShuttleCompetingForSingleCharger()
+    {
+        var dbName = $"wcs-chg-no-starve-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedLayoutAsync(sp, twoShuttles: true);
+
+        using (var scope = sp.CreateScope())
+        {
+            var settings = scope.ServiceProvider.GetRequiredService<ISettingsService>();
+            await settings.UpdateSimulationSettingAsync(
+                new SimulationSettingUpdate(1, 2, 1.5, 4, 0.2, 0.5, 0.5, 90, 5, 0, 0,
+                    WaitTimeoutSeconds: 60, RerouteLimit: 1, AutoConfirmOutboundPickup: true),
+                "test");
+        }
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+
+        var reservations = sp.GetRequiredService<WcsDemo.Wcs.Routing.SpaceReservationManager>();
+        // 2 层充电桩被占用，全图仅剩 1 层 CHG-L01 一座空闲充电桩；先堵死其门口使 SHUTTLE-01 充电失败进入抑制
+        Assert.True(reservations.TryAcquireChargingStation("SHUTTLE-L2", null, new WcsDemo.Wcs.Topology.GridCoord(2, 1, 3), out _));
+        reservations.RegisterPhysicalCell("SHUTTLE-BLK-1", new WcsDemo.Wcs.Topology.GridCoord(1, 1, 2));
+        reservations.RegisterPhysicalCell("SHUTTLE-BLK-2", new WcsDemo.Wcs.Topology.GridCoord(1, 2, 3));
+
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 15));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(3, 4, 1), 85));
+        fake.PostWakeup("starve-shuttle1-start");
+
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && notifier.WaitingEvents.Count == 0)
+            await Task.Delay(20);
+
+        time.Advance(TimeSpan.FromSeconds(61));
+        fake.PostWakeup("starve-shuttle1-timeout");
+
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && notifier.FailedEvents.Count == 0)
+            await Task.Delay(20);
+        Assert.Contains(notifier.FailedEvents, e => e.ErrorCode == "REROUTE_LIMIT_EXCEEDED");
+
+        // 清障后 SHUTTLE-01 仍为低电量且处于抑制状态；此时 SHUTTLE-02 也进入低电量，不应被 SHUTTLE-01 抢占唯一空闲桩而饿死
+        reservations.ReleasePhysicalCell("SHUTTLE-BLK-1");
+        reservations.ReleasePhysicalCell("SHUTTLE-BLK-2");
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(3, 4, 1), 15));
+        fake.PostWakeup("starve-shuttle2-low");
+
+        TransferTask? shuttle2Charge = null;
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline)
+        {
+            using var checkScope = sp.CreateScope();
+            var tasks = checkScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var allCharge = (await tasks.ListAllAsync()).Where(t => t.Type == TransferTaskType.Charge).ToList();
+            shuttle2Charge = allCharge.FirstOrDefault(t => string.Equals(t.OrderNo, "SHUTTLE-02", StringComparison.OrdinalIgnoreCase));
+            if (shuttle2Charge is not null)
+                break;
+            await Task.Delay(20);
+        }
+
+        Assert.NotNull(shuttle2Charge);
+        Assert.Equal("CHG-L01", shuttle2Charge!.TargetCode);
+
+        // SHUTTLE-01 仍仅保留原本失败的那 1 条充电任务，未被重复刷单
+        using (var finalScope = sp.CreateScope())
+        {
+            var tasks = finalScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var shuttle1Charges = (await tasks.ListAllAsync())
+                .Where(t => t.Type == TransferTaskType.Charge && string.Equals(t.OrderNo, "SHUTTLE-01", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            var failedOnly = Assert.Single(shuttle1Charges);
+            Assert.Equal(TransferTaskStatus.Failed, failedOnly.Status);
+        }
 
         await engine.StopAsync(CancellationToken.None);
     }
