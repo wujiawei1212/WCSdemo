@@ -274,11 +274,33 @@ public sealed class BatteryChargeScheduler
         HashSet<GridCoord> claimedStandbyThisTick)
     {
         var occupiedByOthers = _reservations.GetOccupiedCellsByOthers(shuttleId);
-        foreach (var candidate in topology.FindStandbyCells(fromCoord.Layer, fromCoord))
+        var physicalByOthers = _reservations.GetPhysicalCellsByOthers(shuttleId);
+        var occupiedStations = _reservations.GetOccupiedChargingStationCoords(shuttleId);
+
+        var otherShuttlesOnSameLayer = new HashSet<GridCoord>();
+        foreach (var other in topology.GetShuttles())
         {
-            if (!occupiedByOthers.Contains(candidate) && !claimedStandbyThisTick.Contains(candidate))
-                return candidate;
+            if (string.Equals(other.DeviceId, shuttleId, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var otherState = _stateStore.TryGet(other.DeviceId);
+            if (otherState is { IsConnected: true, HasReported: true, InHoist: false, Position: GridCoord otherPos }
+                && otherPos.Layer == fromCoord.Layer
+                && otherState.State is not (DeviceRunState.Fault or DeviceRunState.Offline)
+                && !topology.IsChargingStation(otherPos))
+            {
+                otherShuttlesOnSameLayer.Add(otherPos);
+            }
         }
-        return null;
+
+        return ChargingStandbyEvaluator.SelectSafeStandbyCoord(
+            topology,
+            _routePlanner,
+            fromCoord,
+            occupiedByOthers,
+            physicalByOthers,
+            occupiedStations,
+            claimedStandbyThisTick,
+            otherShuttlesOnSameLayer);
     }
 }
