@@ -2275,7 +2275,9 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         var taskRepo = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
-        var queuedAndExec = await taskRepo.ListAllAsync(null, null, 200, ct);
+        var queuedTasks = await taskRepo.ListAllAsync(TransferTaskStatus.Queued, null, 200, ct);
+        var executingTasks = await taskRepo.ListAllAsync(TransferTaskStatus.Executing, null, 200, ct);
+        var queuedAndExec = queuedTasks.Concat(executingTasks).ToList();
         var activeChargeShuttles = queuedAndExec
             .Where(t => t.Status is TransferTaskStatus.Queued or TransferTaskStatus.Executing
                 && t.Type is TransferTaskType.Charge or TransferTaskType.LeaveCharger

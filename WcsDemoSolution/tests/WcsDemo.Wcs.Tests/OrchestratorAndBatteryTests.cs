@@ -33,7 +33,7 @@ public sealed class OrchestratorAndBatteryTests
         var hoistScheduler = new HoistScheduler(planner, reservations, store);
         var options = Microsoft.Extensions.Options.Options.Create(new WcsOptions());
         var orchestrator = new TransferTaskOrchestrator(planner, hoistScheduler, reservations, store, options);
-        var battery = new BatteryChargeScheduler(store, reservations);
+        var battery = new BatteryChargeScheduler(store, reservations, planner, hoistScheduler);
         return (topology, time, store, reservations, orchestrator, battery);
     }
 

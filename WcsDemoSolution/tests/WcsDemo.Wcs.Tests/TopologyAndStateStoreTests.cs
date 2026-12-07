@@ -84,6 +84,24 @@ public sealed class TopologyAndStateStoreTests
     }
 
     [Fact]
+    public void GetAllChargingStationsAndCellsOnLayer_ReturnsOrderedCrossLayerSnapshot()
+    {
+        var topology = CreateSampleTopology();
+
+        var allStations = topology.GetAllChargingStations();
+        Assert.Equal(2, allStations.Count);
+        Assert.Equal("CHG-L01", allStations[0].Code);
+        Assert.Equal(1, allStations[0].Layer);
+        Assert.Equal("CHG-L02", allStations[1].Code);
+        Assert.Equal(2, allStations[1].Layer);
+
+        var layer2Cells = topology.GetCellsOnLayer(2);
+        Assert.Equal(12, layer2Cells.Count);
+        Assert.All(layer2Cells, c => Assert.Equal(2, c.Layer));
+        Assert.Empty(topology.GetCellsOnLayer(99));
+    }
+
+    [Fact]
     public void Build_SupportsMultipleChargingStationsConveyorsAndFromCoordStandby()
     {
         var warehouse = new Warehouse("多桩与输送线测试仓", 3, 5, 1);

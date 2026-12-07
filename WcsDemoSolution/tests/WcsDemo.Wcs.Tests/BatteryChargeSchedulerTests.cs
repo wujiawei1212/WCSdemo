@@ -67,7 +67,9 @@ public sealed class BatteryChargeSchedulerTests
         var store = new DeviceStateStore(time);
         store.ResetForLayout(topology);
         var reservations = new SpaceReservationManager(time);
-        var scheduler = new BatteryChargeScheduler(store, reservations);
+        var planner = new RoutePlanner();
+        var hoistScheduler = new HoistScheduler(planner, reservations, store);
+        var scheduler = new BatteryChargeScheduler(store, reservations, planner, hoistScheduler);
         return (topology, store, reservations, scheduler);
     }
 
@@ -168,5 +170,122 @@ public sealed class BatteryChargeSchedulerTests
         Assert.Equal("SHUTTLE-02", leave.DeviceId);
         Assert.Equal("CHG-L1-B", leave.SourceStationCode);
         Assert.Equal("R1-C05-L01", leave.TargetStandbyCode);
+    }
+
+    private static (
+        WcsGridTopology Topology,
+        DeviceStateStore Store,
+        SpaceReservationManager Reservations,
+        BatteryChargeScheduler Scheduler) CreateThreeLayerContext(bool includeLift = true)
+    {
+        // 3 层 3 排 4 列，每层 1 个充电桩 (row=1, col=3)，1 台提升机 LIFT-01 (row=1, col=1)
+        var warehouse = new Warehouse("三层跨层充电仓", 3, 4, 3);
+        var version = new LayoutVersion(1, 1, "{}");
+        var cells = new List<GridCell>();
+        var stations = new List<ChargingStation>();
+        var buffers = new List<BufferPosition>();
+
+        for (var layer = 1; layer <= 3; layer++)
+        {
+            cells.Add(new GridCell(1, layer, 1, 1,
+                includeLift ? GridCellKind.HoistAccess : GridCellKind.Aisle,
+                GridDirection.East | GridDirection.South));
+            cells.Add(new GridCell(1, layer, 1, 2, GridCellKind.Aisle, GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new GridCell(1, layer, 1, 3, GridCellKind.ChargingStation, GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new GridCell(1, layer, 1, 4, GridCellKind.Aisle, GridDirection.South | GridDirection.West));
+
+            cells.Add(new GridCell(1, layer, 2, 1, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South));
+            cells.Add(new GridCell(1, layer, 2, 2, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new GridCell(1, layer, 2, 3, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new GridCell(1, layer, 2, 4, GridCellKind.Location, GridDirection.North | GridDirection.South | GridDirection.West));
+
+            cells.Add(new GridCell(1, layer, 3, 1, GridCellKind.Aisle, GridDirection.North | GridDirection.East));
+            cells.Add(new GridCell(1, layer, 3, 2, GridCellKind.Aisle, GridDirection.North | GridDirection.East | GridDirection.West));
+            cells.Add(new GridCell(1, layer, 3, 3, GridCellKind.Buffer, GridDirection.North | GridDirection.East | GridDirection.West));
+            cells.Add(new GridCell(1, layer, 3, 4, GridCellKind.Aisle, GridDirection.North | GridDirection.West));
+
+            stations.Add(new ChargingStation(1, $"CHG-L0{layer}", layer, 1, 3));
+            buffers.Add(new BufferPosition(1, $"BUF-L0{layer}", layer, 3, 3, 1));
+        }
+
+        var devices = new List<DeviceInstance>
+        {
+            new(1, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 2, 1, 1, 80),
+            new(1, "SHUTTLE-02", DeviceKind.Shuttle, 5102, 2, 2, 1, 80),
+            new(1, "SHUTTLE-03", DeviceKind.Shuttle, 5103, 1, 3, 1, 80),
+        };
+        if (includeLift)
+            devices.Add(new DeviceInstance(1, "LIFT-01", DeviceKind.Lift, 5301, 1, 1, 1));
+
+        var topology = WcsGridTopology.Build(warehouse, version, cells, devices, stations, buffers);
+        var time = new TestTimeProvider();
+        var store = new DeviceStateStore(time);
+        store.ResetForLayout(topology);
+        if (includeLift)
+            store.ApplyStatusReport(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+
+        var reservations = new SpaceReservationManager(time);
+        var planner = new RoutePlanner();
+        var hoistScheduler = new HoistScheduler(planner, reservations, store);
+        var scheduler = new BatteryChargeScheduler(store, reservations, planner, hoistScheduler);
+        return (topology, store, reservations, scheduler);
+    }
+
+    [Fact]
+    public void EvaluateShuttles_CurrentLayerChargersOccupied_SelectsNearestOtherLayerFreeCharger()
+    {
+        var (topology, store, reservations, scheduler) = CreateThreeLayerContext();
+        var policy = new ChargingPolicy(lowBatteryThreshold: 20, criticalBatteryThreshold: 10, targetChargeLevel: 90);
+        IReadOnlyDictionary<string, ChargingPolicy> perDevice = new Dictionary<string, ChargingPolicy>();
+
+        // 1 层充电桩被 SHUTTLE-03 占用，SHUTTLE-01 与 SHUTTLE-02 均在 1 层低电量 -> 分别选 2 层与 3 层空闲桩，且按层差优先选 2 层
+        Assert.True(reservations.TryAcquireChargingStation("SHUTTLE-03", null, new GridCoord(1, 1, 3), out _));
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-03", DeviceType.Shuttle, DeviceState.Charging, new Position(1, 3, 1), 40, ChargingState.Charging));
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 15));
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 2, 1), 15));
+
+        var actions = scheduler.EvaluateShuttles(
+            topology, policy, perDevice, new HashSet<string>(), new HashSet<string>());
+
+        Assert.Equal(2, actions.Count);
+        Assert.Contains(actions, a => a is CreateChargeTaskAction { DeviceId: "SHUTTLE-01", TargetStationCode: "CHG-L02" });
+        Assert.Contains(actions, a => a is CreateChargeTaskAction { DeviceId: "SHUTTLE-02", TargetStationCode: "CHG-L03" });
+    }
+
+    [Fact]
+    public void EvaluateShuttles_CrossLayerChargerUnreachableWithoutHealthyLift_DoesNotCreateChargeTask()
+    {
+        var (topology, store, reservations, scheduler) = CreateThreeLayerContext(includeLift: true);
+        var policy = new ChargingPolicy(lowBatteryThreshold: 20, criticalBatteryThreshold: 10, targetChargeLevel: 90);
+        IReadOnlyDictionary<string, ChargingPolicy> perDevice = new Dictionary<string, ChargingPolicy>();
+
+        Assert.True(reservations.TryAcquireChargingStation("SHUTTLE-03", null, new GridCoord(1, 1, 3), out _));
+        store.ApplyStatusReport(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Fault, new Position(1, 1, 1)));
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 15));
+
+        var actions = scheduler.EvaluateShuttles(
+            topology, policy, perDevice, new HashSet<string>(), new HashSet<string>());
+
+        Assert.Empty(actions);
+    }
+
+    [Fact]
+    public void EvaluateShuttles_ChargerPhysicallyOccupiedByOtherShuttle_SkipsToNextAvailableCharger()
+    {
+        var (topology, store, reservations, scheduler) = CreateThreeLayerContext();
+        var policy = new ChargingPolicy(lowBatteryThreshold: 20, criticalBatteryThreshold: 10, targetChargeLevel: 90);
+        IReadOnlyDictionary<string, ChargingPolicy> perDevice = new Dictionary<string, ChargingPolicy>();
+
+        // 1 层桩虽无 ChargingStation 锁，但 SHUTTLE-03 物理停在 (1,1,3) 上 -> 应跳过 1 层桩改选 2 层空闲桩
+        reservations.RegisterPhysicalCell("SHUTTLE-03", new GridCoord(1, 1, 3));
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-03", DeviceType.Shuttle, DeviceState.Idle, new Position(1, 3, 1), 85));
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 15));
+
+        var actions = scheduler.EvaluateShuttles(
+            topology, policy, perDevice, new HashSet<string>(), new HashSet<string>());
+
+        var charge = Assert.IsType<CreateChargeTaskAction>(Assert.Single(actions));
+        Assert.Equal("SHUTTLE-01", charge.DeviceId);
+        Assert.Equal("CHG-L02", charge.TargetStationCode);
     }
 }

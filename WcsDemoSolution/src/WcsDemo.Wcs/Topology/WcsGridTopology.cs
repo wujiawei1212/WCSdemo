@@ -342,6 +342,21 @@ public sealed partial class WcsGridTopology
     public IReadOnlyList<ChargingStation> GetChargingStations(int layer) =>
         _chargingStationsByLayer.TryGetValue(layer, out var stations) ? stations : [];
 
+    /// <summary>返回全仓按层、排、列稳定排序的充电桩只读列表。</summary>
+    public IReadOnlyList<ChargingStation> GetAllChargingStations() =>
+        _chargingStationsByLayer
+            .OrderBy(kv => kv.Key)
+            .SelectMany(kv => kv.Value)
+            .ToArray();
+
+    /// <summary>返回指定楼层按排、列稳定排序的网格单元只读列表。</summary>
+    public IReadOnlyList<GridCell> GetCellsOnLayer(int layer) =>
+        _cells.Values
+            .Where(c => c.Layer == layer)
+            .OrderBy(c => c.Row)
+            .ThenBy(c => c.Column)
+            .ToArray();
+
     public ChargingStation? TryGetChargingStationAt(GridCoord coord) =>
         _chargingStationByCoord.TryGetValue(coord, out var station) ? station : null;
 

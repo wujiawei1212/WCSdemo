@@ -28,15 +28,23 @@ public sealed record StandbyUnavailableAction(
 /// <summary>穿梭车电量门禁、自动充电与充满离桩调度策略。</summary>
 public sealed class BatteryChargeScheduler
 {
+    private static readonly IReadOnlySet<GridCoord> EmptyCoords = new HashSet<GridCoord>();
+
     private readonly DeviceStateStore _stateStore;
     private readonly SpaceReservationManager _reservations;
+    private readonly RoutePlanner _routePlanner;
+    private readonly HoistScheduler _hoistScheduler;
 
     public BatteryChargeScheduler(
         DeviceStateStore stateStore,
-        SpaceReservationManager reservations)
+        SpaceReservationManager reservations,
+        RoutePlanner routePlanner,
+        HoistScheduler hoistScheduler)
     {
         _stateStore = stateStore;
         _reservations = reservations;
+        _routePlanner = routePlanner;
+        _hoistScheduler = hoistScheduler;
     }
 
     public ChargingPolicy ResolvePolicy(
@@ -119,7 +127,7 @@ public sealed class BatteryChargeScheduler
                 continue;
             }
 
-            // 2. 空闲且不在充电桩上且电量低于阈值 -> 选择同层最近且未被占用/预约的空闲充电桩
+            // 2. 空闲且不在充电桩上且电量低于阈值 -> 优先同层最近空闲可达充电桩，同层无可用时跨层选择空闲可达充电桩
             if (!atStation
                 && state.State == DeviceRunState.Idle
                 && state.BatteryLevel is double level
@@ -148,31 +156,115 @@ public sealed class BatteryChargeScheduler
         IReadOnlySet<GridCoord>? reservedChargeTargetCoords,
         HashSet<GridCoord> claimedStationsThisTick)
     {
-        ChargingStation? best = null;
-        var bestDistance = int.MaxValue;
+        var occupiedStations = _reservations.GetOccupiedChargingStationCoords(shuttleId);
+        var otherPhysical = _reservations.GetPhysicalCellsByOthers(shuttleId);
+
+        bool IsStationAvailable(GridCoord coord) =>
+            !_reservations.IsChargingStationOccupiedByOther(coord, shuttleId)
+            && (reservedChargeTargetCoords is null || !reservedChargeTargetCoords.Contains(coord))
+            && !claimedStationsThisTick.Contains(coord)
+            && !otherPhysical.Contains(coord);
+
+        // 1. 同层优先：优先选择当前层无物理阻挡且路径最短的空闲充电桩，其次当前层静态可达且距离最近的空闲充电桩
+        ChargingStation? bestSameLayer = null;
+        var bestSameLayerConflictPenalty = int.MaxValue;
+        var bestSameLayerDistance = int.MaxValue;
 
         foreach (var station in topology.GetChargingStations(shuttlePos.Layer))
         {
             var coord = new GridCoord(station.Layer, station.Row, station.Column);
-            if (_reservations.IsChargingStationOccupiedByOther(coord, shuttleId))
-                continue;
-            if (reservedChargeTargetCoords is not null && reservedChargeTargetCoords.Contains(coord))
-                continue;
-            if (claimedStationsThisTick.Contains(coord))
+            if (!IsStationAvailable(coord))
                 continue;
 
-            var distance = Math.Abs(coord.Row - shuttlePos.Row) + Math.Abs(coord.Column - shuttlePos.Column);
-            if (best is null
-                || distance < bestDistance
-                || (distance == bestDistance
-                    && string.Compare(station.Code, best.Code, StringComparison.Ordinal) < 0))
+            var conflictFreePath = _routePlanner.FindPath(
+                topology,
+                shuttlePos,
+                coord,
+                isLoaded: false,
+                EmptyCoords,
+                occupiedStations,
+                otherPhysical,
+                preferConflictFree: true,
+                allowFallbackOnDynamicBlock: false,
+                avoidGoalIfDynamicBlocked: true,
+                allowHoistAccess: false);
+
+            var path = conflictFreePath ?? _routePlanner.FindPath(
+                topology,
+                shuttlePos,
+                coord,
+                isLoaded: false,
+                EmptyCoords,
+                occupiedStations,
+                dynamicAvoidCells: null,
+                preferConflictFree: false,
+                allowFallbackOnDynamicBlock: true,
+                avoidGoalIfDynamicBlocked: false,
+                allowHoistAccess: false);
+
+            if (path is null)
+                continue;
+
+            var conflictPenalty = conflictFreePath is not null ? 0 : 1;
+            var distance = path.Count - 1;
+            if (bestSameLayer is null
+                || conflictPenalty < bestSameLayerConflictPenalty
+                || (conflictPenalty == bestSameLayerConflictPenalty && distance < bestSameLayerDistance)
+                || (conflictPenalty == bestSameLayerConflictPenalty
+                    && distance == bestSameLayerDistance
+                    && string.Compare(station.Code, bestSameLayer.Code, StringComparison.Ordinal) < 0))
             {
-                best = station;
-                bestDistance = distance;
+                bestSameLayer = station;
+                bestSameLayerConflictPenalty = conflictPenalty;
+                bestSameLayerDistance = distance;
             }
         }
 
-        return best;
+        if (bestSameLayer is not null)
+            return bestSameLayer;
+
+        // 2. 同层无可用充电桩时：遍历其他层空闲充电桩，校验经健康提升机跨层可达，按层差最小 -> 综合路由代价最小 -> 编码字典序择优
+        ChargingStation? bestCrossLayer = null;
+        var bestLayerDiff = int.MaxValue;
+        var bestHoistScore = int.MaxValue;
+
+        foreach (var station in topology.GetAllChargingStations())
+        {
+            if (station.Layer == shuttlePos.Layer)
+                continue;
+
+            var coord = new GridCoord(station.Layer, station.Row, station.Column);
+            if (!IsStationAvailable(coord))
+                continue;
+
+            var hoist = _hoistScheduler.SelectBestHoist(
+                topology,
+                shuttleId,
+                shuttlePos,
+                shuttlePos.Layer,
+                station.Layer,
+                isLoaded: false,
+                EmptyCoords,
+                targetCoord: coord);
+
+            if (hoist is null)
+                continue;
+
+            var layerDiff = Math.Abs(station.Layer - shuttlePos.Layer);
+            if (bestCrossLayer is null
+                || layerDiff < bestLayerDiff
+                || (layerDiff == bestLayerDiff && hoist.Score < bestHoistScore)
+                || (layerDiff == bestLayerDiff
+                    && hoist.Score == bestHoistScore
+                    && string.Compare(station.Code, bestCrossLayer.Code, StringComparison.Ordinal) < 0))
+            {
+                bestCrossLayer = station;
+                bestLayerDiff = layerDiff;
+                bestHoistScore = hoist.Score;
+            }
+        }
+
+        return bestCrossLayer;
     }
 
     private GridCoord? SelectAvailableStandbyCoord(
