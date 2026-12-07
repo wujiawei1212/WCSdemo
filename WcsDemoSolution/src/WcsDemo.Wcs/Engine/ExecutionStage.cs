@@ -187,6 +187,9 @@ public sealed class TaskExecutionContext
 
     public int RerouteCount { get; set; }
 
+    /// <summary>本次任务执行周期内改道失败次数（不含改道成功与切梯成功）。</summary>
+    public int RerouteFailureCount { get; set; }
+
     /// <summary>当前任务持有的输送线口独占锁对应的设备编号。</summary>
     public string? HeldConveyorId { get; set; }
 

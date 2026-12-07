@@ -66,6 +66,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
     private readonly Dictionary<long, TaskExecutionContext> _activeTasks = new();
     private readonly HashSet<string> _notifiedLowBatteryTasks = new(StringComparer.Ordinal);
     private readonly HashSet<string> _notifiedStandbyUnavailable = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<(string DeviceId, TransferTaskType Type)> _suppressedAutoBatteryTasks = new();
     private readonly ConcurrentQueue<ConfirmPickupRequest> _confirmPickupQueue = new();
     private readonly ConcurrentQueue<ResetDeviceRequest> _resetDeviceQueue = new();
     private readonly ConcurrentQueue<UpdateConveyorStateRequest> _conveyorStateQueue = new();
@@ -380,6 +381,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         Volatile.Write(ref _activeTaskCount, 0);
         _notifiedLowBatteryTasks.Clear();
         _notifiedStandbyUnavailable.Clear();
+        _suppressedAutoBatteryTasks.Clear();
         _topologyLoadedAt = _timeProvider.GetUtcNow();
         _recoveryPending = true;
         _waitingPickupLocksRestored = false;
@@ -788,7 +790,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             var stages = _orchestrator.BuildStagesForRecovery(topology, task, shuttleId, blockedCargo, steps);
             if (stages is null)
             {
-                await MarkTaskFailedDirectAsync(scope.ServiceProvider, task, "RECOVERY_PLAN_FAILED", ct);
+                await MarkTaskFailedDirectAsync(scope.ServiceProvider, task, "RECOVERY_PLAN_FAILED", ct, shuttleId);
                 continue;
             }
 
@@ -2040,11 +2042,16 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
 
         ctx.RerouteCount++;
+        if (!rerouteSucceeded)
+            ctx.RerouteFailureCount++;
+
         var detail = rerouteSucceeded
             ? (usedTier2
                 ? $"等待超时 {waitTimeoutSeconds}s 二级避障改道成功：{string.Join(" -> ", newPath!)}"
                 : $"等待超时 {waitTimeoutSeconds}s 改道成功：{string.Join(" -> ", newPath!)}")
-            : $"等待超时 {waitTimeoutSeconds}s 改道失败：无可用无冲突替代路径";
+            : (rerouteLimit > 0
+                ? $"等待超时 {waitTimeoutSeconds}s 改道失败（第 {ctx.RerouteFailureCount}/{rerouteLimit} 次）：无可用无冲突替代路径"
+                : $"等待超时 {waitTimeoutSeconds}s 改道失败（第 {ctx.RerouteFailureCount} 次，不限上限）：无可用无冲突替代路径");
 
         using (var scope = _scopeFactory.CreateScope())
         {
@@ -2070,7 +2077,9 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             return MoveTimeoutOutcome.ResumedOrRerouted;
         }
 
-        if (_options.FailTaskWhenRerouteLimitExceeded && ctx.RerouteCount > rerouteLimit)
+        if (_options.FailTaskWhenRerouteLimitExceeded
+            && rerouteLimit > 0
+            && ctx.RerouteFailureCount >= rerouteLimit)
         {
             await FailStepAndTaskAsync(ctx, "REROUTE_LIMIT_EXCEEDED", detail, ct);
             return MoveTimeoutOutcome.NotHandled;
@@ -2229,7 +2238,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
                 if (stages is null)
                 {
-                    await MarkTaskFailedDirectAsync(scope.ServiceProvider, task, "NO_ROUTE", ct);
+                    await MarkTaskFailedDirectAsync(scope.ServiceProvider, task, "NO_ROUTE", ct, shuttleId);
                     continue;
                 }
 
@@ -2245,6 +2254,10 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                     claimedInboundConveyors.Add(inboundSourceConveyorId);
 
                 _notifiedLowBatteryTasks.Remove(task.TaskNo);
+                if (task.Type is TransferTaskType.Charge or TransferTaskType.LeaveCharger)
+                    _suppressedAutoBatteryTasks.Remove((shuttleId.Trim().ToUpperInvariant(), task.Type));
+                else
+                    _suppressedAutoBatteryTasks.RemoveWhere(k => string.Equals(k.DeviceId, shuttleId, StringComparison.OrdinalIgnoreCase));
                 busyShuttles.Add(shuttleId);
                 var ctx = new TaskExecutionContext(task.Id, task.TaskNo, task.Type, shuttleId, stages)
                 {
@@ -2302,6 +2315,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var (globalPolicy, perDevice) = await LoadPoliciesAsync(scope.ServiceProvider, ct);
+        ClearResolvedBatterySuppressions(topology, globalPolicy, perDevice);
         var actions = _batteryScheduler.EvaluateShuttles(
             topology, globalPolicy, perDevice, busyShuttles, activeChargeShuttles, reservedChargeTargetCoords);
 
@@ -2313,6 +2327,9 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             {
                 case CreateChargeTaskAction charge:
                 {
+                    if (_suppressedAutoBatteryTasks.Contains((charge.DeviceId.Trim().ToUpperInvariant(), TransferTaskType.Charge)))
+                        break;
+
                     var taskNo = $"CHG-{utcNow:HHmmss}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
                     var task = new TransferTask(
                         taskNo, TransferTaskType.Charge, charge.Priority,
@@ -2326,6 +2343,9 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
                 case CreateLeaveChargerTaskAction leave:
                 {
+                    if (_suppressedAutoBatteryTasks.Contains((leave.DeviceId.Trim().ToUpperInvariant(), TransferTaskType.LeaveCharger)))
+                        break;
+
                     _notifiedStandbyUnavailable.Remove(leave.DeviceId);
                     var taskNo = $"LCH-{utcNow:HHmmss}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
                     var task = new TransferTask(
@@ -2459,6 +2479,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         _activeTasks.Remove(ctx.TaskId);
         Volatile.Write(ref _activeTaskCount, _activeTasks.Count);
         _notifiedLowBatteryTasks.Remove(ctx.TaskNo);
+        SuppressAutoBatteryTask(ctx.AssignedShuttleId, ctx.TaskType, errorCode);
 
         // 释放未用窗口与提升机资源，保留/清理异常车物理占位
         var st = _stateStore.TryGet(ctx.AssignedShuttleId);
@@ -2570,14 +2591,63 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         IServiceProvider sp,
         TransferTask task,
         string errorCode,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? shuttleId = null)
     {
         _notifiedLowBatteryTasks.Remove(task.TaskNo);
+        var targetDeviceId = !string.IsNullOrWhiteSpace(shuttleId) ? shuttleId : task.OrderNo;
+        if (!string.IsNullOrWhiteSpace(targetDeviceId))
+            SuppressAutoBatteryTask(targetDeviceId, task.Type, errorCode);
         var callback = sp.GetRequiredService<ITaskCompletionCallback>();
         await callback.OnTaskFailedAsync(task.Id, errorCode, ct);
         await _notifier.NotifyTaskFailedAsync(new TaskTerminalEvent(
             task.Id, task.TaskNo, task.Type, TransferTaskStatus.Failed,
             errorCode, _timeProvider.GetUtcNow().UtcDateTime), ct);
+    }
+
+    private void SuppressAutoBatteryTask(string deviceId, TransferTaskType taskType, string errorCode)
+    {
+        if (taskType is not (TransferTaskType.Charge or TransferTaskType.LeaveCharger)
+            || string.IsNullOrWhiteSpace(deviceId))
+        {
+            return;
+        }
+
+        var normalizedId = deviceId.Trim().ToUpperInvariant();
+        if (_suppressedAutoBatteryTasks.Add((normalizedId, taskType)))
+        {
+            _logger.LogWarning(
+                "穿梭车 {DeviceId} 的 {TaskType} 任务因 {ErrorCode} 失败，已暂停自动重复生成同类任务，直到条件解除、人工派发或设备复位",
+                deviceId, taskType, errorCode);
+        }
+    }
+
+    private void ClearResolvedBatterySuppressions(
+        WcsGridTopology topology,
+        ChargingPolicy globalPolicy,
+        IReadOnlyDictionary<string, ChargingPolicy> perDevice)
+    {
+        if (_suppressedAutoBatteryTasks.Count == 0)
+            return;
+
+        foreach (var entry in _suppressedAutoBatteryTasks.ToArray())
+        {
+            var st = _stateStore.TryGet(entry.DeviceId);
+            if (st is not { HasReported: true, Position: not null })
+                continue;
+
+            var atStation = topology.TryGetChargingStationAt(st.Position.Value) is not null;
+            var policy = _batteryScheduler.ResolvePolicy(st.DeviceId, globalPolicy, perDevice);
+            var shouldClear = entry.Type switch
+            {
+                TransferTaskType.Charge => atStation || (st.BatteryLevel is double lvl && lvl >= policy.LowBatteryThreshold),
+                TransferTaskType.LeaveCharger => !atStation || st.ChargingState != DeviceChargingState.FullyCharged,
+                _ => true,
+            };
+
+            if (shouldClear)
+                _suppressedAutoBatteryTasks.Remove(entry);
+        }
     }
 
     private async Task RecordWaitingAsync(
@@ -2928,6 +2998,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
                 // 4. 更新内存状态、立刻刷库并广播 SignalR
                 var restored = _stateStore.ResetDeviceToDefault(device);
+                _suppressedAutoBatteryTasks.Clear();
                 await FlushDirtySnapshotsAsync(forceAll: false, ct, ignoreInterval: true);
                 await _notifier.NotifyDeviceStatusChangedAsync(ToStatusEvent(restored), ct);
                 foreach (var unbound in unboundShuttles)

@@ -26,8 +26,8 @@ public sealed class WcsOptions
 
     public int ReservationWindowAhead { get; set; } = 2;
 
-    /// <summary>改道次数超过上限后是否自动将任务标记为失败（默认仅告警挂起）。</summary>
-    public bool FailTaskWhenRerouteLimitExceeded { get; set; } = false;
+    /// <summary>改道失败次数达到上限（SimulationSetting.RerouteLimit > 0）后是否自动将任务标记为失败（默认启用）。</summary>
+    public bool FailTaskWhenRerouteLimitExceeded { get; set; } = true;
 
     public int ConveyorInboundFromSegment { get; set; } = 1;
 
