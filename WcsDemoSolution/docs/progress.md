@@ -19,10 +19,15 @@
 | 9 | 实测反馈修复与建模交互增强（第 1 层边界输送线出入口与提升机解耦、自动/手动搬离确认、醒目出库接货引导、单层多充电桩、画布拖拽平移） | ✅ 完成（2026年12月02日，main `df74ae0`，离线 712 全绿 + 4 MySQL 集成测试 = 716） |
 | 10 | 人工介入恢复、提升机防坠机与三类任务异步节拍、冲突改道根治与建模器 JSON 导入导出（零数据库迁移） | ✅ 完成（2026年12月02日，main `3cc521f`，离线 783 全绿 + 4 MySQL 集成测试 = 787） |
 | 10.5 | 提升机跨层独占占用（先占后走、出梯释放）、开始状态选车与路径冲突超时原子切梯（零数据库迁移） | ✅ 完成（2026年12月03日，main `6941731`，离线 791 全绿 + 4 MySQL 集成测试 = 795） |
+| 10.6 | 跨层空闲充电桩选择、充满离桩防堵桩连通性评估与改道失败上限生效（零数据库迁移） | ✅ 完成（2026年12月07日，离线 805 全绿 + 5 MySQL 集成测试 = 810） |
 
-## 当前状态（2026年12月03日）
+## 当前状态（2026年12月07日）
 
-- 分支：`main`（阶段 10.5 已合并，`6941731`）
+- 分支：`fix/charging-standby-reroute`（阶段 10.6 修复已完成，待合并至 `main`）
+- **阶段 10.6 修复已完成**（2026年12月07日，后端 `dotnet build` 0 警告 0 错误，后端 Contracts 32 + Domain 156 + Infrastructure 50〔含 45 离线 + 5 真实 MySQL 集成测试〕+ Wms 109 + Wcs 112 + WebApi 38 + DeviceSimulator 136 = **633 通过**；前端 `npm run typecheck` 0 错误、Vitest 31 文件 = **177 通过**；总计 **805 离线全绿 / 810 全量通过**，0 失败，0 跳过，零数据库迁移），交付要点：
+  - **跨层空闲可达充电桩选择**：`WcsGridTopology` 新增 `GetAllChargingStations()` 与 `GetCellsOnLayer(int layer)`；`BatteryChargeScheduler` 注入 `RoutePlanner` 与 `HoistScheduler`，在同层无可用充电桩时按「同层优先 → 跨层空闲可达」自动选桩，校验同层到达空闲提升机且目标层从井道等候格可达目标桩，并过滤物理占位阻挡。
+  - **充满离桩防堵桩连通性评估**：新增独立无状态评估器 `ChargingStandbyEvaluator`，对离桩候选待命格校验「从充电桩可达」及「停驻后不阻断本层充电桩与提升机等候格/其余待命格连通（硬底线 + 三级偏好）」，由 `BatteryChargeScheduler.SelectAvailableStandbyCoord` 接入。
+  - **改道失败上限生效与自动电池任务防刷保护**：`WcsOptions.FailTaskWhenRerouteLimitExceeded` 与 `WcsDemoWebApi/appsettings.json` 默认开启（`true`）；`TaskExecutionContext` 新增 `RerouteFailureCount`（仅计失败改道，不计成功改道），精确执行 `rerouteLimit > 0 && RerouteFailureCount >= rerouteLimit` 失败判定（`0` 表示不限）；`EvaluateBatteryPoliciesAsync` 仅查询活跃 `Queued`/`Executing` 任务并引入 `_suppressedAutoBatteryTasks` 防止失败后无限重刷且不抢占其他低电量车可用桩位，复位设备后解除抑制。
 - **阶段 10.5 修复已完成**（2026年12月03日，后端离线 **614 通过** + 4 MySQL 集成测试 + 前端 **177 通过**，总计 **791 离线全绿 / 795 全量**，0 失败，零数据库迁移），交付要点：
   - **开始状态选车**：`WcsEngine.DispatchQueuedTasksAsync` 对源输送线被占/繁忙/有货/同 tick 已申领的新入库任务保持 `Queued` 状态，不提前选车；仅在任务真正可开始时选车并 `Start()`。
   - **提升机先占后走、出梯释放**：`HoistTransferSubState` 扩展为 6 态（新增首位 `WaitingHoistAcquire`）；进入跨层阶段先经 `HoistScheduler.SelectBestHoist(..., requireFreeAndIdle: true)` 选定空闲未占用提升机并 `TryAcquireHoistCabin` 独占锁，再进入 `ApproachingAndCallingLift` 异步移动穿梭车与空箱呼梯（无空闲梯时穿梭车原地等待不移动）；修复 `HandleStatusReportedAsync` 接近阶段持锁保护、`TryAcquireHoistShaft` 持锁者自身空箱呼梯校验与 `ReleaseHoistShaft(..., expectedTaskId)` 任务归属校验，全程持锁直至 `ExitingHoist` 完成后释放。
@@ -45,6 +50,7 @@
 - 阶段 9 计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-01-wcs-wms-phase-9-conveyor-ports-multi-charger-canvas-pan.md`（已完成）
 - 阶段 10 计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-02-wcs-wms-phase-10-recovery-hoist-reroute-portability.md`（已完成）
 - 阶段 10.5 计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-03-hoist-exclusive-occupancy-and-dispatch-fix.md`（已完成）
+- 阶段 10.6 计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-07-charging-standby-and-reroute-limit-fix.md`（已完成）
 
 ## 待办 / 已延后的技术债（演进备忘）
 

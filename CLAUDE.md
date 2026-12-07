@@ -23,9 +23,13 @@
 
 修改任何代码前先读该文档，遵循其中的项目结构与依赖方向（Domain/Contracts 零依赖，依赖只指向内侧）。
 
-## 当前阶段（2026年12月03日）
+## 当前阶段（2026年12月07日）
 
-阶段 1–10 及阶段 10.5 修复已**全部完成并合并至 `main`**，离线全量 **791 个测试全绿**（后端 614 + 前端 177，另含 4 个真实 MySQL 8 集成测试在 CI / 本地 Docker 环境下运行，总计 **795 个用例**）。
+阶段 1–10 及阶段 10.5 已**全部完成并合并至 `main`**，阶段 10.6 修复已在分支 `fix/charging-standby-reroute` 完成全量验证：离线全量 **805 个测试全绿**（后端 628 + 前端 177），另含 5 个真实 MySQL 8 集成测试在本地 Docker / CI 环境下通过，总计 **810 个用例全绿**（0 失败，0 跳过）。
+阶段 10.6 修复交付（跨层空闲充电桩选择、充满离桩防堵桩连通性评估与改道失败上限生效，零数据库迁移）：
+- **跨层空闲可达充电桩选择**：`WcsGridTopology` 新增 `GetAllChargingStations()` 与 `GetCellsOnLayer(int layer)`；`BatteryChargeScheduler` 注入 `RoutePlanner` 与 `HoistScheduler`，在同层无可用充电桩时按「同层优先 → 跨层空闲可达」自动选桩（校验同层到达空闲提升机及目标层从井道等候格可达目标桩，并过滤物理占位阻挡）。
+- **充满离桩防堵桩连通性评估**：新增 `ChargingStandbyEvaluator`，对离桩候选待命格校验「从充电桩可达」及「停驻后不阻断本层充电桩与提升机等候格连通性（硬底线 + 三级偏好）」，由 `BatteryChargeScheduler.SelectAvailableStandbyCoord` 接入。
+- **改道失败上限生效与自动电池任务防刷保护**：`WcsOptions.FailTaskWhenRerouteLimitExceeded` 与 `WcsDemoWebApi/appsettings.json` 默认改为 `true`；`TaskExecutionContext` 分离 `RerouteFailureCount`（仅计改道失败），精确执行 `rerouteLimit > 0 && RerouteFailureCount >= rerouteLimit` 失败判定（`0 = 不限`）；`EvaluateBatteryPoliciesAsync` 仅查询活跃 `Queued`/`Executing` 任务并新增 `_suppressedAutoBatteryTasks` 防止自动充电/离桩失败后无限重刷且不饿死其他低电量穿梭车。
 阶段 10.5 修复交付（提升机跨层独占占用与开始状态选车，零数据库迁移）：
 - **开始状态选车与提升机先占后走、出梯释放**：`WcsEngine.DispatchQueuedTasksAsync` 对源输送线被占/繁忙/有货的新入库任务保持 `Queued` 不提前选车；`HoistTransferSubState` 新增首位 `WaitingHoistAcquire`，跨层前先经 `HoistScheduler.SelectBestHoist(..., requireFreeAndIdle: true)` 选定空闲未占用提升机并 `TryAcquireHoistCabin` 独占锁，无空闲梯时穿梭车原地等待不移动，全程持锁直至目标层 `ExitingHoist` 完成后释放；`ReleaseHoistShaft` 增加 `expectedTaskId` 防跨任务误释。
 - **路径冲突超时原子切梯**：`SpaceReservationManager` 新增 `TrySwitchHoistCabin` 与 `IsHoistShaftFree`，`HoistScheduler.SelectBestHoist` 新增 `requireConflictFreeApproach`；路径冲突超时无同梯绕行路径时自动探测空闲未占用且无冲突可达的备用提升机，原子占用新梯并释放旧梯。

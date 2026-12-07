@@ -4423,4 +4423,223 @@ public sealed class WcsEngineTests
 
         await engine.StopAsync(CancellationToken.None);
     }
+
+    [Fact]
+    public async Task CrossLayerChargingAndSafeLeaveCharger_FullCycleKeepsChargerReachable()
+    {
+        var dbName = $"wcs-xlayer-chg-leave-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+
+        // 构建 2 层 3×4 瓶颈充电桩仓库：每层充电桩在 (3,4) 仅北通 (2,4)（门口设为 Buffer 作为陷阱），安全缓冲位在 (3,2)
+        using (var scope = sp.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+            var layouts = scope.ServiceProvider.GetRequiredService<ILayoutRepository>();
+            var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+            var policies = scope.ServiceProvider.GetRequiredService<IChargingPolicyRepository>();
+            var settings = scope.ServiceProvider.GetRequiredService<ISimulationSettingRepository>();
+
+            var warehouse = new Warehouse("跨层充电与安全离桩仓", 3, 4, 2);
+            await layouts.AddWarehouseAsync(warehouse);
+            await db.SaveChangesAsync();
+            var version = new LayoutVersion(warehouse.Id, 1, "{}");
+            await layouts.AddVersionAsync(version);
+            await db.SaveChangesAsync();
+            warehouse.SetCurrentVersion(1);
+
+            var cells = new List<GridCell>();
+            var stations = new List<ChargingStation>();
+            var buffers = new List<BufferPosition>();
+            for (var layer = 1; layer <= 2; layer++)
+            {
+                cells.Add(new GridCell(version.Id, layer, 1, 1, GridCellKind.HoistAccess, GridDirection.East | GridDirection.South));
+                cells.Add(new GridCell(version.Id, layer, 1, 2, GridCellKind.Aisle, GridDirection.West | GridDirection.East | GridDirection.South));
+                cells.Add(new GridCell(version.Id, layer, 1, 3, GridCellKind.Aisle, GridDirection.West | GridDirection.East));
+                cells.Add(new GridCell(version.Id, layer, 1, 4, GridCellKind.Aisle, GridDirection.West | GridDirection.South));
+
+                cells.Add(new GridCell(version.Id, layer, 2, 1, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South));
+                cells.Add(new GridCell(version.Id, layer, 2, 2, GridCellKind.Location, GridDirection.North | GridDirection.West | GridDirection.South));
+                cells.Add(new GridCell(version.Id, layer, 2, 3, GridCellKind.Location, GridDirection.None));
+                cells.Add(new GridCell(version.Id, layer, 2, 4, GridCellKind.Buffer, GridDirection.North | GridDirection.South));
+
+                cells.Add(new GridCell(version.Id, layer, 3, 1, layer == 1 ? GridCellKind.Conveyor : GridCellKind.Aisle, GridDirection.North | GridDirection.East));
+                cells.Add(new GridCell(version.Id, layer, 3, 2, GridCellKind.Buffer, GridDirection.North | GridDirection.West));
+                cells.Add(new GridCell(version.Id, layer, 3, 3, GridCellKind.Location, GridDirection.None));
+                cells.Add(new GridCell(version.Id, layer, 3, 4, GridCellKind.ChargingStation, GridDirection.North));
+
+                stations.Add(new ChargingStation(version.Id, $"CHG-L0{layer}", layer, 3, 4));
+                buffers.Add(new BufferPosition(version.Id, $"BUF-DOOR-L0{layer}", layer, 2, 4, 1));
+                buffers.Add(new BufferPosition(version.Id, $"BUF-SAFE-L0{layer}", layer, 3, 2, 1));
+
+                await locations.AddRangeAsync(
+                [
+                    new Location($"R2-C01-L0{layer}", 2, 1, layer),
+                    new Location($"R2-C02-L0{layer}", 2, 2, layer),
+                ]);
+            }
+
+            await layouts.AddGridCellsAsync(cells);
+            await layouts.AddChargingStationsAsync(stations);
+            await layouts.AddBufferPositionsAsync(buffers);
+            await layouts.AddDeviceInstancesAsync(
+            [
+                new DeviceInstance(version.Id, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 2, 1, 1, 15),
+                new DeviceInstance(version.Id, "SHUTTLE-02", DeviceKind.Shuttle, 5102, 3, 4, 1, 45),
+                new DeviceInstance(version.Id, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 3, 1, 1),
+                new DeviceInstance(version.Id, "LIFT-01", DeviceKind.Lift, 5301, 1, 1, 1),
+            ]);
+            await policies.AddAsync(new ChargingPolicy(lowBatteryThreshold: 20, criticalBatteryThreshold: 10, targetChargeLevel: 90));
+            await settings.AddAsync(new SimulationSetting(waitTimeoutSeconds: 60, rerouteLimit: 2));
+            await db.SaveChangesAsync();
+        }
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+
+        // SHUTTLE-02 正在 1 层充电桩充电，SHUTTLE-01 在 1 层低电量 -> 应跨层去 2 层 CHG-L02 充电
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Charging, new Position(3, 4, 1), 45, ChargingState.Charging));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 15));
+        fake.PostWakeup("xlayer-charge-start");
+
+        // 自动驱动 LIFT-01 与 SHUTTLE-01 完成跨层充电，再上报充满并驱动完成安全离桩
+        var handled = 0;
+        var shuttle1Pos = new Position(2, 1, 1);
+        var shuttle1Battery = 15.0;
+        var shuttle1InHoist = false;
+        string? shuttle1HoistId = null;
+        var reportedFull = false;
+
+        var deadline = DateTime.UtcNow.AddSeconds(8);
+        while (DateTime.UtcNow < deadline
+            && notifier.CompletedEvents.All(e => e.TaskType != TransferTaskType.LeaveCharger))
+        {
+            while (handled < fake.SentTasks.Count)
+            {
+                var (devId, corr, cmd, args) = fake.SentTasks[handled++];
+                fake.PushAccepted(devId, corr);
+                var json = System.Text.Json.JsonSerializer.SerializeToElement(args);
+
+                if (devId == "LIFT-01")
+                {
+                    var layer = json.GetProperty("layer").GetInt32();
+                    fake.PushStatus(new DeviceStatus(devId, DeviceType.Lift, DeviceState.Idle, new Position(1, 1, layer)));
+                    if (shuttle1InHoist)
+                    {
+                        shuttle1Pos = new Position(1, 1, layer);
+                        fake.PushStatus(new DeviceStatus(
+                            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle,
+                            shuttle1Pos, shuttle1Battery, IsLoaded: false, InHoist: true, HoistId: shuttle1HoistId));
+                    }
+                }
+                else if (devId == "SHUTTLE-01")
+                {
+                    if (cmd == DeviceCommands.MoveTo)
+                    {
+                        shuttle1Pos = new Position(
+                            json.GetProperty("row").GetInt32(),
+                            json.GetProperty("column").GetInt32(),
+                            shuttle1Pos.Layer);
+                    }
+                    else if (cmd == DeviceCommands.EnterHoist)
+                    {
+                        shuttle1InHoist = true;
+                        shuttle1HoistId = json.GetProperty("hoistId").GetString();
+                    }
+                    else if (cmd == DeviceCommands.ExitHoist)
+                    {
+                        shuttle1InHoist = false;
+                        shuttle1HoistId = null;
+                        shuttle1Pos = new Position(
+                            json.GetProperty("row").GetInt32(),
+                            json.GetProperty("column").GetInt32(),
+                            shuttle1Pos.Layer);
+                    }
+
+                    fake.PushStatus(new DeviceStatus(
+                        devId, DeviceType.Shuttle, DeviceState.Idle,
+                        shuttle1Pos, shuttle1Battery, ChargingState.NotCharging,
+                        IsLoaded: false, InHoist: shuttle1InHoist, HoistId: shuttle1HoistId));
+                }
+
+                fake.PushCompleted(devId, corr);
+            }
+
+            if (!reportedFull
+                && notifier.CompletedEvents.Any(e => e.TaskType == TransferTaskType.Charge)
+                && shuttle1Pos == new Position(3, 4, 2))
+            {
+                reportedFull = true;
+                shuttle1Battery = 95.0;
+                fake.PushStatus(new DeviceStatus(
+                    "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle,
+                    shuttle1Pos, shuttle1Battery, ChargingState.FullyCharged));
+                fake.PostWakeup("xlayer-full-charged");
+            }
+
+            await Task.Delay(20);
+        }
+
+        Assert.Contains(notifier.CompletedEvents, e => e.TaskType == TransferTaskType.Charge);
+        Assert.Contains(notifier.CompletedEvents, e => e.TaskType == TransferTaskType.LeaveCharger);
+
+        // 验证充电目标是 2 层 CHG-L02，且充满离桩最终停靠在安全待命格 (3,2,2)，绝未堵在门口 (2,4,2) 或瓶颈 (1,4,2)
+        using (var verifyScope = sp.CreateScope())
+        {
+            var tasks = verifyScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var all = await tasks.ListAllAsync();
+            var chargeTask = Assert.Single(all, t => t.Type == TransferTaskType.Charge);
+            Assert.Equal("CHG-L02", chargeTask.TargetCode);
+
+            var leaveTask = Assert.Single(all, t => t.Type == TransferTaskType.LeaveCharger);
+            Assert.Equal("R3-C02-L02", leaveTask.TargetCode);
+
+            // 验证 SHUTTLE-01 停靠在 (3,2,2) 后，从 2 层提升机等候格避开 (2,3,2) 仍可连通到达 CHG-L02 (2,3,4)
+            var layouts = verifyScope.ServiceProvider.GetRequiredService<ILayoutRepository>();
+            var warehouse = (await layouts.GetDefaultWarehouseAsync())!;
+            var version = (await layouts.GetCurrentVersionAsync(warehouse.Id))!;
+            var topology = WcsDemo.Wcs.Topology.WcsGridTopology.Build(
+                warehouse,
+                version,
+                await layouts.ListGridCellsAsync(version.Id),
+                await layouts.ListDeviceInstancesAsync(version.Id),
+                await layouts.ListChargingStationsAsync(version.Id),
+                await layouts.ListBufferPositionsAsync(version.Id));
+
+            var planner = sp.GetRequiredService<WcsDemo.Wcs.Routing.RoutePlanner>();
+            var parkedCoord = new WcsDemo.Wcs.Topology.GridCoord(2, 3, 2);
+            var chargerL2 = new WcsDemo.Wcs.Topology.GridCoord(2, 3, 4);
+            var hoistWaitCells = topology.GetNeighbors(new WcsDemo.Wcs.Topology.GridCoord(2, 1, 1))
+                .Where(c => !topology.IsHoistAccess(c))
+                .ToList();
+            Assert.NotEmpty(hoistWaitCells);
+            var dynamicAvoid = new HashSet<WcsDemo.Wcs.Topology.GridCoord> { parkedCoord };
+            Assert.All(hoistWaitCells, waitCell =>
+            {
+                var path = planner.FindPath(
+                    topology,
+                    waitCell,
+                    chargerL2,
+                    isLoaded: false,
+                    blockedCargoCells: new HashSet<WcsDemo.Wcs.Topology.GridCoord>(),
+                    occupiedChargingStations: new HashSet<WcsDemo.Wcs.Topology.GridCoord>(),
+                    dynamicAvoidCells: dynamicAvoid,
+                    preferConflictFree: true,
+                    allowFallbackOnDynamicBlock: false,
+                    avoidGoalIfDynamicBlocked: true);
+                Assert.NotNull(path);
+            });
+        }
+
+        Assert.Equal(new Position(3, 2, 2), shuttle1Pos);
+        await engine.StopAsync(CancellationToken.None);
+    }
 }
