@@ -25,7 +25,7 @@
 
 ## 当前阶段（2026年12月07日）
 
-阶段 1–10 及阶段 10.5 已**全部完成并合并至 `main`**，阶段 10.6 修复已在分支 `fix/charging-standby-reroute` 完成全量验证：离线全量 **805 个测试全绿**（后端 628 + 前端 177），另含 5 个真实 MySQL 8 集成测试在本地 Docker / CI 环境下通过，总计 **810 个用例全绿**（0 失败，0 跳过）。
+阶段 1–10 及阶段 10.5、10.6 修复已**全部完成并合并至 `main`**，离线全量 **805 个测试全绿**（后端 628 + 前端 177，另含 5 个真实 MySQL 8 集成测试在本地 Docker / CI 环境下通过，总计 **810 个用例全绿**，0 失败，0 跳过）。
 阶段 10.6 修复交付（跨层空闲充电桩选择、充满离桩防堵桩连通性评估与改道失败上限生效，零数据库迁移）：
 - **跨层空闲可达充电桩选择**：`WcsGridTopology` 新增 `GetAllChargingStations()` 与 `GetCellsOnLayer(int layer)`；`BatteryChargeScheduler` 注入 `RoutePlanner` 与 `HoistScheduler`，在同层无可用充电桩时按「同层优先 → 跨层空闲可达」自动选桩（校验同层到达空闲提升机及目标层从井道等候格可达目标桩，并过滤物理占位阻挡）。
 - **充满离桩防堵桩连通性评估**：新增 `ChargingStandbyEvaluator`，对离桩候选待命格校验「从充电桩可达」及「停驻后不阻断本层充电桩与提升机等候格连通性（硬底线 + 三级偏好）」，由 `BatteryChargeScheduler.SelectAvailableStandbyCoord` 接入。
