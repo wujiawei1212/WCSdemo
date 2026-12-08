@@ -856,10 +856,18 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 or HoistTransferSubState.MovingLift
                 or HoistTransferSubState.ExitingHoist);
 
-    private static bool CanCancelIdleChargeNow(TaskExecutionContext ctx) =>
-        ctx.TaskType == TransferTaskType.IdleCharge
-        && !ctx.HasAnyInFlight
-        && !IsCommittedToHoistRide(ctx);
+    private bool CanCancelIdleChargeNow(TaskExecutionContext ctx)
+    {
+        if (ctx.TaskType != TransferTaskType.IdleCharge
+            || ctx.HasAnyInFlight
+            || IsCommittedToHoistRide(ctx))
+        {
+            return false;
+        }
+
+        var st = _stateStore.TryGet(ctx.AssignedShuttleId);
+        return st is null || (!st.InHoist && st.State != DeviceRunState.Busy);
+    }
 
     private async Task AdvanceActiveTasksAsync(DateTimeOffset now, CancellationToken ct)
     {
@@ -2174,8 +2182,12 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             var deferredIdleChargeShuttles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (sId, qIdle) in queuedIdleChargeTasksByShuttle)
             {
-                if (!busyShuttles.Contains(sId) && !activeIdleChargeByShuttle.ContainsKey(sId))
+                if (!busyShuttles.Contains(sId)
+                    && !activeIdleChargeByShuttle.ContainsKey(sId)
+                    && _stateStore.TryGet(sId) is { State: DeviceRunState.Idle, InHoist: false })
+                {
                     preemptableIdleChargeTasksByShuttle[sId] = qIdle.Id;
+                }
             }
             foreach (var (sId, aIdle) in activeIdleChargeByShuttle)
             {
@@ -2245,6 +2257,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 IReadOnlyList<ExecutionStage>? stages = null;
                 ShuttleSelectionResult? selection = null;
                 TransferTask? pendingQueuedIdleCancel = null;
+                TaskExecutionContext? pendingActiveIdleCancel = null;
 
                 if (!string.IsNullOrWhiteSpace(priorShuttleId))
                 {
@@ -2335,19 +2348,14 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                             if (preemptedThisTick.Contains(selection.ShuttleId))
                                 continue;
 
-                            activeIdleCtx.PreemptRequested = true;
-                            activeIdleCtx.PreemptReason = "PREEMPTED_BY_TASK";
-
                             if (CanCancelIdleChargeNow(activeIdleCtx))
                             {
-                                await CancelIdleChargeTaskAsync(activeIdleCtx, "PREEMPTED_BY_TASK", ct);
-                                activeIdleChargeByShuttle.Remove(selection.ShuttleId);
-                                busyShuttles.Remove(selection.ShuttleId);
-                                preemptableIdleChargeTasksByShuttle.Remove(selection.ShuttleId);
-                                deferredIdleChargeShuttles.Remove(selection.ShuttleId);
+                                pendingActiveIdleCancel = activeIdleCtx;
                             }
                             else
                             {
+                                activeIdleCtx.PreemptRequested = true;
+                                activeIdleCtx.PreemptReason = "PREEMPTED_BY_TASK";
                                 preemptedThisTick.Add(selection.ShuttleId);
                                 preemptableIdleChargeTasksByShuttle.Remove(selection.ShuttleId);
                                 deferredIdleChargeShuttles.Remove(selection.ShuttleId);
@@ -2366,6 +2374,17 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                     continue;
                 }
 
+                if (pendingActiveIdleCancel is not null)
+                {
+                    pendingActiveIdleCancel.PreemptRequested = true;
+                    pendingActiveIdleCancel.PreemptReason = "PREEMPTED_BY_TASK";
+                    await CancelIdleChargeTaskAsync(pendingActiveIdleCancel, "PREEMPTED_BY_TASK", ct);
+                    activeIdleChargeByShuttle.Remove(shuttleId);
+                    busyShuttles.Remove(shuttleId);
+                    preemptableIdleChargeTasksByShuttle.Remove(shuttleId);
+                    deferredIdleChargeShuttles.Remove(shuttleId);
+                }
+
                 if (pendingQueuedIdleCancel is not null)
                 {
                     if (pendingQueuedIdleCancel.Status is TransferTaskStatus.Queued or TransferTaskStatus.Executing)
@@ -2382,7 +2401,14 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
                 if (selection?.Tier == ShuttleSelectionTier.InterruptibleCharging)
                 {
-                    await _clientManager.SendStopChargingAsync(shuttleId, ct);
+                    if (!await _clientManager.SendStopChargingAsync(shuttleId, ct))
+                    {
+                        _logger.LogWarning(
+                            "向穿梭车 {ShuttleId} 发送停止充电指令失败，任务 {TaskNo} 保持排队等待重试",
+                            shuttleId, task.TaskNo);
+                        continue;
+                    }
+
                     _logger.LogInformation(
                         "穿梭车 {ShuttleId} 充电中电量满足可中断阈值，已发送停止充电并改派任务 {TaskNo}",
                         shuttleId, task.TaskNo);
