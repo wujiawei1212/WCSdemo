@@ -20,11 +20,11 @@
 | 10 | 人工介入恢复、提升机防坠机与三类任务异步节拍、冲突改道根治与建模器 JSON 导入导出（零数据库迁移） | ✅ 完成（2026年12月02日，main `3cc521f`，离线 783 全绿 + 4 MySQL 集成测试 = 787） |
 | 10.5 | 提升机跨层独占占用（先占后走、出梯释放）、开始状态选车与路径冲突超时原子切梯（零数据库迁移） | ✅ 完成（2026年12月03日，main `6941731`，离线 791 全绿 + 4 MySQL 集成测试 = 795） |
 | 10.6 | 跨层空闲充电桩选择、充满离桩防堵桩连通性评估与改道失败上限生效（零数据库迁移） | ✅ 完成（2026年12月07日，main `eb7634e`，离线 805 全绿 + 5 MySQL 集成测试 = 810） |
-| 11 | 穿梭车待机耗电、统一 5s 周期上报修复、闲时补电与可打断充电三级选车、库存批次与出库 FIFO（第 4 个 EF 迁移） | ✅ 完成（2026年12月08日，分支 `feat/shuttle-battery-status-fifo`，全量 **869 用例全绿**〔后端 689 + 前端 180〕） |
+| 11 | 穿梭车待机耗电、统一 5s 周期上报修复、闲时补电与可打断充电三级选车、库存批次与出库 FIFO（第 4 个 EF 迁移） | ✅ 完成（2026年12月08日，main `5ed8196`，全量 **869 用例全绿**〔后端 689 + 前端 180〕） |
 
 ## 当前状态（2026年12月08日）
 
-- 分支：`feat/shuttle-battery-status-fifo`（阶段 11 全量实现、复审与整分支终审通过，待选择合并/PR 方式）
+- 分支：`main`（阶段 11 已合并，`5ed8196`）
 - **阶段 11 已完成**（2026年12月08日，后端 `dotnet build` 0 警告 0 错误，后端 Contracts 33 + Domain 169 + Infrastructure 51〔含真实 MySQL 8 集成与回填测试〕+ Wms 116 + Wcs 129〔含真实 TCP E2E〕+ WebApi 40 + DeviceSimulator 151 = **689 通过**；EF Core `has-pending-model-changes --no-build` 通过；前端 `typecheck`/`lint`/`build` 0 错误、Vitest 31 文件 = **180 通过**；总计 **869 个用例全绿**，0 失败，0 跳过），交付要点：
   - **待机耗电与三类设备 5s 周期上报修复**：`SimulationSetting` / `SimulationParameters` / `layout.json` / WebApi / 前端新增 `StandbyBatteryDrainPerMinute`（默认 `1.0%/min`，仅空闲非充电桩非轿厢内扣减，`SimulationEquals` 纳入热重载比较）；将周期性 `StatusReport` 计时器统一上提至 `SimulatedDeviceBase.Tick` 覆盖穿梭车/输送线/提升机全状态并与同 tick 事件推送去重；`useDeviceStore` 改为状态跃迁触发故障与低电量告警防止 5s 周期刷屏。
   - **闲时补电（跨层等出梯）与充电中可打断三级选车**：`ChargingPolicy` 新增 `ChargeInterruptibleThreshold`（`50%`）、`IdleChargeTriggerThreshold`（`70%`）、`IdleChargeDelayMinutes`（`10 min`，允许 `0`）并强制 `0 <= Critical <= Low < Interruptible < IdleTrigger <= Target <= 100`；`TransferTaskType.IdleCharge` 与 `TransferTaskStatus.Cancelled` / `TransferTask.Cancel()` 复用既有 `varchar(32)` 列；协议与模拟器新增 `MessageType.StopCharging` 控制帧及离桩前续充抑制；`BatteryChargeScheduler` 两轮评估确保低电量与离桩优先于闲时补电（优先级 `10`）；`TransferTaskOrchestrator` 落地 Tier 0（纯空闲）> Tier 1（闲时补电途中，含单提升机 `InHoist` 延后评分）> Tier 2（充电中 `> ChargeInterruptibleThreshold`）三级选车；`WcsEngine` 维护 `_shuttleIdleSince`、安全抢占状态机（跨层已进入提升机提交阶段必须等待 `ExitHoist` 完成并待 `_stateStore` 刷新非忙离梯后再取消，避免 `TaskCompleted` 先于 `StatusReport` 抵达的并发锁竞争；立即取消延迟至 `BuildStagesForNewTask` 成功后；校验 `SendStopChargingAsync` 返回值；`ProcessHoistTransferStageAsync` 兼容 `Charging` 态防跨层接单卡死）。
