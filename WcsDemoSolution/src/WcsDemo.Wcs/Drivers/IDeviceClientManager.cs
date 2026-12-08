@@ -43,6 +43,11 @@ public interface IDeviceClientManager : IAsyncDisposable
         bool isLoaded,
         CancellationToken cancellationToken = default);
 
+    /// <summary>向穿梭车下发主动停止充电指令。</summary>
+    Task<bool> SendStopChargingAsync(
+        string deviceId,
+        CancellationToken cancellationToken = default);
+
     bool IsConnected(string deviceId);
 
     int GetConnectedCount();

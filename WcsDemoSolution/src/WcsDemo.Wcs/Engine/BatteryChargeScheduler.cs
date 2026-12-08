@@ -6,9 +6,28 @@ using WcsDemo.Wcs.Topology;
 
 namespace WcsDemo.Wcs.Engine;
 
+/// <summary>穿梭车承接业务任务的资格分级。</summary>
+public enum ShuttleWorkEligibility
+{
+    /// <summary>不可用（离线、故障、电量低于低电量门禁，或充电中但电量未严格高于可中断阈值）。</summary>
+    Unavailable,
+
+    /// <summary>空闲就绪，可直接承接业务任务。</summary>
+    IdleReady,
+
+    /// <summary>在充电桩充电中且电量严格高于可中断阈值，可在无空闲/闲时赴桩车时中断充电接单。</summary>
+    InterruptibleCharging,
+}
+
 public abstract record BatteryAction(string DeviceId);
 
 public sealed record CreateChargeTaskAction(
+    string DeviceId,
+    int Priority,
+    string SourceCode,
+    string TargetStationCode) : BatteryAction(DeviceId);
+
+public sealed record CreateIdleChargeTaskAction(
     string DeviceId,
     int Priority,
     string SourceCode,
@@ -25,9 +44,12 @@ public sealed record StandbyUnavailableAction(
     int Layer,
     string Reason) : BatteryAction(DeviceId);
 
-/// <summary>穿梭车电量门禁、自动充电与充满离桩调度策略。</summary>
+/// <summary>穿梭车电量门禁、自动充电、闲时补电与充满离桩调度策略。</summary>
 public sealed class BatteryChargeScheduler
 {
+    /// <summary>闲时补电任务优先级（低于全部业务任务 50–90）。</summary>
+    public const int IdleChargeTaskPriority = 10;
+
     private static readonly IReadOnlySet<GridCoord> EmptyCoords = new HashSet<GridCoord>();
 
     private readonly DeviceStateStore _stateStore;
@@ -55,18 +77,38 @@ public sealed class BatteryChargeScheduler
             ? overridePolicy
             : globalPolicy;
 
-    public bool CanAcceptNewWork(DeviceRuntimeState shuttleState, ChargingPolicy policy)
+    /// <summary>评估穿梭车当前承接业务任务的资格分级。</summary>
+    public ShuttleWorkEligibility EvaluateWorkEligibility(DeviceRuntimeState shuttleState, ChargingPolicy policy)
     {
+        ArgumentNullException.ThrowIfNull(shuttleState);
+        ArgumentNullException.ThrowIfNull(policy);
+
         if (shuttleState.State == DeviceRunState.Charging)
-            return false;
+        {
+            if (shuttleState.BatteryLevel is double chargingBattery
+                && chargingBattery > policy.ChargeInterruptibleThreshold)
+            {
+                return ShuttleWorkEligibility.InterruptibleCharging;
+            }
+
+            return ShuttleWorkEligibility.Unavailable;
+        }
+
+        if (shuttleState.State is DeviceRunState.Fault or DeviceRunState.Offline)
+            return ShuttleWorkEligibility.Unavailable;
 
         if (shuttleState.BatteryLevel is not double battery)
-            return true;
+            return ShuttleWorkEligibility.IdleReady;
 
         // 低于紧急或低电量阈值均不接新搬运任务（符合设计 5.5）
         return battery >= policy.LowBatteryThreshold
-            && battery >= policy.CriticalBatteryThreshold;
+            && battery >= policy.CriticalBatteryThreshold
+            ? ShuttleWorkEligibility.IdleReady
+            : ShuttleWorkEligibility.Unavailable;
     }
+
+    public bool CanAcceptNewWork(DeviceRuntimeState shuttleState, ChargingPolicy policy) =>
+        EvaluateWorkEligibility(shuttleState, policy) == ShuttleWorkEligibility.IdleReady;
 
     public int ToTaskPriority(ChargingPriority priority) => priority switch
     {
@@ -82,13 +124,18 @@ public sealed class BatteryChargeScheduler
         IReadOnlyDictionary<string, ChargingPolicy> perDevicePolicies,
         IReadOnlySet<string> busyShuttleIds,
         IReadOnlySet<string> activeChargeShuttleIds,
-        IReadOnlySet<GridCoord>? reservedChargeTargetCoords = null)
+        IReadOnlySet<GridCoord>? reservedChargeTargetCoords = null,
+        IReadOnlyDictionary<string, DateTimeOffset>? shuttleIdleSince = null,
+        DateTimeOffset? now = null,
+        bool hasQueuedBusinessTasks = false)
     {
         ArgumentNullException.ThrowIfNull(topology);
         var actions = new List<BatteryAction>();
         var claimedStationsThisTick = new HashSet<GridCoord>();
         var claimedStandbyThisTick = new HashSet<GridCoord>();
+        var idleChargeCandidates = new List<(string DeviceId, GridCoord Pos, double BatteryLevel)>();
 
+        // 第一轮：优先评估充满离桩与低电量强制充电，保证强制充电始终优先于闲时补电抢占可用充电桩
         foreach (var shuttle in topology.GetShuttles())
         {
             var state = _stateStore.TryGet(shuttle.DeviceId);
@@ -127,7 +174,7 @@ public sealed class BatteryChargeScheduler
                 continue;
             }
 
-            // 2. 空闲且不在充电桩上且电量低于阈值 -> 优先同层最近空闲可达充电桩，同层无可用时跨层选择空闲可达充电桩
+            // 2. 空闲且不在充电桩上且电量低于低电量阈值 -> 强制自动充电（优先同层，同层无桩时跨层）
             if (!atStation
                 && state.State == DeviceRunState.Idle
                 && state.BatteryLevel is double level
@@ -143,6 +190,44 @@ public sealed class BatteryChargeScheduler
                     actions.Add(new CreateChargeTaskAction(
                         shuttle.DeviceId, priority, sourceCode, targetStation.Code));
                 }
+                continue;
+            }
+
+            // 3. 记录满足闲时补电前置条件的候选穿梭车，留待第二轮使用剩余空闲充电桩
+            if (!hasQueuedBusinessTasks
+                && shuttleIdleSince is not null
+                && now.HasValue
+                && !atStation
+                && state.State == DeviceRunState.Idle
+                && state.BatteryLevel is double idleLevel
+                && idleLevel >= policy.LowBatteryThreshold
+                && idleLevel < policy.IdleChargeTriggerThreshold
+                && shuttleIdleSince.TryGetValue(shuttle.DeviceId, out var idleSince)
+                && now.Value - idleSince >= TimeSpan.FromMinutes(policy.IdleChargeDelayMinutes))
+            {
+                idleChargeCandidates.Add((shuttle.DeviceId, pos, idleLevel));
+            }
+        }
+
+        // 第二轮：按电量从低到高分配剩余可用充电桩生成闲时补电任务
+        idleChargeCandidates.Sort(static (a, b) =>
+        {
+            var cmp = a.BatteryLevel.CompareTo(b.BatteryLevel);
+            return cmp != 0 ? cmp : string.Compare(a.DeviceId, b.DeviceId, StringComparison.Ordinal);
+        });
+
+        foreach (var candidate in idleChargeCandidates)
+        {
+            var targetStation = SelectAvailableChargingStation(
+                topology, candidate.Pos, candidate.DeviceId, reservedChargeTargetCoords, claimedStationsThisTick);
+            if (targetStation is not null)
+            {
+                var targetCoord = new GridCoord(targetStation.Layer, targetStation.Row, targetStation.Column);
+                claimedStationsThisTick.Add(targetCoord);
+                var sourceCode = WcsGridTopology.FormatLocationCode(
+                    candidate.Pos.Row, candidate.Pos.Column, candidate.Pos.Layer);
+                actions.Add(new CreateIdleChargeTaskAction(
+                    candidate.DeviceId, IdleChargeTaskPriority, sourceCode, targetStation.Code));
             }
         }
 

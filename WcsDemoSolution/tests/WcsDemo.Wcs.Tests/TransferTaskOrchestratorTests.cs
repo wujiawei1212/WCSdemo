@@ -335,4 +335,357 @@ public sealed class TransferTaskOrchestratorTests
         var convStage = Assert.IsType<ConveyorTransferStage>(stages[0]);
         Assert.Equal("CONVEYOR-02", convStage.ConveyorId);
     }
+
+    private static (
+        WcsGridTopology Topology,
+        DeviceStateStore Store,
+        SpaceReservationManager Reservations,
+        TransferTaskOrchestrator Orchestrator,
+        BatteryChargeScheduler BatteryScheduler) CreateThreeTierSelectionContext()
+    {
+        // 1 层 3 排 6 列，3 台穿梭车，2 个充电桩（CHG-L1-A 在 (1,1,2)，CHG-L1-B 在 (1,1,4)），1 个输送线（CONVEYOR-01 在 (1,3,1)）
+        var warehouse = new Warehouse("三级选车测试仓", 3, 6, 1);
+        var version = new LayoutVersion(1, 1, "{}");
+        var cells = new List<GridCell>();
+
+        for (var col = 1; col <= 6; col++)
+        {
+            var conn1 = GridDirection.South;
+            if (col > 1) conn1 |= GridDirection.West;
+            if (col < 6) conn1 |= GridDirection.East;
+            var kind1 = col switch
+            {
+                2 => GridCellKind.ChargingStation,
+                4 => GridCellKind.ChargingStation,
+                6 => GridCellKind.Buffer,
+                _ => GridCellKind.Aisle,
+            };
+            cells.Add(new GridCell(1, 1, 1, col, kind1, conn1));
+
+            var conn2 = GridDirection.North | GridDirection.South;
+            if (col > 1) conn2 |= GridDirection.West;
+            if (col < 6) conn2 |= GridDirection.East;
+            cells.Add(new GridCell(1, 1, 2, col, GridCellKind.Location, conn2));
+
+            var conn3 = GridDirection.North;
+            if (col > 1) conn3 |= GridDirection.West;
+            if (col < 6) conn3 |= GridDirection.East;
+            var kind3 = col == 1 ? GridCellKind.Conveyor : GridCellKind.Aisle;
+            cells.Add(new GridCell(1, 1, 3, col, kind3, conn3));
+        }
+
+        var devices = new List<DeviceInstance>
+        {
+            new(1, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 2, 6, 1, 80),
+            new(1, "SHUTTLE-02", DeviceKind.Shuttle, 5102, 1, 2, 1, 60),
+            new(1, "SHUTTLE-03", DeviceKind.Shuttle, 5103, 1, 4, 1, 60),
+            new(1, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 3, 1, 1),
+        };
+        var stations = new List<ChargingStation>
+        {
+            new(1, "CHG-L1-A", 1, 1, 2),
+            new(1, "CHG-L1-B", 1, 1, 4),
+        };
+        var buffers = new List<BufferPosition>
+        {
+            new(1, "BUF-R1C6-L01", 1, 1, 6, 1),
+        };
+
+        var topology = WcsGridTopology.Build(warehouse, version, cells, devices, stations, buffers);
+        var time = new TestTimeProvider();
+        var store = new DeviceStateStore(time);
+        store.ResetForLayout(topology);
+        store.ApplyStatusReport(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+
+        var reservations = new SpaceReservationManager(time);
+        var planner = new RoutePlanner();
+        var hoistScheduler = new HoistScheduler(planner, reservations, store);
+        var options = Microsoft.Extensions.Options.Options.Create(new WcsOptions());
+        var orchestrator = new TransferTaskOrchestrator(planner, hoistScheduler, reservations, store, options);
+        var batteryScheduler = new BatteryChargeScheduler(store, reservations, planner, hoistScheduler);
+        return (topology, store, reservations, orchestrator, batteryScheduler);
+    }
+
+    private static (
+        WcsGridTopology Topology,
+        DeviceStateStore Store,
+        SpaceReservationManager Reservations,
+        TransferTaskOrchestrator Orchestrator,
+        BatteryChargeScheduler BatteryScheduler) CreateSingleHoistTwoLayerContext()
+    {
+        // 2 层 3 排 4 列，仅 1 台提升机 LIFT-01 位于 (1,1)
+        var warehouse = new Warehouse("单提升机双层测试仓", 3, 4, 2);
+        var version = new LayoutVersion(1, 1, "{}");
+        var cells = new List<GridCell>();
+        var stations = new List<ChargingStation>();
+        var buffers = new List<BufferPosition>();
+
+        for (var layer = 1; layer <= 2; layer++)
+        {
+            cells.Add(new GridCell(1, layer, 1, 1, GridCellKind.HoistAccess, GridDirection.East | GridDirection.South));
+            cells.Add(new GridCell(1, layer, 1, 2, GridCellKind.Aisle, GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new GridCell(1, layer, 1, 3, GridCellKind.ChargingStation, GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new GridCell(1, layer, 1, 4, GridCellKind.Buffer, GridDirection.South | GridDirection.West));
+
+            cells.Add(new GridCell(1, layer, 2, 1, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South));
+            cells.Add(new GridCell(1, layer, 2, 2, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new GridCell(1, layer, 2, 3, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West));
+            cells.Add(new GridCell(1, layer, 2, 4, GridCellKind.Location, GridDirection.North | GridDirection.South | GridDirection.West));
+
+            cells.Add(new GridCell(1, layer, 3, 1, GridCellKind.Aisle, GridDirection.North | GridDirection.East));
+            cells.Add(new GridCell(1, layer, 3, 2, GridCellKind.Aisle, GridDirection.North | GridDirection.East | GridDirection.West));
+            cells.Add(new GridCell(1, layer, 3, 3, GridCellKind.Aisle, GridDirection.North | GridDirection.East | GridDirection.West));
+            cells.Add(new GridCell(1, layer, 3, 4, GridCellKind.Aisle, GridDirection.North | GridDirection.West));
+
+            stations.Add(new ChargingStation(1, $"CHG-L0{layer}", layer, 1, 3));
+            buffers.Add(new BufferPosition(1, $"BUF-L0{layer}", layer, 1, 4, 1));
+        }
+
+        var devices = new List<DeviceInstance>
+        {
+            new(1, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 1, 1, 1, 60),
+            new(1, "SHUTTLE-02", DeviceKind.Shuttle, 5102, 3, 4, 1, 60),
+            new(1, "LIFT-01", DeviceKind.Lift, 5301, 1, 1, 1),
+        };
+
+        var topology = WcsGridTopology.Build(warehouse, version, cells, devices, stations, buffers);
+        var time = new TestTimeProvider();
+        var store = new DeviceStateStore(time);
+        store.ResetForLayout(topology);
+        var reservations = new SpaceReservationManager(time);
+        var planner = new RoutePlanner();
+        var hoistScheduler = new HoistScheduler(planner, reservations, store);
+        var options = Microsoft.Extensions.Options.Options.Create(new WcsOptions());
+        var orchestrator = new TransferTaskOrchestrator(planner, hoistScheduler, reservations, store, options);
+        var batteryScheduler = new BatteryChargeScheduler(store, reservations, planner, hoistScheduler);
+        return (topology, store, reservations, orchestrator, batteryScheduler);
+    }
+
+    [Fact]
+    public void SelectShuttleCandidateForTask_PrefersIdleOverIdleChargeEnRouteOverInterruptibleCharging()
+    {
+        var (topology, store, reservations, orchestrator, batteryScheduler) = CreateThreeTierSelectionContext();
+        var policy = new ChargingPolicy(
+            lowBatteryThreshold: 20,
+            criticalBatteryThreshold: 10,
+            targetChargeLevel: 90,
+            chargeInterruptibleThreshold: 50,
+            idleChargeTriggerThreshold: 70,
+            idleChargeDelayMinutes: 10);
+        IReadOnlyDictionary<string, ChargingPolicy> perDevice = new Dictionary<string, ChargingPolicy>();
+        var task = new TransferTask("TSK-TIER", TransferTaskType.Inbound, 50, "CONVEYOR-01", "R2-C03-L01", "IN-TIER");
+
+        // 场景 A：远处纯空闲 SHUTTLE-01 (2,6) vs 近处闲时赴桩 SHUTTLE-02 (3,3) vs 最近充电 60% SHUTTLE-03 (1,2)
+        // -> 必须优先选纯空闲 SHUTTLE-01（Tier == Idle）
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 6, 1), 80));
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Busy, new Position(3, 3, 1), 60));
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-03", DeviceType.Shuttle, DeviceState.Charging, new Position(1, 2, 1), 60, ChargingState.Charging));
+        Assert.True(reservations.TryAcquireChargingStation("SHUTTLE-03", null, new GridCoord(1, 1, 2), out _));
+
+        var resultA = orchestrator.SelectShuttleCandidateForTask(
+            topology,
+            task,
+            busyShuttleIds: new HashSet<string> { "SHUTTLE-02" },
+            blockedCargoCells: new HashSet<GridCoord>(),
+            globalPolicy: policy,
+            perDevicePolicies: perDevice,
+            evaluateWorkEligibility: batteryScheduler.EvaluateWorkEligibility,
+            preemptableIdleChargeTasksByShuttle: new Dictionary<string, long> { ["SHUTTLE-02"] = 101 });
+
+        Assert.NotNull(resultA);
+        Assert.Equal("SHUTTLE-01", resultA.ShuttleId);
+        Assert.Equal(ShuttleSelectionTier.Idle, resultA.Tier);
+        Assert.Null(resultA.PreemptTaskId);
+
+        // 场景 B：SHUTTLE-01 忙碌 + SHUTTLE-02 闲时赴桩（60%，taskId=101）+ SHUTTLE-03 充电 60%
+        // -> 优先选闲时赴桩 SHUTTLE-02（Tier == IdleChargeEnRoute, PreemptTaskId == 101）
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Busy, new Position(2, 6, 1), 80));
+        var resultB = orchestrator.SelectShuttleCandidateForTask(
+            topology,
+            task,
+            busyShuttleIds: new HashSet<string> { "SHUTTLE-01", "SHUTTLE-02" },
+            blockedCargoCells: new HashSet<GridCoord>(),
+            globalPolicy: policy,
+            perDevicePolicies: perDevice,
+            evaluateWorkEligibility: batteryScheduler.EvaluateWorkEligibility,
+            preemptableIdleChargeTasksByShuttle: new Dictionary<string, long> { ["SHUTTLE-02"] = 101 });
+
+        Assert.NotNull(resultB);
+        Assert.Equal("SHUTTLE-02", resultB.ShuttleId);
+        Assert.Equal(ShuttleSelectionTier.IdleChargeEnRoute, resultB.Tier);
+        Assert.Equal(101L, resultB.PreemptTaskId);
+
+        // 场景 C：SHUTTLE-01 忙碌 + SHUTTLE-02 充电 45% + SHUTTLE-03 充电 55%（两者均持有各自充电桩锁）
+        // -> 排除 <= 50% 的 SHUTTLE-02，选中 SHUTTLE-03（Tier == InterruptibleCharging）
+        reservations.ClearAll();
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Busy, new Position(2, 6, 1), 80));
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Charging, new Position(1, 2, 1), 45, ChargingState.Charging));
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-03", DeviceType.Shuttle, DeviceState.Charging, new Position(1, 4, 1), 55, ChargingState.Charging));
+        Assert.True(reservations.TryAcquireChargingStation("SHUTTLE-02", null, new GridCoord(1, 1, 2), out _));
+        Assert.True(reservations.TryAcquireChargingStation("SHUTTLE-03", null, new GridCoord(1, 1, 4), out _));
+
+        var resultC = orchestrator.SelectShuttleCandidateForTask(
+            topology,
+            task,
+            busyShuttleIds: new HashSet<string> { "SHUTTLE-01" },
+            blockedCargoCells: new HashSet<GridCoord>(),
+            globalPolicy: policy,
+            perDevicePolicies: perDevice,
+            evaluateWorkEligibility: batteryScheduler.EvaluateWorkEligibility);
+
+        Assert.NotNull(resultC);
+        Assert.Equal("SHUTTLE-03", resultC.ShuttleId);
+        Assert.Equal(ShuttleSelectionTier.InterruptibleCharging, resultC.Tier);
+        Assert.Null(resultC.PreemptTaskId);
+
+        // 场景 D：仅剩充电 50.0% 的车（其余忙碌）-> 严格大于 50% 才可中断，故返回 null
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-03", DeviceType.Shuttle, DeviceState.Charging, new Position(1, 4, 1), 50.0, ChargingState.Charging));
+        var resultD = orchestrator.SelectShuttleCandidateForTask(
+            topology,
+            task,
+            busyShuttleIds: new HashSet<string> { "SHUTTLE-01" },
+            blockedCargoCells: new HashSet<GridCoord>(),
+            globalPolicy: policy,
+            perDevicePolicies: perDevice,
+            evaluateWorkEligibility: batteryScheduler.EvaluateWorkEligibility);
+
+        Assert.Null(resultD);
+    }
+
+    [Fact]
+    public void SelectShuttleCandidateForTask_IdleChargeEnRouteShuttleDroppedBelowLowBattery_NotSelected()
+    {
+        var (topology, store, _, orchestrator, batteryScheduler) = CreateThreeTierSelectionContext();
+        var policy = new ChargingPolicy(
+            lowBatteryThreshold: 20,
+            criticalBatteryThreshold: 10,
+            targetChargeLevel: 90,
+            chargeInterruptibleThreshold: 50,
+            idleChargeTriggerThreshold: 70,
+            idleChargeDelayMinutes: 10);
+        IReadOnlyDictionary<string, ChargingPolicy> perDevice = new Dictionary<string, ChargingPolicy>();
+        var task = new TransferTask("TSK-LOW-T1", TransferTaskType.Inbound, 50, "CONVEYOR-01", "R2-C03-L01", "IN-LOW");
+
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Busy, new Position(2, 6, 1), 80));
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Busy, new Position(3, 2, 1), 19.5));
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-03", DeviceType.Shuttle, DeviceState.Fault, new Position(1, 4, 1), 80));
+
+        var result = orchestrator.SelectShuttleCandidateForTask(
+            topology,
+            task,
+            busyShuttleIds: new HashSet<string> { "SHUTTLE-01", "SHUTTLE-02" },
+            blockedCargoCells: new HashSet<GridCoord>(),
+            globalPolicy: policy,
+            perDevicePolicies: perDevice,
+            evaluateWorkEligibility: batteryScheduler.EvaluateWorkEligibility,
+            preemptableIdleChargeTasksByShuttle: new Dictionary<string, long> { ["SHUTTLE-02"] = 202 });
+
+        Assert.Null(result);
+    }
+
+    [Fact]
+    public void SelectShuttleCandidateForTask_SingleHoistDeferredIdleChargeInHoist_StillSelectedAsTier1()
+    {
+        var (topology, store, _, orchestrator, batteryScheduler) = CreateSingleHoistTwoLayerContext();
+        var policy = new ChargingPolicy();
+        IReadOnlyDictionary<string, ChargingPolicy> perDevice = new Dictionary<string, ChargingPolicy>();
+        var crossLayerTask = new TransferTask("TSK-HOIST-T1", TransferTaskType.Move, 50, "R2-C03-L02", "R2-C04-L02", "MV-HOIST");
+
+        // 1. 同级内若存在未进入提升机的闲时赴桩车 SHUTTLE-02，即便更远也优先于已入梯且延后的 SHUTTLE-01
+        store.ApplyStatusReport(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Busy, new Position(1, 1, 1), IsLoaded: true));
+        store.ApplyStatusReport(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Busy, new Position(1, 1, 1), 60,
+            ChargingState.NotCharging, IsLoaded: false, InHoist: true, HoistId: "LIFT-01"));
+        store.ApplyStatusReport(new DeviceStatus(
+            "SHUTTLE-02", DeviceType.Shuttle, DeviceState.Busy, new Position(3, 4, 1), 60,
+            ChargingState.NotCharging, IsLoaded: false, InHoist: false));
+
+        var preferNonDeferred = orchestrator.SelectShuttleCandidateForTask(
+            topology,
+            crossLayerTask,
+            busyShuttleIds: new HashSet<string> { "SHUTTLE-01", "SHUTTLE-02" },
+            blockedCargoCells: new HashSet<GridCoord>(),
+            globalPolicy: policy,
+            perDevicePolicies: perDevice,
+            evaluateWorkEligibility: batteryScheduler.EvaluateWorkEligibility,
+            preemptableIdleChargeTasksByShuttle: new Dictionary<string, long>
+            {
+                ["SHUTTLE-01"] = 301,
+                ["SHUTTLE-02"] = 302,
+            },
+            preferredDeferredIdleChargeShuttles: new HashSet<string> { "SHUTTLE-01" });
+
+        Assert.NotNull(preferNonDeferred);
+        Assert.Equal("SHUTTLE-02", preferNonDeferred.ShuttleId);
+        Assert.Equal(ShuttleSelectionTier.IdleChargeEnRoute, preferNonDeferred.Tier);
+        Assert.Equal(302L, preferNonDeferred.PreemptTaskId);
+
+        // 2. 仅剩单提升机正在载本车跨层（LIFT-01 暂不可被 SelectBestHoist 选出）且无其他可用车时，
+        //    InHoist == true 仍回退为 10_000 + batteryBonus，命中 Tier 1 以触发抢占等待出梯
+        store.ApplyStatusReport(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Offline, new Position(1, 1, 1), IsLoaded: true));
+        var fallbackInHoist = orchestrator.SelectShuttleCandidateForTask(
+            topology,
+            crossLayerTask,
+            busyShuttleIds: new HashSet<string> { "SHUTTLE-01", "SHUTTLE-02" },
+            blockedCargoCells: new HashSet<GridCoord>(),
+            globalPolicy: policy,
+            perDevicePolicies: perDevice,
+            evaluateWorkEligibility: batteryScheduler.EvaluateWorkEligibility,
+            preemptableIdleChargeTasksByShuttle: new Dictionary<string, long>
+            {
+                ["SHUTTLE-01"] = 301,
+            },
+            preferredDeferredIdleChargeShuttles: new HashSet<string> { "SHUTTLE-01" });
+
+        Assert.NotNull(fallbackInHoist);
+        Assert.Equal("SHUTTLE-01", fallbackInHoist.ShuttleId);
+        Assert.Equal(ShuttleSelectionTier.IdleChargeEnRoute, fallbackInHoist.Tier);
+        Assert.Equal(301L, fallbackInHoist.PreemptTaskId);
+    }
+
+    [Fact]
+    public void BuildStagesForNewTask_AndRecovery_SupportsIdleCharge()
+    {
+        var (topology, store, _, orchestrator) = CreateMultiLayerContext();
+        var policy = new ChargingPolicy();
+        IReadOnlyDictionary<string, ChargingPolicy> perDevice = new Dictionary<string, ChargingPolicy>();
+
+        // 同层闲时充电任务：SHUTTLE-01 在 1 层 (2,1) -> 1 层充电桩 CHG-L01 (1,3)
+        var sameLayerIdleCharge = new TransferTask(
+            "TSK-ICHG-L1", TransferTaskType.IdleCharge, BatteryChargeScheduler.IdleChargeTaskPriority,
+            "R2-C01-L01", "CHG-L01", orderNo: "SHUTTLE-01");
+
+        var selected = orchestrator.SelectShuttleCandidateForTask(
+            topology, sameLayerIdleCharge, new HashSet<string>(), new HashSet<GridCoord>(),
+            policy, perDevice, (_, _) => ShuttleWorkEligibility.IdleReady);
+        Assert.NotNull(selected);
+        Assert.Equal("SHUTTLE-01", selected.ShuttleId);
+        Assert.Equal(ShuttleSelectionTier.Idle, selected.Tier);
+
+        var newStages = orchestrator.BuildStagesForNewTask(
+            topology, sameLayerIdleCharge, "SHUTTLE-01", new HashSet<GridCoord>());
+        Assert.NotNull(newStages);
+        var moveStage = Assert.IsType<ShuttleMoveStage>(Assert.Single(newStages));
+        Assert.Equal("SHUTTLE-01", moveStage.ShuttleId);
+        Assert.Equal(new GridCoord(1, 1, 3), moveStage.Target);
+        Assert.False(moveStage.IsLoaded);
+
+        // 重启恢复：SHUTTLE-01 正在轿厢内执行跨层闲时充电前往 2 层 CHG-L02
+        store.ApplyStatusReport(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle,
+            new Position(1, 1, 1), 62, ChargingState.NotCharging,
+            IsLoaded: false, InHoist: true, HoistId: "LIFT-01"));
+        var crossLayerIdleCharge = new TransferTask(
+            "TSK-ICHG-CL", TransferTaskType.IdleCharge, BatteryChargeScheduler.IdleChargeTaskPriority,
+            "R2-C01-L01", "CHG-L02", orderNo: "SHUTTLE-01");
+
+        var recoveryStages = orchestrator.BuildStagesForRecovery(
+            topology, crossLayerIdleCharge, "SHUTTLE-01", new HashSet<GridCoord>());
+        Assert.NotNull(recoveryStages);
+        Assert.IsType<ShuttleExitHoistStage>(recoveryStages[0]);
+        Assert.Contains(recoveryStages, s => s is HoistTransferStage { SourceLayer: 1, TargetLayer: 2, IsLoaded: false });
+        var finalMove = Assert.IsType<ShuttleMoveStage>(recoveryStages[^1]);
+        Assert.Equal(new GridCoord(2, 1, 3), finalMove.Target);
+        Assert.False(finalMove.IsLoaded);
+    }
 }

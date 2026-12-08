@@ -148,6 +148,22 @@ public sealed class DeviceClientManager : IDeviceClientManager
         return Task.FromResult(conn.TryEnqueue(envelope));
     }
 
+    public Task<bool> SendStopChargingAsync(
+        string deviceId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_connections.TryGetValue(deviceId, out var conn))
+            return Task.FromResult(false);
+
+        var envelope = Envelope.Create(
+            MessageType.StopCharging,
+            deviceId,
+            new StopChargingPayload(),
+            $"stopchg-{Guid.NewGuid():N}");
+
+        return Task.FromResult(conn.TryEnqueue(envelope));
+    }
+
     public bool IsConnected(string deviceId) =>
         _connections.TryGetValue(deviceId, out var conn) && conn.IsConnected;
 

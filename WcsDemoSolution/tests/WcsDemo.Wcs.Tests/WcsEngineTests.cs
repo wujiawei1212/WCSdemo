@@ -40,6 +40,7 @@ public sealed class WcsEngineTests
         public List<(string DeviceId, string CorrelationId)> SentStatusQueries { get; } = [];
         public List<string> SentResets { get; } = [];
         public List<(string DeviceId, DeviceState State, bool IsLoaded)> SentConveyorStates { get; } = [];
+        public List<string> SentStopChargings { get; } = [];
 
         public ChannelReader<DeviceChannelEvent> Events => _events.Reader;
 
@@ -86,6 +87,12 @@ public sealed class WcsEngineTests
             string deviceId, DeviceState state, bool isLoaded, CancellationToken cancellationToken = default)
         {
             SentConveyorStates.Add((deviceId, state, isLoaded));
+            return Task.FromResult(IsConnected(deviceId));
+        }
+
+        public Task<bool> SendStopChargingAsync(string deviceId, CancellationToken cancellationToken = default)
+        {
+            SentStopChargings.Add(deviceId);
             return Task.FromResult(IsConnected(deviceId));
         }
 

@@ -8,9 +8,30 @@ using WcsDemo.Wcs.Topology;
 
 namespace WcsDemo.Wcs.Engine;
 
-/// <summary>7 类 WCS 任务编排器：新任务拆解 + 重启后按设备实报位置重规划。</summary>
+/// <summary>业务任务选车三级优先级。</summary>
+public enum ShuttleSelectionTier
+{
+    /// <summary>第 0 级：纯空闲、未在充电、未触发闲时补电的可用穿梭车。</summary>
+    Idle = 0,
+
+    /// <summary>第 1 级：闲时补电排队或赴桩途中的可抢占穿梭车。</summary>
+    IdleChargeEnRoute = 1,
+
+    /// <summary>第 2 级：在充电桩充电中且电量严格高于可中断阈值的穿梭车。</summary>
+    InterruptibleCharging = 2,
+}
+
+/// <summary>穿梭车选型结果（含所属优先级档位与可选待抢占闲时补电任务编号）。</summary>
+public sealed record ShuttleSelectionResult(
+    string ShuttleId,
+    ShuttleSelectionTier Tier,
+    long? PreemptTaskId = null);
+
+/// <summary>8 类 WCS 任务编排器：新任务拆解 + 重启后按设备实报位置重规划。</summary>
 public sealed class TransferTaskOrchestrator
 {
+    private const int DeferredIdleChargePenalty = 10_000;
+
     private readonly RoutePlanner _routePlanner;
     private readonly HoistScheduler _hoistScheduler;
     private readonly SpaceReservationManager _reservations;
@@ -31,6 +52,7 @@ public sealed class TransferTaskOrchestrator
         _options = options.Value;
     }
 
+    /// <summary>向后兼容的选车包装：仅基于布尔可接单门禁选车并返回车号。</summary>
     public string? SelectShuttleForTask(
         WcsGridTopology topology,
         TransferTask task,
@@ -40,7 +62,34 @@ public sealed class TransferTaskOrchestrator
         IReadOnlyDictionary<string, ChargingPolicy> perDevicePolicies,
         Func<DeviceRuntimeState, ChargingPolicy, bool> canAcceptWork)
     {
-        if (task.Type is TransferTaskType.Charge or TransferTaskType.LeaveCharger)
+        return SelectShuttleCandidateForTask(
+            topology,
+            task,
+            busyShuttleIds,
+            blockedCargoCells,
+            globalPolicy,
+            perDevicePolicies,
+            (state, policy) => canAcceptWork(state, policy)
+                ? ShuttleWorkEligibility.IdleReady
+                : ShuttleWorkEligibility.Unavailable)?.ShuttleId;
+    }
+
+    /// <summary>
+    /// 按三级优先级为任务选车：
+    /// Tier 0（纯空闲）&gt; Tier 1（闲时补电排队或赴桩途中可抢占）&gt; Tier 2（充电中且电量严格高于可中断阈值）。
+    /// </summary>
+    public ShuttleSelectionResult? SelectShuttleCandidateForTask(
+        WcsGridTopology topology,
+        TransferTask task,
+        IReadOnlySet<string> busyShuttleIds,
+        IReadOnlySet<GridCoord> blockedCargoCells,
+        ChargingPolicy globalPolicy,
+        IReadOnlyDictionary<string, ChargingPolicy> perDevicePolicies,
+        Func<DeviceRuntimeState, ChargingPolicy, ShuttleWorkEligibility> evaluateWorkEligibility,
+        IReadOnlyDictionary<string, long>? preemptableIdleChargeTasksByShuttle = null,
+        IReadOnlySet<string>? preferredDeferredIdleChargeShuttles = null)
+    {
+        if (task.Type is TransferTaskType.Charge or TransferTaskType.LeaveCharger or TransferTaskType.IdleCharge)
         {
             if (string.IsNullOrWhiteSpace(task.OrderNo))
                 return null;
@@ -49,71 +98,133 @@ public sealed class TransferTaskOrchestrator
                 return null;
             if (busyShuttleIds.Contains(owner.DeviceId)
                 || owner.State is DeviceRunState.Busy or DeviceRunState.Fault or DeviceRunState.Offline
+                || (task.Type == TransferTaskType.IdleCharge && owner.State == DeviceRunState.Charging)
                 || owner.IsLoaded || owner.InHoist)
                 return null;
-            return owner.DeviceId;
+            return new ShuttleSelectionResult(owner.DeviceId, ShuttleSelectionTier.Idle);
         }
 
         if (!TryResolveTaskOriginCoord(topology, task, out var taskAnchor))
             return null;
 
-        var occupiedStations = _reservations.GetOccupiedChargingStationCoords(string.Empty);
-        string? bestShuttle = null;
+        ShuttleSelectionResult? best = null;
+        var bestTier = (ShuttleSelectionTier)int.MaxValue;
         var bestScore = int.MaxValue;
 
         foreach (var shuttle in topology.GetShuttles())
         {
-            if (busyShuttleIds.Contains(shuttle.DeviceId))
-                continue;
-
             var state = _stateStore.TryGet(shuttle.DeviceId);
             if (state is null || !state.IsConnected || !state.HasReported || state.Position is null)
                 continue;
 
-            if (state.State is DeviceRunState.Busy or DeviceRunState.Fault or DeviceRunState.Offline)
+            if (state.State is DeviceRunState.Fault or DeviceRunState.Offline)
                 continue;
 
-            if (state.IsLoaded || state.InHoist)
+            if (state.IsLoaded)
                 continue;
 
             var policy = perDevicePolicies.TryGetValue(shuttle.DeviceId, out var overridePolicy)
                 ? overridePolicy
                 : globalPolicy;
 
-            if (!canAcceptWork(state, policy))
-                continue;
+            ShuttleSelectionTier tier;
+            long? candidatePreemptTaskId = null;
+            var deferredPenalty = 0;
 
+            if (preemptableIdleChargeTasksByShuttle is not null
+                && preemptableIdleChargeTasksByShuttle.TryGetValue(shuttle.DeviceId, out var preemptTaskId)
+                && state.State != DeviceRunState.Charging)
+            {
+                // 闲时补电赴桩途中电量若已跌破低电量/紧急门禁，禁止抢占改派业务任务
+                if (state.BatteryLevel is double tier1Battery
+                    && (tier1Battery < policy.LowBatteryThreshold || tier1Battery < policy.CriticalBatteryThreshold))
+                {
+                    continue;
+                }
+
+                if (evaluateWorkEligibility(state, policy) != ShuttleWorkEligibility.IdleReady)
+                    continue;
+
+                tier = ShuttleSelectionTier.IdleChargeEnRoute;
+                candidatePreemptTaskId = preemptTaskId;
+                if (preferredDeferredIdleChargeShuttles is not null
+                    && preferredDeferredIdleChargeShuttles.Contains(shuttle.DeviceId))
+                {
+                    deferredPenalty = DeferredIdleChargePenalty;
+                }
+            }
+            else
+            {
+                if (busyShuttleIds.Contains(shuttle.DeviceId))
+                    continue;
+
+                if (state.State == DeviceRunState.Busy || state.InHoist)
+                    continue;
+
+                var eligibility = evaluateWorkEligibility(state, policy);
+                if (eligibility == ShuttleWorkEligibility.IdleReady && state.State != DeviceRunState.Charging)
+                {
+                    tier = ShuttleSelectionTier.Idle;
+                }
+                else if (eligibility == ShuttleWorkEligibility.InterruptibleCharging
+                    && state.State == DeviceRunState.Charging)
+                {
+                    tier = ShuttleSelectionTier.InterruptibleCharging;
+                }
+                else
+                {
+                    continue;
+                }
+            }
+
+            // 逐车排除其自身持有的充电桩锁，避免充电桩上的候选车误判自身所在格被阻挡
+            var occupiedStations = _reservations.GetOccupiedChargingStationCoords(shuttle.DeviceId);
             var shuttleCoord = state.Position.Value;
-            int distanceScore;
+            int? distanceScore = null;
             if (shuttleCoord.Layer == taskAnchor.Layer)
             {
                 var path = _routePlanner.FindPath(
                     topology, shuttleCoord, taskAnchor, isLoaded: false,
                     blockedCargoCells, occupiedStations);
-                if (path is null)
-                    continue;
-                distanceScore = path.Count - 1;
+                if (path is not null)
+                    distanceScore = path.Count - 1;
             }
             else
             {
                 var hoist = _hoistScheduler.SelectBestHoist(
                     topology, shuttle.DeviceId, shuttleCoord, shuttleCoord.Layer, taskAnchor.Layer,
                     isLoaded: false, blockedCargoCells, targetCoord: taskAnchor);
-                if (hoist is null)
-                    continue;
-                distanceScore = 100 + hoist.Score;
+                if (hoist is not null)
+                    distanceScore = 100 + hoist.Score;
             }
 
             var batteryBonus = (int)((100 - (state.BatteryLevel ?? 100)) / 5);
-            var totalScore = distanceScore + batteryBonus;
-            if (totalScore < bestScore)
+            int totalScore;
+            if (distanceScore.HasValue)
             {
+                totalScore = distanceScore.Value + batteryBonus + deferredPenalty;
+            }
+            else if (tier == ShuttleSelectionTier.IdleChargeEnRoute && state.InHoist)
+            {
+                // 单提升机载本车跨层等暂不可寻路场景下仍允许命中 Tier 1，触发抢占等待安全出梯
+                totalScore = DeferredIdleChargePenalty + batteryBonus;
+            }
+            else
+            {
+                continue;
+            }
+
+            if (best is null
+                || tier < bestTier
+                || (tier == bestTier && totalScore < bestScore))
+            {
+                best = new ShuttleSelectionResult(shuttle.DeviceId, tier, candidatePreemptTaskId);
+                bestTier = tier;
                 bestScore = totalScore;
-                bestShuttle = shuttle.DeviceId;
             }
         }
 
-        return bestShuttle;
+        return best;
     }
 
     public IReadOnlyList<ExecutionStage>? BuildStagesForNewTask(
@@ -143,6 +254,7 @@ public sealed class TransferTaskOrchestrator
                     topology, task, shuttleId, shuttleCoord, isAlreadyLoaded: false, blockedCargoCells);
 
             case TransferTaskType.Charge:
+            case TransferTaskType.IdleCharge:
             {
                 if (!topology.TryResolveCode(task.TargetCode, out var stationCoord))
                     return null;
@@ -297,6 +409,7 @@ public sealed class TransferTaskOrchestrator
             }
 
             case TransferTaskType.Charge:
+            case TransferTaskType.IdleCharge:
             case TransferTaskType.LeaveCharger:
             {
                 if (!topology.TryResolveCode(task.TargetCode, out var targetCoord))

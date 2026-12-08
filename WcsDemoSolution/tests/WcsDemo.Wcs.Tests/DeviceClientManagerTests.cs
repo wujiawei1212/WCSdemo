@@ -204,4 +204,88 @@ public sealed class DeviceClientManagerTests
         Assert.Equal("SHUTTLE-01", disconnected.DeviceId);
         Assert.Contains("TIMEOUT", disconnected.Reason, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public async Task SendStopChargingAsync_StopsChargingShuttleAndReturnsFalseForUnknownDevice()
+    {
+        var port = GetFreePort();
+        var layout = new SimulatorLayout(
+            1,
+            new WarehouseSpec(2, 2, 1),
+            [
+                new DeviceSpec("SHUTTLE-01", DeviceType.Shuttle, port, Row: 1, Column: 2, Layer: 1, InitialBattery: 60),
+            ],
+            [])
+        {
+            Grid = new GridSpec
+            {
+                Cells =
+                [
+                    new GridCellSpec(1, 1, 1, SimGridCellType.Aisle, [SimGridDirection.East, SimGridDirection.South]),
+                    new GridCellSpec(1, 1, 2, SimGridCellType.ChargingStation, [SimGridDirection.West, SimGridDirection.South]),
+                    new GridCellSpec(1, 2, 1, SimGridCellType.Location, [SimGridDirection.North, SimGridDirection.East]),
+                    new GridCellSpec(1, 2, 2, SimGridCellType.Location, [SimGridDirection.North, SimGridDirection.West]),
+                ],
+            },
+            Simulation = new SimulationParameters
+            {
+                TravelSecondsPerCell = 0.05,
+                FaultInjection = new FaultInjectionOptions { RandomFailureRate = 0 },
+            },
+        };
+
+        var registry = new DeviceRegistry();
+        var faultInjector = new FaultInjector(layout.Simulation.FaultInjection);
+        registry.Replace(DeviceFactory.Create(layout, faultInjector));
+
+        await using var server = new DeviceTcpServer(
+            NullLogger<DeviceTcpServer>.Instance,
+            registry,
+            Options.Create(new SimulatorOptions { ListenAddress = "127.0.0.1" }));
+        await server.StartAsync([port]);
+
+        await using var clientManager = new DeviceClientManager(
+            Options.Create(new WcsOptions
+            {
+                SimulatorHost = "127.0.0.1",
+                HeartbeatIntervalSeconds = 1,
+                HeartbeatTimeoutSeconds = 9,
+                ReconnectDelaySeconds = 1,
+                ConnectTimeoutSeconds = 3,
+            }),
+            TimeProvider.System,
+            NullLoggerFactory.Instance);
+
+        Assert.False(await clientManager.SendStopChargingAsync("UNKNOWN-01", CancellationToken.None));
+
+        await clientManager.SyncDevicesAsync(
+            [new DeviceEndpoint("SHUTTLE-01", DeviceKind.Shuttle, port)],
+            CancellationToken.None);
+
+        await WaitForEventAsync<DeviceConnectedEvent>(clientManager.Events, TimeSpan.FromSeconds(5));
+        await WaitForEventAsync<DeviceStatusReportedEvent>(clientManager.Events, TimeSpan.FromSeconds(5));
+
+        // 触发一次 Tick 使停在充电桩上的 SHUTTLE-01 进入 Charging 状态
+        var shuttle = registry.All.Single();
+        foreach (var ev in shuttle.Tick(TimeSpan.FromMilliseconds(50)))
+        {
+            if (ev is DeviceStatusChangedEvent changed)
+            {
+                server.SendToPort(port, Envelope.Create(
+                    MessageType.StatusReport, changed.DeviceId,
+                    new StatusReportPayload(changed.Status)));
+            }
+        }
+
+        await WaitForEventAsync<DeviceStatusReportedEvent>(
+            clientManager.Events, TimeSpan.FromSeconds(5),
+            e => e.Status.State == DeviceState.Charging);
+
+        Assert.True(await clientManager.SendStopChargingAsync("SHUTTLE-01", CancellationToken.None));
+
+        var stopped = await WaitForEventAsync<DeviceStatusReportedEvent>(
+            clientManager.Events, TimeSpan.FromSeconds(5),
+            e => e.Status.State == DeviceState.Idle && e.Status.ChargingState == ChargingState.NotCharging);
+        Assert.Equal("SHUTTLE-01", stopped.DeviceId);
+    }
 }

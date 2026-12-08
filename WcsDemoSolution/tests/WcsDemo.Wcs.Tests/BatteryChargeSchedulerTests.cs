@@ -288,4 +288,140 @@ public sealed class BatteryChargeSchedulerTests
         Assert.Equal("SHUTTLE-01", charge.DeviceId);
         Assert.Equal("CHG-L02", charge.TargetStationCode);
     }
+
+    [Fact]
+    public void EvaluateWorkEligibility_DistinguishesIdleReadyInterruptibleChargingAndUnavailable()
+    {
+        var (_, store, _, scheduler) = CreateMultiChargerContext();
+        var policy = new ChargingPolicy(
+            lowBatteryThreshold: 20,
+            criticalBatteryThreshold: 10,
+            targetChargeLevel: 90,
+            chargeInterruptibleThreshold: 50,
+            idleChargeTriggerThreshold: 70,
+            idleChargeDelayMinutes: 10);
+
+        // 空闲 60% -> IdleReady
+        store.ApplyStatusReport(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 60));
+        var idleReady = store.TryGet("SHUTTLE-01")!;
+        Assert.Equal(ShuttleWorkEligibility.IdleReady, scheduler.EvaluateWorkEligibility(idleReady, policy));
+        Assert.True(scheduler.CanAcceptNewWork(idleReady, policy));
+
+        // 充电中 50.0%（等于可中断阈值，不满足严格大于）-> Unavailable
+        store.ApplyStatusReport(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Charging, new Position(1, 2, 1), 50.0, ChargingState.Charging));
+        var chargingAtThreshold = store.TryGet("SHUTTLE-01")!;
+        Assert.Equal(ShuttleWorkEligibility.Unavailable, scheduler.EvaluateWorkEligibility(chargingAtThreshold, policy));
+        Assert.False(scheduler.CanAcceptNewWork(chargingAtThreshold, policy));
+
+        // 充电中 50.1%（严格大于可中断阈值）-> InterruptibleCharging
+        store.ApplyStatusReport(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Charging, new Position(1, 2, 1), 50.1, ChargingState.Charging));
+        var chargingAboveThreshold = store.TryGet("SHUTTLE-01")!;
+        Assert.Equal(ShuttleWorkEligibility.InterruptibleCharging, scheduler.EvaluateWorkEligibility(chargingAboveThreshold, policy));
+        Assert.False(scheduler.CanAcceptNewWork(chargingAboveThreshold, policy));
+
+        // 空闲 19%（低于低电量阈值 20%）-> Unavailable
+        store.ApplyStatusReport(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 19));
+        var lowBatteryIdle = store.TryGet("SHUTTLE-01")!;
+        Assert.Equal(ShuttleWorkEligibility.Unavailable, scheduler.EvaluateWorkEligibility(lowBatteryIdle, policy));
+        Assert.False(scheduler.CanAcceptNewWork(lowBatteryIdle, policy));
+    }
+
+    [Fact]
+    public void EvaluateShuttles_IdleBelowIdleThresholdForDelayMinutes_CreatesIdleChargeTask()
+    {
+        var (topology, store, reservations, scheduler) = CreateMultiChargerContext();
+        var policy = new ChargingPolicy(
+            lowBatteryThreshold: 20,
+            criticalBatteryThreshold: 10,
+            targetChargeLevel: 90,
+            chargeInterruptibleThreshold: 50,
+            idleChargeTriggerThreshold: 70,
+            idleChargeDelayMinutes: 10);
+        IReadOnlyDictionary<string, ChargingPolicy> perDevice = new Dictionary<string, ChargingPolicy>();
+        var t0 = new DateTimeOffset(2026, 12, 8, 10, 0, 0, TimeSpan.Zero);
+
+        // 1. 电量 65%，空闲 9m59s -> 不触发闲时补电
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 65));
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 5, 1), 85));
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-03", DeviceType.Shuttle, DeviceState.Idle, new Position(3, 3, 1), 85));
+        var idleSince = new Dictionary<string, DateTimeOffset>
+        {
+            ["SHUTTLE-01"] = t0,
+            ["SHUTTLE-02"] = t0,
+            ["SHUTTLE-03"] = t0,
+        };
+
+        var beforeDelay = scheduler.EvaluateShuttles(
+            topology, policy, perDevice,
+            busyShuttleIds: new HashSet<string>(),
+            activeChargeShuttleIds: new HashSet<string>(),
+            reservedChargeTargetCoords: null,
+            shuttleIdleSince: idleSince,
+            now: t0.AddMinutes(9).AddSeconds(59),
+            hasQueuedBusinessTasks: false);
+        Assert.Empty(beforeDelay);
+
+        // 2. 电量 65%，空闲满 10m0s -> 触发 CreateIdleChargeTaskAction（Priority == 10）
+        var atDelay = scheduler.EvaluateShuttles(
+            topology, policy, perDevice,
+            busyShuttleIds: new HashSet<string>(),
+            activeChargeShuttleIds: new HashSet<string>(),
+            reservedChargeTargetCoords: null,
+            shuttleIdleSince: idleSince,
+            now: t0.AddMinutes(10),
+            hasQueuedBusinessTasks: false);
+        var idleAction = Assert.IsType<CreateIdleChargeTaskAction>(Assert.Single(atDelay));
+        Assert.Equal("SHUTTLE-01", idleAction.DeviceId);
+        Assert.Equal(BatteryChargeScheduler.IdleChargeTaskPriority, idleAction.Priority);
+        Assert.Equal(10, idleAction.Priority);
+        Assert.Equal("R2-C01-L01", idleAction.SourceCode);
+        Assert.Equal("CHG-L1-A", idleAction.TargetStationCode);
+
+        // 3. 存在待派业务任务时 -> 不触发闲时补电
+        var withBusinessTasks = scheduler.EvaluateShuttles(
+            topology, policy, perDevice,
+            busyShuttleIds: new HashSet<string>(),
+            activeChargeShuttleIds: new HashSet<string>(),
+            reservedChargeTargetCoords: null,
+            shuttleIdleSince: idleSince,
+            now: t0.AddMinutes(15),
+            hasQueuedBusinessTasks: true);
+        Assert.Empty(withBusinessTasks);
+
+        // 4. 电量 >= 70%（70%）即使空闲 20 分钟 -> 不触发闲时补电
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 70));
+        var aboveThreshold = scheduler.EvaluateShuttles(
+            topology, policy, perDevice,
+            busyShuttleIds: new HashSet<string>(),
+            activeChargeShuttleIds: new HashSet<string>(),
+            reservedChargeTargetCoords: null,
+            shuttleIdleSince: idleSince,
+            now: t0.AddMinutes(20),
+            hasQueuedBusinessTasks: false);
+        Assert.Empty(aboveThreshold);
+
+        // 5. 同轮评估中仅剩 1 个空闲充电桩（CHG-L1-B 被 SHUTTLE-03 占用）：
+        //    SHUTTLE-01 满足闲时补电（65% 空闲 20m，且在拓扑顺序中靠前），SHUTTLE-02 低电量 15%（< 20%）
+        //    -> 低电量强制充电必须优先抢占唯一充电桩 CHG-L1-A，闲时补电不得抢占
+        Assert.True(reservations.TryAcquireChargingStation("SHUTTLE-03", null, new GridCoord(1, 1, 4), out _));
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-03", DeviceType.Shuttle, DeviceState.Charging, new Position(1, 4, 1), 40, ChargingState.Charging));
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 65));
+        store.ApplyStatusReport(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 5, 1), 15));
+
+        var priorityActions = scheduler.EvaluateShuttles(
+            topology, policy, perDevice,
+            busyShuttleIds: new HashSet<string>(),
+            activeChargeShuttleIds: new HashSet<string>(),
+            reservedChargeTargetCoords: null,
+            shuttleIdleSince: idleSince,
+            now: t0.AddMinutes(20),
+            hasQueuedBusinessTasks: false);
+        var lowBatteryAction = Assert.IsType<CreateChargeTaskAction>(Assert.Single(priorityActions));
+        Assert.Equal("SHUTTLE-02", lowBatteryAction.DeviceId);
+        Assert.Equal("CHG-L1-A", lowBatteryAction.TargetStationCode);
+    }
 }
