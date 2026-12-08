@@ -60,7 +60,7 @@ public sealed class WcsControlService(
                 r.TaskId,
                 r.Kind,
                 r.Direction.ToString(),
-                r.AcquiredAt))
+                r.AcquiredAt.ToOffset(BeijingTime.Offset)))
             .ToArray();
 
     public async Task ClearFaultAsync(
@@ -195,7 +195,7 @@ public sealed class WcsControlService(
 
         await notifier.NotifyTaskCompletedAsync(new TaskTerminalEvent(
             task.Id, task.TaskNo, task.Type, TransferTaskStatus.Completed,
-            null, timeProvider.GetUtcNow().UtcDateTime), cancellationToken);
+            null, BeijingTime.FromDateTimeOffset(timeProvider.GetUtcNow())), cancellationToken);
 
         return task;
     }
@@ -385,7 +385,7 @@ public sealed class WcsControlService(
         s.IsLoaded,
         s.InHoist,
         s.HoistId,
-        s.UpdatedAt.UtcDateTime);
+        BeijingTime.FromDateTimeOffset(s.UpdatedAt));
 
     private static DeviceViewDto ToDto(DeviceRuntimeState s) => new(
         s.DeviceId,
@@ -401,5 +401,5 @@ public sealed class WcsControlService(
         s.IsLoaded,
         s.InHoist,
         s.HoistId,
-        s.UpdatedAt);
+        s.UpdatedAt.ToOffset(BeijingTime.Offset));
 }

@@ -56,6 +56,8 @@ builder.Services
         options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
         options.JsonSerializerOptions.Converters.Add(
             new JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false));
+        options.JsonSerializerOptions.Converters.Add(new BeijingDateTimeJsonConverter());
+        options.JsonSerializerOptions.Converters.Add(new BeijingDateTimeOffsetJsonConverter());
     });
 
 builder.Services.AddOpenApi();
@@ -70,6 +72,8 @@ builder.Services.AddSignalR()
         options.PayloadSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
         options.PayloadSerializerOptions.Converters.Add(
             new JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false));
+        options.PayloadSerializerOptions.Converters.Add(new BeijingDateTimeJsonConverter());
+        options.PayloadSerializerOptions.Converters.Add(new BeijingDateTimeOffsetJsonConverter());
     });
 builder.Services.Replace(ServiceDescriptor.Singleton<IWcsMonitorNotifier, SignalRMonitorNotifier>());
 

@@ -19,7 +19,7 @@ public sealed class TaskEvent : Entity
         TransferTaskId = transferTaskId;
         Type = type;
         Detail = detail;
-        OccurredAt = DateTime.UtcNow;
+        OccurredAt = BeijingTime.Now;
     }
 
     public long TransferTaskId { get; private set; }

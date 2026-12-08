@@ -10,6 +10,7 @@ import type {
   LayoutDraftModel,
 } from '@/types/layout'
 import { clampConnectivityToBounds, GRID_DIR } from '@/utils/connectivityCodec'
+import { toBeijingIsoString } from '@/utils/formatters'
 
 /** 布局导出文件格式标识 */
 export const LAYOUT_EXPORT_FORMAT = 'wcs-demo-layout' as const
@@ -521,7 +522,7 @@ export function buildLayoutExportPayload(
   return {
     format: LAYOUT_EXPORT_FORMAT,
     schemaVersion: LAYOUT_EXPORT_SCHEMA_VERSION,
-    exportedAt: new Date().toISOString(),
+    exportedAt: toBeijingIsoString(),
     sourceVersion: sourceVersion ?? null,
     layout: toLayoutDraftDto(draft),
   }

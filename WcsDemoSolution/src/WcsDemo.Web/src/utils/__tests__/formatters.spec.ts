@@ -1,11 +1,14 @@
 import { describe, it, expect } from 'vitest'
 import {
+  formatBeijingDateTimeChinese,
   formatCoord,
   formatDateTime,
   formatDeviceLocation,
+  isBeijingToday,
   parseReservationResourceKey,
   getTaskTypeLabel,
   getDeviceStateMeta,
+  toBeijingIsoString,
   TASK_STATUS_META,
   TASK_EVENT_TYPE_META,
 } from '@/utils/formatters'
@@ -91,7 +94,19 @@ describe('formatters 通用格式化与预约资源解析', () => {
 
   it('formatDateTime 与枚举映射返回友好中文文本（含 WaitingPickup、IdleCharge 与 Cancelled）', () => {
     expect(formatDateTime(null)).toBe('--')
-    expect(formatDateTime('2026-11-30T12:34:56Z')).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+    expect(formatDateTime('2026-11-30T12:34:56Z')).toBe('2026-11-30 20:34:56')
+    expect(formatDateTime('2026-12-08T23:34:56+08:00')).toBe('2026-12-08 23:34:56')
+    expect(formatDateTime('2026-12-08T23:34:56')).toBe('2026-12-08 23:34:56')
+    expect(formatBeijingDateTimeChinese('2026-12-08T15:34:56Z')).toBe('2026年12月08日 23:34:56')
+    expect(
+      isBeijingToday('2026-12-07T16:30:00Z', new Date('2026-12-08T02:00:00+08:00')),
+    ).toBe(true)
+    expect(
+      isBeijingToday('2026-12-07T15:59:59Z', new Date('2026-12-08T02:00:00+08:00')),
+    ).toBe(false)
+    expect(toBeijingIsoString(new Date('2026-12-08T15:34:56.789Z'))).toBe(
+      '2026-12-08T23:34:56.789+08:00',
+    )
     expect(getTaskTypeLabel('Clearance')).toBe('清障移库')
     expect(getTaskTypeLabel('Restore')).toBe('恢复原位')
     expect(getTaskTypeLabel('IdleCharge')).toBe('闲时补电')

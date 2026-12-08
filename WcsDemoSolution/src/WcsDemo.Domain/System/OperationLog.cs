@@ -19,7 +19,7 @@ public sealed class OperationLog : Entity
         Category = category;
         Message = message;
         UserName = userName;
-        OccurredAt = DateTime.UtcNow;
+        OccurredAt = BeijingTime.Now;
     }
 
     public string Category { get; private set; } = null!;

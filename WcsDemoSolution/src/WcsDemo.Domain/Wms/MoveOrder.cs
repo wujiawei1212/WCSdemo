@@ -22,7 +22,7 @@ public sealed class MoveOrder : Entity
 
         OrderNo = orderNo;
         ParentTaskId = parentTaskId;
-        CreatedAt = DateTime.UtcNow;
+        CreatedAt = BeijingTime.Now;
     }
 
     public string OrderNo { get; private set; } = null!;

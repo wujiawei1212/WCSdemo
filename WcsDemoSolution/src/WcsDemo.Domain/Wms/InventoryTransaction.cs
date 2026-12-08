@@ -42,7 +42,7 @@ public sealed class InventoryTransaction : Entity
         FromBufferId = fromBufferId;
         ToBufferId = toBufferId;
         OrderNo = orderNo;
-        OccurredAt = occurredAt ?? DateTime.UtcNow;
+        OccurredAt = occurredAt.HasValue ? BeijingTime.Normalize(occurredAt.Value) : BeijingTime.Now;
     }
 
     public InventoryTransactionType Type { get; private set; }

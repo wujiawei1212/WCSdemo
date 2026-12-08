@@ -19,7 +19,7 @@ public sealed class DeviceStateSnapshot
         DeviceId = deviceId;
         Kind = kind;
         State = DeviceRunState.Offline;
-        UpdatedAt = DateTime.UtcNow;
+        UpdatedAt = BeijingTime.Now;
     }
 
     public string DeviceId { get; private set; }
@@ -76,6 +76,6 @@ public sealed class DeviceStateSnapshot
         IsLoaded = isLoaded;
         InHoist = inHoist;
         HoistId = inHoist ? hoistId : null;
-        UpdatedAt = DateTime.UtcNow;
+        UpdatedAt = BeijingTime.Now;
     }
 }

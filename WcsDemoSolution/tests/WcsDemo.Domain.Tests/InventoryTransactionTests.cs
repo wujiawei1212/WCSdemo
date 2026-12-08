@@ -10,6 +10,7 @@ public class InventoryTransactionTests
     public void Constructor_KeepsAllFields()
     {
         var occurredAt = new DateTime(2026, 11, 25, 8, 0, 0, DateTimeKind.Utc);
+        var expectedBeijing = new DateTime(2026, 11, 25, 16, 0, 0, DateTimeKind.Unspecified);
 
         var transaction = new InventoryTransaction(
             InventoryTransactionType.Clearance, 1, 10, 100, 5, 99, "MV-0001", occurredAt);
@@ -21,19 +22,20 @@ public class InventoryTransactionTests
         Assert.Equal(5L, transaction.FromLocationId);
         Assert.Equal(99L, transaction.ToLocationId);
         Assert.Equal("MV-0001", transaction.OrderNo);
-        Assert.Equal(occurredAt, transaction.OccurredAt);
+        Assert.Equal(expectedBeijing, transaction.OccurredAt);
+        Assert.Equal(DateTimeKind.Unspecified, transaction.OccurredAt.Kind);
     }
 
     [Fact]
-    public void Constructor_DefaultOccurredAt_IsUtcNow()
+    public void Constructor_DefaultOccurredAt_IsBeijingNow()
     {
-        var before = DateTime.UtcNow;
+        var before = BeijingTime.Now;
 
         var transaction = new InventoryTransaction(
             InventoryTransactionType.Move, 1, 1, null, 2, 3, null);
 
-        Assert.InRange(transaction.OccurredAt, before, DateTime.UtcNow);
-        Assert.Equal(DateTimeKind.Utc, transaction.OccurredAt.Kind);
+        Assert.InRange(transaction.OccurredAt, before, BeijingTime.Now);
+        Assert.Equal(DateTimeKind.Unspecified, transaction.OccurredAt.Kind);
     }
 
     [Theory]

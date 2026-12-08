@@ -851,7 +851,7 @@ public sealed class InboundOutboundServiceTests
         await ctx.Containers.AddAsync(movedOlder);
         await ctx.Db.SaveChangesAsync();
 
-        Assert.Equal(earlierTime, movedOlder.InboundAt);
+        Assert.Equal(BeijingTime.Normalize(earlierTime), movedOlder.InboundAt);
         Assert.Equal("20261208", movedOlder.BatchNo);
 
         var (_, outbound, _) = BuildServices(ctx);

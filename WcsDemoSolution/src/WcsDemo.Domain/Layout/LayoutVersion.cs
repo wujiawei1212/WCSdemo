@@ -21,7 +21,7 @@ public sealed class LayoutVersion : Entity
         WarehouseId = warehouseId;
         VersionNumber = versionNumber;
         SnapshotJson = snapshotJson;
-        PublishedAt = DateTime.UtcNow;
+        PublishedAt = BeijingTime.Now;
     }
 
     public long WarehouseId { get; private set; }

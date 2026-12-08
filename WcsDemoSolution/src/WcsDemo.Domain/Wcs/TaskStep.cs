@@ -52,7 +52,7 @@ public sealed class TaskStep : Entity
         ToRow = toRow;
         ToColumn = toColumn;
         ToLayer = toLayer;
-        CreatedAt = DateTime.UtcNow;
+        CreatedAt = BeijingTime.Now;
     }
 
     public long TransferTaskId { get; private set; }
@@ -106,14 +106,14 @@ public sealed class TaskStep : Entity
     {
         Require(TaskStepStatus.Accepted, "开始执行");
         Status = TaskStepStatus.Running;
-        StartedAt = DateTime.UtcNow;
+        StartedAt = BeijingTime.Now;
     }
 
     public void Complete()
     {
         Require(TaskStepStatus.Running, "完成");
         Status = TaskStepStatus.Completed;
-        FinishedAt = DateTime.UtcNow;
+        FinishedAt = BeijingTime.Now;
     }
 
     public void Fail(string errorCode)
@@ -125,7 +125,7 @@ public sealed class TaskStep : Entity
 
         Status = TaskStepStatus.Failed;
         ErrorCode = errorCode;
-        FinishedAt = DateTime.UtcNow;
+        FinishedAt = BeijingTime.Now;
     }
 
     public void Timeout()
@@ -134,7 +134,7 @@ public sealed class TaskStep : Entity
             throw new DomainException($"步骤当前状态 {Status} 不能超时");
 
         Status = TaskStepStatus.TimedOut;
-        FinishedAt = DateTime.UtcNow;
+        FinishedAt = BeijingTime.Now;
     }
 
     private void Require(TaskStepStatus expected, string action)

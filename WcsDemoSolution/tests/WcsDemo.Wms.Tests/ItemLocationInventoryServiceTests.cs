@@ -534,6 +534,8 @@ public class ItemLocationInventoryServiceTests
 
         var tDec07 = new DateTime(2026, 12, 7, 10, 0, 0, DateTimeKind.Utc);
         var tDec08 = new DateTime(2026, 12, 8, 2, 30, 0, DateTimeKind.Utc);
+        var expectedDec07 = BeijingTime.Normalize(tDec07);
+        var expectedDec08 = BeijingTime.Normalize(tDec08);
 
         var c1 = new Container("PAL-B-01", item1.Id, 10, loc1.Id, tDec08, "20261208");
         var c2 = new Container("PAL-B-02", item1.Id, 10, loc2.Id, tDec07, "20261207");
@@ -552,18 +554,18 @@ public class ItemLocationInventoryServiceTests
 
         var byHyphenated = await service.ListContainersAsync(batchNo: "2026-12-08");
         Assert.Equal(2, byHyphenated.Count);
-        Assert.Contains(byHyphenated, v => v.Barcode == "PAL-B-01" && v.InboundAt == tDec08);
+        Assert.Contains(byHyphenated, v => v.Barcode == "PAL-B-01" && v.InboundAt == expectedDec08);
 
         var combined = await service.ListContainersAsync(sku: "SKU-B1", status: ContainerStatus.InStock, batchNo: "2026-12-08");
         var only = Assert.Single(combined);
         Assert.Equal("PAL-B-01", only.Barcode);
         Assert.Equal("20261208", only.BatchNo);
-        Assert.Equal(tDec08, only.InboundAt);
+        Assert.Equal(expectedDec08, only.InboundAt);
 
         var detail = await service.GetContainerByIdAsync(c2.Id);
         Assert.NotNull(detail);
         Assert.Equal("20261207", detail!.BatchNo);
-        Assert.Equal(tDec07, detail.InboundAt);
+        Assert.Equal(expectedDec07, detail.InboundAt);
 
         await Assert.ThrowsAsync<DomainException>(() => service.ListContainersAsync(batchNo: "---"));
     }

@@ -25,9 +25,9 @@ public sealed class Envelope
     [JsonRequired]
     public MessageType MessageType { get; init; }
 
-    /// <summary>发送时间（UTC）。</summary>
+    /// <summary>发送时间（北京时间 UTC+8）。</summary>
     [JsonRequired]
-    public DateTimeOffset Timestamp { get; init; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset Timestamp { get; init; } = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8));
 
     /// <summary>消息载荷。</summary>
     [JsonRequired]

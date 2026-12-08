@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { LayoutVersionSummary } from '@/types/layout'
+import { formatBeijingDateTimeChinese } from '@/utils/formatters'
 
 defineProps<{
   modelValue: boolean
@@ -16,15 +17,7 @@ const emit = defineEmits<{
 }>()
 
 function formatTime(iso: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return iso
-  const y = date.getFullYear()
-  const m = String(date.getMonth() + 1).padStart(2, '0')
-  const d = String(date.getDate()).padStart(2, '0')
-  const hh = String(date.getHours()).padStart(2, '0')
-  const mm = String(date.getMinutes()).padStart(2, '0')
-  const ss = String(date.getSeconds()).padStart(2, '0')
-  return `${y}年${m}月${d}日 ${hh}:${mm}:${ss}`
+  return formatBeijingDateTimeChinese(iso)
 }
 </script>
 

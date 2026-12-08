@@ -272,7 +272,7 @@ public sealed class LocationService(
                 }
                 else
                 {
-                    var inboundAt = DateTime.UtcNow;
+                    var inboundAt = BeijingTime.Now;
                     var created = new Container(barcode, item.Id, request.Quantity.Value, location.Id, inboundAt, normalizedBatchNo);
                     await containers.AddAsync(created, innerCt);
                     await unitOfWork.SaveChangesAsync(innerCt);

@@ -6,8 +6,6 @@ namespace WcsDemo.Domain.Wms;
 /// <summary>容器（托盘/料箱）。清障期间可暂存到缓冲位并记录原位。</summary>
 public sealed class Container : Entity
 {
-    private static readonly TimeSpan BeijingOffset = TimeSpan.FromHours(8);
-
     private Container()
     {
     }
@@ -35,7 +33,7 @@ public sealed class Container : Entity
         ItemId = itemId;
         Quantity = quantity;
         LocationId = locationId;
-        InboundAt = inboundAt.HasValue ? NormalizeToUtc(inboundAt.Value) : DateTime.UtcNow;
+        InboundAt = inboundAt.HasValue ? BeijingTime.Normalize(inboundAt.Value) : BeijingTime.Now;
         BatchNo = batchNo is null ? FormatBatchNo(InboundAt) : NormalizeBatchNo(batchNo);
     }
 
@@ -48,7 +46,7 @@ public sealed class Container : Entity
     /// <summary>批次号；默认按北京时间（UTC+8）入库日期生成 yyyyMMdd。</summary>
     public string BatchNo { get; private set; } = null!;
 
-    /// <summary>入库时间（UTC）；移库、清障暂存与恢复不改变此时间。</summary>
+    /// <summary>入库时间（北京时间 UTC+8）；移库、清障暂存与恢复不改变此时间。</summary>
     public DateTime InboundAt { get; private set; }
 
     public ContainerStatus Status { get; private set; } = ContainerStatus.InStock;
@@ -138,11 +136,8 @@ public sealed class Container : Entity
     }
 
     /// <summary>按北京时间（UTC+8 固定偏移）将入库时间格式化为 yyyyMMdd 批次号。</summary>
-    public static string FormatBatchNo(DateTime inboundAt)
-    {
-        var utc = NormalizeToUtc(inboundAt);
-        return utc.Add(BeijingOffset).ToString("yyyyMMdd", CultureInfo.InvariantCulture);
-    }
+    public static string FormatBatchNo(DateTime inboundAt) =>
+        BeijingTime.Normalize(inboundAt).ToString("yyyyMMdd", CultureInfo.InvariantCulture);
 
     /// <summary>规范化批次号：去除首尾空白及分隔符 '-'/'/'，并校验长度在 1..32 之间。</summary>
     public static string NormalizeBatchNo(string batchNo)
@@ -156,13 +151,6 @@ public sealed class Container : Entity
 
         return normalized;
     }
-
-    private static DateTime NormalizeToUtc(DateTime value) => value.Kind switch
-    {
-        DateTimeKind.Utc => value,
-        DateTimeKind.Local => value.ToUniversalTime(),
-        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc),
-    };
 
     /// <summary>人工介入恢复：将容器从库位清空并标记为已出库（保留历史库存流水关联）。</summary>
     public void ClearFromLocationManually()

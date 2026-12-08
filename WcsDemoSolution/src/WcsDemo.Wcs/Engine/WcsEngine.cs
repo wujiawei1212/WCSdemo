@@ -544,7 +544,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         await _notifier.NotifyTaskProgressAsync(new TaskProgressEvent(
             ctx.TaskId, ctx.TaskNo, ctx.TaskType, TransferTaskStatus.Executing,
             step.Id, step.DeviceId, step.Command, step.Status, step.SegmentIndex,
-            _timeProvider.GetUtcNow().UtcDateTime), ct);
+            BeijingTime.FromDateTimeOffset(_timeProvider.GetUtcNow())), ct);
     }
 
     private async Task HandleTaskCompletedAsync(DeviceTaskCompletedEvent ev, CancellationToken ct)
@@ -583,7 +583,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 await _notifier.NotifyTaskProgressAsync(new TaskProgressEvent(
                     ctx.TaskId, ctx.TaskNo, ctx.TaskType, TransferTaskStatus.Executing,
                     step.Id, step.DeviceId, step.Command, step.Status, step.SegmentIndex,
-                    _timeProvider.GetUtcNow().UtcDateTime), ct);
+                    BeijingTime.FromDateTimeOffset(_timeProvider.GetUtcNow())), ct);
             }
         }
 
@@ -1595,7 +1595,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             }
 
             await _notifier.NotifyTaskReroutedAsync(new TaskReroutedEvent(
-                ctx.TaskId, ctx.TaskNo, hoist.ShuttleId, ctx.RerouteCount, Succeeded: true, detail, now.UtcDateTime), ct);
+                ctx.TaskId, ctx.TaskNo, hoist.ShuttleId, ctx.RerouteCount, Succeeded: true, detail, BeijingTime.FromDateTimeOffset(now)), ct);
             return (true, true, updated);
         }
 
@@ -1698,7 +1698,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
 
         await _notifier.NotifyTaskReroutedAsync(new TaskReroutedEvent(
-            ctx.TaskId, ctx.TaskNo, hoist.ShuttleId, ctx.RerouteCount, Succeeded: true, detail, now.UtcDateTime), ct);
+            ctx.TaskId, ctx.TaskNo, hoist.ShuttleId, ctx.RerouteCount, Succeeded: true, detail, BeijingTime.FromDateTimeOffset(now)), ct);
         return true;
     }
 
@@ -2121,7 +2121,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
 
         await _notifier.NotifyTaskReroutedAsync(new TaskReroutedEvent(
-            ctx.TaskId, ctx.TaskNo, move.ShuttleId, ctx.RerouteCount, rerouteSucceeded, detail, now.UtcDateTime), ct);
+            ctx.TaskId, ctx.TaskNo, move.ShuttleId, ctx.RerouteCount, rerouteSucceeded, detail, BeijingTime.FromDateTimeOffset(now)), ct);
 
         if (rerouteSucceeded)
         {
@@ -2331,7 +2331,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                             await eventRepo.AddAsync(new TaskEvent(task.Id, TaskEventType.ReservationWait, "全部可用穿梭车电量不足或离线，任务等待"), ct);
                             await uow.SaveChangesAsync(ct);
                             await _notifier.NotifyTaskWaitingAsync(new TaskWaitingEvent(
-                                task.Id, task.TaskNo, "ALL_SHUTTLES", "BATTERY_LOW", 0, now.UtcDateTime), ct);
+                                task.Id, task.TaskNo, "ALL_SHUTTLES", "BATTERY_LOW", 0, BeijingTime.FromDateTimeOffset(now)), ct);
                         }
                         continue;
                     }
@@ -2431,7 +2431,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                         pendingQueuedIdleCancel.Type,
                         TransferTaskStatus.Cancelled,
                         "PREEMPTED_BY_TASK",
-                        now.UtcDateTime), ct);
+                        BeijingTime.FromDateTimeOffset(now)), ct);
                     _logger.LogInformation(
                         "排队中的闲时补电任务 {IdleTaskNo}（穿梭车 {ShuttleId}）已被业务任务 {TaskNo} 抢占取消",
                         pendingQueuedIdleCancel.TaskNo, shuttleId, task.TaskNo);
@@ -2479,7 +2479,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
         var now = _timeProvider.GetUtcNow();
-        var utcNow = now.UtcDateTime;
+        var utcNow = BeijingTime.FromDateTimeOffset(now);
         var queuedTasks = await taskRepo.ListAllAsync(TransferTaskStatus.Queued, null, 200, ct);
         var executingTasks = await taskRepo.ListAllAsync(TransferTaskStatus.Executing, null, 200, ct);
         var queuedAndExec = queuedTasks.Concat(executingTasks).ToList();
@@ -2695,7 +2695,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         await _notifier.NotifyTaskProgressAsync(new TaskProgressEvent(
             ctx.TaskId, ctx.TaskNo, ctx.TaskType, TransferTaskStatus.Executing,
             stepId, deviceId, command, TaskStepStatus.Dispatching, segmentIndex,
-            dispatchedAt.UtcDateTime), ct);
+            BeijingTime.FromDateTimeOffset(dispatchedAt)), ct);
     }
 
     private async Task CompleteActiveTaskAsync(TaskExecutionContext ctx, CancellationToken ct)
@@ -2739,7 +2739,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
         await _notifier.NotifyTaskCompletedAsync(new TaskTerminalEvent(
             ctx.TaskId, ctx.TaskNo, ctx.TaskType, TransferTaskStatus.Completed,
-            null, _timeProvider.GetUtcNow().UtcDateTime), ct);
+            null, BeijingTime.FromDateTimeOffset(_timeProvider.GetUtcNow())), ct);
     }
 
     private async Task CancelIdleChargeTaskAsync(
@@ -2812,7 +2812,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             ctx.TaskType,
             TransferTaskStatus.Cancelled,
             effectiveReason,
-            _timeProvider.GetUtcNow().UtcDateTime), ct);
+            BeijingTime.FromDateTimeOffset(_timeProvider.GetUtcNow())), ct);
 
         _logger.LogInformation("闲时补电任务 {TaskNo}（穿梭车 {ShuttleId}）已被取消：{Reason}",
             ctx.TaskNo, ctx.AssignedShuttleId, effectiveReason);
@@ -2897,7 +2897,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
         await _notifier.NotifyTaskFailedAsync(new TaskTerminalEvent(
             ctx.TaskId, ctx.TaskNo, ctx.TaskType, TransferTaskStatus.Failed,
-            errorCode, _timeProvider.GetUtcNow().UtcDateTime), ct);
+            errorCode, BeijingTime.FromDateTimeOffset(_timeProvider.GetUtcNow())), ct);
         _logger.LogWarning("任务 {TaskNo} 失败：{ErrorCode} - {Detail}", ctx.TaskNo, errorCode, detail);
     }
 
@@ -2950,7 +2950,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         await callback.OnTaskFailedAsync(task.Id, errorCode, ct);
         await _notifier.NotifyTaskFailedAsync(new TaskTerminalEvent(
             task.Id, task.TaskNo, task.Type, TransferTaskStatus.Failed,
-            errorCode, _timeProvider.GetUtcNow().UtcDateTime), ct);
+            errorCode, BeijingTime.FromDateTimeOffset(_timeProvider.GetUtcNow())), ct);
     }
 
     private void SuppressAutoBatteryTask(string deviceId, TransferTaskType taskType, string errorCode)
@@ -3031,7 +3031,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
             var waitedSeconds = (int)(now - ctx.ResourceWaitSince!.Value).TotalSeconds;
             await _notifier.NotifyTaskWaitingAsync(new TaskWaitingEvent(
-                ctx.TaskId, ctx.TaskNo, deviceId, resourceKey, waitedSeconds, now.UtcDateTime), ct);
+                ctx.TaskId, ctx.TaskNo, deviceId, resourceKey, waitedSeconds, BeijingTime.FromDateTimeOffset(now)), ct);
             return;
         }
 
@@ -3040,7 +3040,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             ctx.LastWaitNotifyAt = now;
             var waitedSeconds = (int)(now - ctx.ResourceWaitSince!.Value).TotalSeconds;
             await _notifier.NotifyTaskWaitingAsync(new TaskWaitingEvent(
-                ctx.TaskId, ctx.TaskNo, deviceId, resourceKey, waitedSeconds, now.UtcDateTime), ct);
+                ctx.TaskId, ctx.TaskNo, deviceId, resourceKey, waitedSeconds, BeijingTime.FromDateTimeOffset(now)), ct);
         }
     }
 
@@ -3181,7 +3181,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             DeviceCommands.Transfer,
             TaskStepStatus.Completed,
             Math.Max(0, ctx.NextSegmentIndex - 1),
-            now.UtcDateTime), ct);
+            BeijingTime.FromDateTimeOffset(now)), ct);
 
         await _notifier.NotifyTaskWaitingAsync(new TaskWaitingEvent(
             ctx.TaskId,
@@ -3189,7 +3189,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             notifyDeviceId,
             resourceKey,
             0,
-            now.UtcDateTime), ct);
+            BeijingTime.FromDateTimeOffset(now)), ct);
 
         _logger.LogInformation("出库任务 {TaskNo} 已送达出库口 {ConveyorId}，释放穿梭车 {ShuttleId} 并等待人工确认搬离",
             ctx.TaskNo, notifyDeviceId, ctx.AssignedShuttleId);
@@ -3248,7 +3248,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                     confirmedTask.Type,
                     TransferTaskStatus.Completed,
                     null,
-                    now.UtcDateTime), ct);
+                    BeijingTime.FromDateTimeOffset(now)), ct);
 
                 _logger.LogInformation("出库任务 {TaskNo} 已人工确认搬离，释放出库口 {ConveyorId} 并完成闭环",
                     confirmedTask.TaskNo, confirmedTask.TargetCode);
@@ -3592,5 +3592,5 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         s.IsLoaded,
         s.InHoist,
         s.HoistId,
-        s.UpdatedAt.UtcDateTime);
+        BeijingTime.FromDateTimeOffset(s.UpdatedAt));
 }

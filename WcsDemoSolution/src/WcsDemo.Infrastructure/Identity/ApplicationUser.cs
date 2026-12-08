@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Identity;
+using WcsDemo.Domain.Common;
 
 namespace WcsDemo.Infrastructure.Identity;
 
@@ -9,5 +10,5 @@ public sealed class ApplicationUser : IdentityUser
 
     public bool IsActive { get; set; } = true;
 
-    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime CreatedAt { get; set; } = BeijingTime.Now;
 }

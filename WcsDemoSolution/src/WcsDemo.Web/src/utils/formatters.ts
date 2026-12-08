@@ -32,15 +32,98 @@ export type ParsedReservationResource =
   | { type: 'HoistCabin'; hoistId: string }
   | { type: 'HoistShaft'; hoistId: string }
 
+const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000
+const BARE_ISO_DATETIME_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?$/
+
+interface DateTimeParts {
+  year: number
+  month: number
+  day: number
+  hours: number
+  minutes: number
+  seconds: number
+}
+
 function pad2(n: number): string {
   return String(n).padStart(2, '0')
 }
 
+function pad3(n: number): string {
+  return String(n).padStart(3, '0')
+}
+
+function extractBeijingParts(value: string | Date): DateTimeParts | null {
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return null
+
+    // 无时区后缀的 ISO 字符串视为后端已落库的北京时间墙钟值，避免受浏览器本地时区偏移影响
+    const bareMatch = BARE_ISO_DATETIME_RE.exec(trimmed)
+    if (bareMatch) {
+      return {
+        year: Number(bareMatch[1]),
+        month: Number(bareMatch[2]),
+        day: Number(bareMatch[3]),
+        hours: Number(bareMatch[4]),
+        minutes: Number(bareMatch[5]),
+        seconds: Number(bareMatch[6]),
+      }
+    }
+
+    const parsed = new Date(trimmed)
+    if (Number.isNaN(parsed.getTime())) return null
+    const shifted = new Date(parsed.getTime() + BEIJING_OFFSET_MS)
+    return {
+      year: shifted.getUTCFullYear(),
+      month: shifted.getUTCMonth() + 1,
+      day: shifted.getUTCDate(),
+      hours: shifted.getUTCHours(),
+      minutes: shifted.getUTCMinutes(),
+      seconds: shifted.getUTCSeconds(),
+    }
+  }
+
+  if (Number.isNaN(value.getTime())) return null
+  const shifted = new Date(value.getTime() + BEIJING_OFFSET_MS)
+  return {
+    year: shifted.getUTCFullYear(),
+    month: shifted.getUTCMonth() + 1,
+    day: shifted.getUTCDate(),
+    hours: shifted.getUTCHours(),
+    minutes: shifted.getUTCMinutes(),
+    seconds: shifted.getUTCSeconds(),
+  }
+}
+
+/** 统一按中国北京时间（UTC+8）格式化为 YYYY-MM-DD HH:mm:ss。 */
 export function formatDateTime(value: string | null | undefined): string {
   if (!value) return '--'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
+  const parts = extractBeijingParts(value)
+  if (!parts) return value
+  return `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)} ${pad2(parts.hours)}:${pad2(parts.minutes)}:${pad2(parts.seconds)}`
+}
+
+/** 统一按中国北京时间（UTC+8）格式化为 YYYY年MM月DD日 HH:mm:ss。 */
+export function formatBeijingDateTimeChinese(value: string | null | undefined): string {
+  if (!value) return '--'
+  const parts = extractBeijingParts(value)
+  if (!parts) return value
+  return `${parts.year}年${pad2(parts.month)}月${pad2(parts.day)}日 ${pad2(parts.hours)}:${pad2(parts.minutes)}:${pad2(parts.seconds)}`
+}
+
+/** 判断指定时间是否属于中国北京时间（UTC+8）的今天。 */
+export function isBeijingToday(value: string | null | undefined, now: Date = new Date()): boolean {
+  if (!value) return false
+  const target = extractBeijingParts(value)
+  const current = extractBeijingParts(now)
+  if (!target || !current) return false
+  return target.year === current.year && target.month === current.month && target.day === current.day
+}
+
+/** 将 Date 输出为携带 +08:00 偏移的中国北京时间 ISO-8601 字符串。 */
+export function toBeijingIsoString(date: Date = new Date()): string {
+  const shifted = new Date(date.getTime() + BEIJING_OFFSET_MS)
+  return `${shifted.getUTCFullYear()}-${pad2(shifted.getUTCMonth() + 1)}-${pad2(shifted.getUTCDate())}T${pad2(shifted.getUTCHours())}:${pad2(shifted.getUTCMinutes())}:${pad2(shifted.getUTCSeconds())}.${pad3(shifted.getUTCMilliseconds())}+08:00`
 }
 
 export function formatCoord(

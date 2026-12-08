@@ -19,7 +19,7 @@ public sealed class InboundOrder : Entity
             throw new DomainException("单号长度不能超过 32");
 
         OrderNo = orderNo;
-        CreatedAt = DateTime.UtcNow;
+        CreatedAt = BeijingTime.Now;
 
         if (sourceConveyorId is not null)
             BindConveyor(sourceConveyorId);

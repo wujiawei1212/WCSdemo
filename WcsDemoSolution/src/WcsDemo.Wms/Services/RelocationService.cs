@@ -19,7 +19,7 @@ internal static class OrderNoGenerator
             throw new ArgumentException("单号前缀不能为空", nameof(prefix));
 
         var normalized = prefix.Trim().ToUpperInvariant();
-        var timestamp = DateTime.UtcNow.ToString("yyyyMMddHHmmss");
+        var timestamp = BeijingTime.Now.ToString("yyyyMMddHHmmss");
         var suffix = Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
         var result = $"{normalized}-{timestamp}-{suffix}";
         return result.Length <= 32 ? result : result[..32];
@@ -309,7 +309,7 @@ public sealed class RelocationService(
                     taskType,
                     childTask.SourceCode,
                     childTask.TargetCode,
-                    DateTime.UtcNow),
+                    BeijingTime.Now),
                 ct);
         }
     }

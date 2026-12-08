@@ -13,7 +13,7 @@ import { useRealtime } from '@/composables/useRealtime'
 import EChartPanel from '@/components/common/EChartPanel.vue'
 import type { InboundOrderDto, LocationDto, MoveOrderDto, OutboundOrderDto } from '@/types/wms'
 import type { TransferTaskDto } from '@/types/wcs'
-import { TASK_STATUS_META, TASK_TYPE_META, formatDateTime } from '@/utils/formatters'
+import { TASK_STATUS_META, TASK_TYPE_META, formatDateTime, isBeijingToday } from '@/utils/formatters'
 import type { TransferTaskStatus, TransferTaskType } from '@/types/realtime'
 
 const router = useRouter()
@@ -32,13 +32,7 @@ let isUnmounted = false
 let realtimeStarted = false
 
 function isToday(iso: string): boolean {
-  const d = new Date(iso)
-  const now = new Date()
-  return (
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate()
-  )
+  return isBeijingToday(iso)
 }
 
 const occupancyStats = computed(() => {

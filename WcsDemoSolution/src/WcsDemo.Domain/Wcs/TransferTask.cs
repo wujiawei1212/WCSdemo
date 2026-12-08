@@ -36,7 +36,7 @@ public sealed class TransferTask : Entity
         TargetCode = targetCode;
         OrderNo = orderNo;
         ParentTaskId = parentTaskId;
-        CreatedAt = DateTime.UtcNow;
+        CreatedAt = BeijingTime.Now;
     }
 
     public string TaskNo { get; private set; } = null!;
@@ -78,7 +78,7 @@ public sealed class TransferTask : Entity
             throw new DomainException($"任务 {TaskNo} 仍在等待清障完成");
 
         Status = TransferTaskStatus.Executing;
-        StartedAt = DateTime.UtcNow;
+        StartedAt = BeijingTime.Now;
     }
 
     public void Complete()
@@ -87,7 +87,7 @@ public sealed class TransferTask : Entity
             throw new DomainException($"任务 {TaskNo} 当前状态 {Status} 不能完成");
 
         Status = TransferTaskStatus.Completed;
-        FinishedAt = DateTime.UtcNow;
+        FinishedAt = BeijingTime.Now;
     }
 
     /// <summary>出库任务货物送达出库口后进入等待取货状态，等待人工确认取走。</summary>
@@ -108,7 +108,7 @@ public sealed class TransferTask : Entity
             throw new DomainException($"任务 {TaskNo} 当前状态 {Status} 不能确认取货");
 
         Status = TransferTaskStatus.Completed;
-        FinishedAt = DateTime.UtcNow;
+        FinishedAt = BeijingTime.Now;
     }
 
     public void Fail(string errorCode)
@@ -120,7 +120,7 @@ public sealed class TransferTask : Entity
 
         Status = TransferTaskStatus.Failed;
         ErrorCode = errorCode;
-        FinishedAt = DateTime.UtcNow;
+        FinishedAt = BeijingTime.Now;
     }
 
     /// <summary>取消任务（如闲时充电被业务任务抢占）：仅允许从排队或执行中状态取消。</summary>
@@ -132,7 +132,7 @@ public sealed class TransferTask : Entity
         Status = TransferTaskStatus.Cancelled;
         WaitingForClearance = false;
         ErrorCode = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
-        FinishedAt = DateTime.UtcNow;
+        FinishedAt = BeijingTime.Now;
     }
 
     /// <summary>人工清障后重新下发：失败 → 排队；可选保留等待清障标记。</summary>

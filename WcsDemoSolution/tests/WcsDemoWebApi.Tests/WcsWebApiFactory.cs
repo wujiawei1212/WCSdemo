@@ -10,6 +10,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using WcsDemo.Domain.Common;
 using WcsDemo.Infrastructure.Identity;
 using WcsDemo.Infrastructure.Persistence;
 
@@ -105,7 +106,7 @@ public sealed class WcsWebApiFactory : WebApplicationFactory<Program>
             EmailConfirmed = true,
             DisplayName = displayName ?? userName,
             IsActive = isActive,
-            CreatedAt = DateTime.UtcNow,
+            CreatedAt = BeijingTime.Now,
         };
 
         var createResult = await userManager.CreateAsync(user, password);

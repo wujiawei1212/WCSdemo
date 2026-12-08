@@ -151,7 +151,7 @@ public sealed class WmsTaskCompletionCallback(
             if (await containers.GetByBarcodeAsync(barcode, innerCt) is not null)
                 barcode = $"{barcode}-{Guid.NewGuid().ToString("N")[..4].ToUpperInvariant()}";
 
-            var inboundAt = DateTime.UtcNow;
+            var inboundAt = BeijingTime.Now;
             var container = new Container(barcode, line.ItemId, line.Quantity, targetLoc.Id, inboundAt);
             await containers.AddAsync(container, innerCt);
             await unitOfWork.SaveChangesAsync(innerCt);

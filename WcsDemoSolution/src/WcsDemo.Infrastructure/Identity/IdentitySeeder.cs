@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
+using WcsDemo.Domain.Common;
 
 namespace WcsDemo.Infrastructure.Identity;
 
@@ -38,7 +39,7 @@ public static class IdentitySeeder
                 EmailConfirmed = true,
                 DisplayName = "系统管理员",
                 IsActive = true,
-                CreatedAt = DateTime.UtcNow,
+                CreatedAt = BeijingTime.Now,
             };
 
             var createResult = await userManager.CreateAsync(admin, "Admin@123");

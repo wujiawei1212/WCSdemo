@@ -25,6 +25,7 @@
 ## 当前状态（2026年12月08日）
 
 - 分支：`main`（阶段 11 已合并，`5ed8196`）
+- **全系统统一中国北京时间（UTC+8）改造已完成**（2026年12月08日，零数据库迁移，后端 **695 通过** + 前端 **180 通过** = **875 全绿**）：新增 `WcsDemo.Domain.Common.BeijingTime`（固定 `+08:00` 偏移，墙钟 `DateTimeKind.Unspecified`），统一替换 Domain / Infrastructure / WMS / WCS / WebApi / Contracts 全部业务落库、单号/任务号与 SignalR 时间戳（WCS 内部计时器与 JWT `exp`/`nbf` 保持原单调/RFC 语义）；WebApi 控制器与 SignalR 注册 `BeijingDateTimeJsonConverter` / `BeijingDateTimeOffsetJsonConverter` 统一输出 `+08:00`；前端 `formatDateTime` / `formatBeijingDateTimeChinese` / `isBeijingToday` / `toBeijingIsoString` 强制按北京时间展示与判定今日，根治 MySQL `datetime(6)` 无时区读取与浏览器本地时区导致的 8 小时偏差。
 - **阶段 11 已完成**（2026年12月08日，后端 `dotnet build` 0 警告 0 错误，后端 Contracts 33 + Domain 169 + Infrastructure 51〔含真实 MySQL 8 集成与回填测试〕+ Wms 116 + Wcs 129〔含真实 TCP E2E〕+ WebApi 40 + DeviceSimulator 151 = **689 通过**；EF Core `has-pending-model-changes --no-build` 通过；前端 `typecheck`/`lint`/`build` 0 错误、Vitest 31 文件 = **180 通过**；总计 **869 个用例全绿**，0 失败，0 跳过），交付要点：
   - **待机耗电与三类设备 5s 周期上报修复**：`SimulationSetting` / `SimulationParameters` / `layout.json` / WebApi / 前端新增 `StandbyBatteryDrainPerMinute`（默认 `1.0%/min`，仅空闲非充电桩非轿厢内扣减，`SimulationEquals` 纳入热重载比较）；将周期性 `StatusReport` 计时器统一上提至 `SimulatedDeviceBase.Tick` 覆盖穿梭车/输送线/提升机全状态并与同 tick 事件推送去重；`useDeviceStore` 改为状态跃迁触发故障与低电量告警防止 5s 周期刷屏。
   - **闲时补电（跨层等出梯）与充电中可打断三级选车**：`ChargingPolicy` 新增 `ChargeInterruptibleThreshold`（`50%`）、`IdleChargeTriggerThreshold`（`70%`）、`IdleChargeDelayMinutes`（`10 min`，允许 `0`）并强制 `0 <= Critical <= Low < Interruptible < IdleTrigger <= Target <= 100`；`TransferTaskType.IdleCharge` 与 `TransferTaskStatus.Cancelled` / `TransferTask.Cancel()` 复用既有 `varchar(32)` 列；协议与模拟器新增 `MessageType.StopCharging` 控制帧及离桩前续充抑制；`BatteryChargeScheduler` 两轮评估确保低电量与离桩优先于闲时补电（优先级 `10`）；`TransferTaskOrchestrator` 落地 Tier 0（纯空闲）> Tier 1（闲时补电途中，含单提升机 `InHoist` 延后评分）> Tier 2（充电中 `> ChargeInterruptibleThreshold`）三级选车；`WcsEngine` 维护 `_shuttleIdleSince`、安全抢占状态机（跨层已进入提升机提交阶段必须等待 `ExitHoist` 完成并待 `_stateStore` 刷新非忙离梯后再取消，避免 `TaskCompleted` 先于 `StatusReport` 抵达的并发锁竞争；立即取消延迟至 `BuildStagesForNewTask` 成功后；校验 `SendStopChargingAsync` 返回值；`ProcessHoistTransferStageAsync` 兼容 `Charging` 态防跨层接单卡死）。
@@ -193,7 +194,8 @@
 
 ## 关键裁决记录（阶段 11）
 
-1. **库存批次按北京时间（UTC+8）切日**：`Container.InboundAt` 仍以 UTC `DateTime` 存储，默认 `BatchNo` 按固定 `TimeSpan.FromHours(8)` 生成 `yyyyMMdd`（与 MySQL 迁移回填 `DATE_FORMAT(DATE_ADD(InboundAt, INTERVAL 8 HOUR), '%Y%m%d')` 跨环境一致），查询筛选经 `Container.NormalizeBatchNo` 同时兼容 `20261208` 与 `2026-12-08`。
+1. **全系统业务时间统一采用中国北京时间（UTC+8）**：新增 `BeijingTime` 以固定 `+08:00` 偏移、`DateTimeKind.Unspecified` 墙钟值落库（MySQL `datetime(6)` 直查即北京时间），WebApi 与 SignalR 经 `BeijingDateTimeJsonConverter`/`BeijingDateTimeOffsetJsonConverter` 输出显式 `+08:00` 偏移，前端统一按 UTC+8 格式化；WCS 内部耗时差值（`TimeProvider.GetUtcNow()`）与 JWT `exp`/`nbf`（RFC 7519）保持原语义不受影响。
+2. **库存批次按北京时间（UTC+8）切日**：`Container.InboundAt` 与 `BatchNo` 均按北京时间（固定 `TimeSpan.FromHours(8)`）记录与切日，查询筛选经 `Container.NormalizeBatchNo` 同时兼容 `20261208` 与 `2026-12-08`。
 2. **闲时补电空闲时长允许配置 `0`**：`ChargingPolicy.IdleChargeDelayMinutes` 默认 `10` 分钟，校验 `>= 0`（`0` 表示空闲后即可触发，方便演示与联调）。
 3. **无污染抢占与真实 TCP 乱序防护**：被打断的 `IdleCharge` 置为 `TransferTaskStatus.Cancelled`（`PREEMPTED_BY_TASK`）并复用 `NotifyTaskCompletedAsync` 通知，不触发故障告警与自动充电抑制；`CanCancelIdleChargeNow` 同步校验 `_stateStore`（`!InHoist && State != Busy`），根治 `TaskCompleted` 先于 `StatusReport` 抵达导致的物理格/轿厢锁竞态。
 

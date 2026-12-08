@@ -91,7 +91,7 @@ public sealed class UsersController(
             Email = string.IsNullOrWhiteSpace(request.Email) ? $"{userName}@wcsdemo.local" : request.Email.Trim(),
             EmailConfirmed = true,
             IsActive = true,
-            CreatedAt = DateTime.UtcNow,
+            CreatedAt = BeijingTime.Now,
         };
 
         EnsureIdentitySucceeded(await userManager.CreateAsync(user, request.Password));

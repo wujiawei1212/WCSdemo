@@ -9,12 +9,14 @@ public class OperationLogTests
     [Fact]
     public void Constructor_KeepsFields()
     {
+        var before = BeijingTime.Now;
         var log = new OperationLog("Clearance", "清障完成", "admin");
 
         Assert.Equal("Clearance", log.Category);
         Assert.Equal("清障完成", log.Message);
         Assert.Equal("admin", log.UserName);
-        Assert.Equal(DateTimeKind.Utc, log.OccurredAt.Kind);
+        Assert.Equal(DateTimeKind.Unspecified, log.OccurredAt.Kind);
+        Assert.InRange(log.OccurredAt, before, BeijingTime.Now);
     }
 
     [Theory]
