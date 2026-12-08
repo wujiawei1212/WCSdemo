@@ -10,4 +10,5 @@ public enum TransferTaskType
     Restore,
     Charge,
     LeaveCharger,
+    IdleCharge,
 }

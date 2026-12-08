@@ -1,3 +1,4 @@
+using System.Globalization;
 using WcsDemo.Domain.Common;
 
 namespace WcsDemo.Domain.Wms;
@@ -5,11 +6,19 @@ namespace WcsDemo.Domain.Wms;
 /// <summary>容器（托盘/料箱）。清障期间可暂存到缓冲位并记录原位。</summary>
 public sealed class Container : Entity
 {
+    private static readonly TimeSpan BeijingOffset = TimeSpan.FromHours(8);
+
     private Container()
     {
     }
 
-    public Container(string barcode, long itemId, int quantity, long locationId)
+    public Container(
+        string barcode,
+        long itemId,
+        int quantity,
+        long locationId,
+        DateTime? inboundAt = null,
+        string? batchNo = null)
     {
         if (string.IsNullOrWhiteSpace(barcode))
             throw new DomainException("容器条码不能为空");
@@ -26,6 +35,8 @@ public sealed class Container : Entity
         ItemId = itemId;
         Quantity = quantity;
         LocationId = locationId;
+        InboundAt = inboundAt.HasValue ? NormalizeToUtc(inboundAt.Value) : DateTime.UtcNow;
+        BatchNo = batchNo is null ? FormatBatchNo(InboundAt) : NormalizeBatchNo(batchNo);
     }
 
     public string Barcode { get; private set; } = null!;
@@ -33,6 +44,12 @@ public sealed class Container : Entity
     public long ItemId { get; private set; }
 
     public int Quantity { get; private set; }
+
+    /// <summary>批次号；默认按北京时间（UTC+8）入库日期生成 yyyyMMdd。</summary>
+    public string BatchNo { get; private set; } = null!;
+
+    /// <summary>入库时间（UTC）；移库、清障暂存与恢复不改变此时间。</summary>
+    public DateTime InboundAt { get; private set; }
 
     public ContainerStatus Status { get; private set; } = ContainerStatus.InStock;
 
@@ -98,8 +115,8 @@ public sealed class Container : Entity
         LocationId = null;
     }
 
-    /// <summary>人工介入恢复：就地修正容器条码、物料与数量。</summary>
-    public void UpdateInfoManually(string barcode, long itemId, int quantity)
+    /// <summary>人工介入恢复：就地修正容器条码、物料、数量与可选批次号。</summary>
+    public void UpdateInfoManually(string barcode, long itemId, int quantity, string? batchNo = null)
     {
         if (string.IsNullOrWhiteSpace(barcode))
             throw new DomainException("容器条码不能为空");
@@ -111,10 +128,41 @@ public sealed class Container : Entity
         if (quantity <= 0)
             throw new DomainException("容器数量必须大于 0");
 
+        var normalizedBatchNo = batchNo is not null ? NormalizeBatchNo(batchNo) : null;
+
         Barcode = trimmed;
         ItemId = itemId;
         Quantity = quantity;
+        if (normalizedBatchNo is not null)
+            BatchNo = normalizedBatchNo;
     }
+
+    /// <summary>按北京时间（UTC+8 固定偏移）将入库时间格式化为 yyyyMMdd 批次号。</summary>
+    public static string FormatBatchNo(DateTime inboundAt)
+    {
+        var utc = NormalizeToUtc(inboundAt);
+        return utc.Add(BeijingOffset).ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>规范化批次号：去除首尾空白及分隔符 '-'/'/'，并校验长度在 1..32 之间。</summary>
+    public static string NormalizeBatchNo(string batchNo)
+    {
+        if (string.IsNullOrWhiteSpace(batchNo))
+            throw new DomainException("批次号不能为空");
+
+        var normalized = batchNo.Trim().Replace("-", string.Empty).Replace("/", string.Empty);
+        if (normalized.Length is < 1 or > 32)
+            throw new DomainException("批次号长度必须在 1–32 之间");
+
+        return normalized;
+    }
+
+    private static DateTime NormalizeToUtc(DateTime value) => value.Kind switch
+    {
+        DateTimeKind.Utc => value,
+        DateTimeKind.Local => value.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc),
+    };
 
     /// <summary>人工介入恢复：将容器从库位清空并标记为已出库（保留历史库存流水关联）。</summary>
     public void ClearFromLocationManually()

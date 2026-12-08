@@ -23,12 +23,14 @@ public sealed class SimulationSetting : Entity
         int failOnTaskNumber = 0,
         int waitTimeoutSeconds = 60,
         int rerouteLimit = 1,
-        bool autoConfirmOutboundPickup = true)
+        bool autoConfirmOutboundPickup = true,
+        double standbyBatteryDrainPerMinute = 1.0)
     {
         SetValues(travelSecondsPerCell, forkSecondsPerOperation, conveyorSecondsPerSegment,
             liftSecondsPerLayer, batteryDrainPerCell, forkBatteryDrain, chargeRatePerSecond,
             targetChargeLevel, statusReportIntervalSeconds, randomFailureRate,
-            failOnTaskNumber, waitTimeoutSeconds, rerouteLimit, autoConfirmOutboundPickup);
+            failOnTaskNumber, waitTimeoutSeconds, rerouteLimit, autoConfirmOutboundPickup,
+            standbyBatteryDrainPerMinute);
     }
 
     public double TravelSecondsPerCell { get; private set; }
@@ -60,6 +62,9 @@ public sealed class SimulationSetting : Entity
     /// <summary>出库送达出库口后是否自动确认取货（关闭后需人工确认取货）。</summary>
     public bool AutoConfirmOutboundPickup { get; private set; } = true;
 
+    /// <summary>穿梭车空闲待机耗电速率（%/min）；0 表示关闭待机耗电。</summary>
+    public double StandbyBatteryDrainPerMinute { get; private set; } = 1.0;
+
     public void Update(
         double travelSecondsPerCell,
         double forkSecondsPerOperation,
@@ -74,12 +79,14 @@ public sealed class SimulationSetting : Entity
         int failOnTaskNumber,
         int waitTimeoutSeconds,
         int rerouteLimit,
-        bool autoConfirmOutboundPickup = true)
+        bool autoConfirmOutboundPickup = true,
+        double standbyBatteryDrainPerMinute = 1.0)
     {
         SetValues(travelSecondsPerCell, forkSecondsPerOperation, conveyorSecondsPerSegment,
             liftSecondsPerLayer, batteryDrainPerCell, forkBatteryDrain, chargeRatePerSecond,
             targetChargeLevel, statusReportIntervalSeconds, randomFailureRate,
-            failOnTaskNumber, waitTimeoutSeconds, rerouteLimit, autoConfirmOutboundPickup);
+            failOnTaskNumber, waitTimeoutSeconds, rerouteLimit, autoConfirmOutboundPickup,
+            standbyBatteryDrainPerMinute);
     }
 
     private void SetValues(
@@ -96,7 +103,8 @@ public sealed class SimulationSetting : Entity
         int failOnTaskNumber,
         int waitTimeoutSeconds,
         int rerouteLimit,
-        bool autoConfirmOutboundPickup = true)
+        bool autoConfirmOutboundPickup = true,
+        double standbyBatteryDrainPerMinute = 1.0)
     {
         if (!double.IsFinite(travelSecondsPerCell)
             || !double.IsFinite(forkSecondsPerOperation)
@@ -106,7 +114,8 @@ public sealed class SimulationSetting : Entity
             || !double.IsFinite(forkBatteryDrain)
             || !double.IsFinite(chargeRatePerSecond)
             || !double.IsFinite(targetChargeLevel)
-            || !double.IsFinite(randomFailureRate))
+            || !double.IsFinite(randomFailureRate)
+            || !double.IsFinite(standbyBatteryDrainPerMinute))
             throw new DomainException("仿真参数必须为有限数值");
         if (travelSecondsPerCell <= 0
             || conveyorSecondsPerSegment <= 0
@@ -117,6 +126,8 @@ public sealed class SimulationSetting : Entity
             throw new DomainException("耗时/充电速率/上报间隔/等待超时必须大于 0");
         if (forkSecondsPerOperation < 0 || batteryDrainPerCell < 0 || forkBatteryDrain < 0)
             throw new DomainException("叉取耗时与耗电不能为负");
+        if (standbyBatteryDrainPerMinute < 0)
+            throw new DomainException("待机耗电速率不能为负");
         if (targetChargeLevel is < 0 or > 100)
             throw new DomainException("目标电量必须在 0–100 之间");
         if (randomFailureRate is < 0 or > 1)
@@ -138,5 +149,6 @@ public sealed class SimulationSetting : Entity
         WaitTimeoutSeconds = waitTimeoutSeconds;
         RerouteLimit = rerouteLimit;
         AutoConfirmOutboundPickup = autoConfirmOutboundPickup;
+        StandbyBatteryDrainPerMinute = standbyBatteryDrainPerMinute;
     }
 }

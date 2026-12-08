@@ -9,16 +9,17 @@ namespace WcsDemo.Infrastructure.Tests;
 public class MigrationTests
 {
     [Fact]
-    public void Migrations_ContainAllThreeMigrationsInOrder()
+    public void Migrations_ContainAllFourMigrationsInOrder()
     {
         using var db = TestDbContexts.MySql();
 
         var migrations = db.Database.GetMigrations().ToList();
 
-        Assert.Equal(3, migrations.Count);
+        Assert.Equal(4, migrations.Count);
         Assert.EndsWith("_InitialCreate", migrations[0], StringComparison.Ordinal);
         Assert.EndsWith("_AddIdentityTables", migrations[1], StringComparison.Ordinal);
         Assert.EndsWith("_AddConveyorPortsAndMultiChargingStations", migrations[2], StringComparison.Ordinal);
+        Assert.EndsWith("_AddStandbyDrainIdleChargingAndContainerBatch", migrations[3], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -90,6 +91,20 @@ public class MigrationTests
         Assert.Contains("ALTER TABLE `InboundOrders` ADD `SourceConveyorId` varchar(32)", upScript);
         Assert.Contains("ALTER TABLE `OutboundOrderLines` ADD `TargetConveyorId` varchar(32)", upScript);
 
+        // 待机耗电、可中断/闲时充电阈值与容器批次/入库时间字段、索引及幂等回填 SQL
+        Assert.Contains("ALTER TABLE `SimulationSettings` ADD `StandbyBatteryDrainPerMinute` double NOT NULL DEFAULT 1", upScript);
+        Assert.Contains("ALTER TABLE `ChargingPolicies` ADD `ChargeInterruptibleThreshold` double NOT NULL DEFAULT 50", upScript);
+        Assert.Contains("ALTER TABLE `ChargingPolicies` ADD `IdleChargeTriggerThreshold` double NOT NULL DEFAULT 70", upScript);
+        Assert.Contains("ALTER TABLE `ChargingPolicies` ADD `IdleChargeDelayMinutes` int NOT NULL DEFAULT 10", upScript);
+        Assert.Contains("ALTER TABLE `Containers` ADD `BatchNo` varchar(32)", upScript);
+        Assert.Contains("ALTER TABLE `Containers` ADD `InboundAt` datetime(6)", upScript);
+        Assert.Contains("CREATE INDEX `IX_Containers_BatchNo`", upScript);
+        Assert.Contains("CREATE INDEX `IX_Containers_InboundAt`", upScript);
+        Assert.Contains("COALESCE(t.`FirstInboundAt`, UTC_TIMESTAMP(6))", upScript);
+        Assert.Contains("WHERE c.`InboundAt` <= '1970-01-01 00:00:00'", upScript);
+        Assert.Contains("DATE_FORMAT(DATE_ADD(`InboundAt`, INTERVAL 8 HOUR), '%Y%m%d')", upScript);
+        Assert.Contains("WHERE `BatchNo` = '' OR `BatchNo` IS NULL", upScript);
+
         // 关键外键及其删除行为
         Assert.Contains("CONSTRAINT `FK_TaskSteps_TransferTasks_TransferTaskId`", upScript);
         Assert.Contains("CONSTRAINT `FK_TaskEvents_TransferTasks_TransferTaskId`", upScript);
@@ -105,6 +120,19 @@ public class MigrationTests
         using var db = TestDbContexts.MySql();
         var migrator = db.GetService<IMigrator>();
         var migrations = db.Database.GetMigrations().ToList();
+
+        var downStandbyAndBatch = migrator.GenerateScript(
+            fromMigration: migrations[3],
+            toMigration: migrations[2]);
+
+        Assert.Contains("ALTER TABLE `Containers` DROP INDEX `IX_Containers_BatchNo`", downStandbyAndBatch);
+        Assert.Contains("ALTER TABLE `Containers` DROP INDEX `IX_Containers_InboundAt`", downStandbyAndBatch);
+        Assert.Contains("ALTER TABLE `SimulationSettings` DROP COLUMN `StandbyBatteryDrainPerMinute`", downStandbyAndBatch);
+        Assert.Contains("ALTER TABLE `Containers` DROP COLUMN `BatchNo`", downStandbyAndBatch);
+        Assert.Contains("ALTER TABLE `Containers` DROP COLUMN `InboundAt`", downStandbyAndBatch);
+        Assert.Contains("ALTER TABLE `ChargingPolicies` DROP COLUMN `ChargeInterruptibleThreshold`", downStandbyAndBatch);
+        Assert.Contains("ALTER TABLE `ChargingPolicies` DROP COLUMN `IdleChargeTriggerThreshold`", downStandbyAndBatch);
+        Assert.Contains("ALTER TABLE `ChargingPolicies` DROP COLUMN `IdleChargeDelayMinutes`", downStandbyAndBatch);
 
         var downPhase9 = migrator.GenerateScript(
             fromMigration: migrations[2],

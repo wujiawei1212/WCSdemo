@@ -8,4 +8,5 @@ public enum TransferTaskStatus
     WaitingPickup,
     Completed,
     Failed,
+    Cancelled,
 }

@@ -39,6 +39,10 @@ public sealed class ContainerConfiguration : IEntityTypeConfiguration<Container>
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Barcode).HasMaxLength(64).IsRequired();
         builder.HasIndex(x => x.Barcode).IsUnique();
+        builder.Property(x => x.BatchNo).HasMaxLength(32).IsRequired();
+        builder.HasIndex(x => x.BatchNo);
+        builder.Property(x => x.InboundAt).HasColumnType(DbTypes.Timestamp).IsRequired();
+        builder.HasIndex(x => x.InboundAt);
         builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.HasIndex(x => x.Status);
         builder.HasIndex(x => x.LocationId);

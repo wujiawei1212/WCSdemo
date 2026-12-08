@@ -70,8 +70,45 @@ public class LayoutModelTests
 
         Assert.Equal(20, policy.LowBatteryThreshold);
         Assert.Equal(10, policy.CriticalBatteryThreshold);
+        Assert.Equal(50, policy.ChargeInterruptibleThreshold);
+        Assert.Equal(70, policy.IdleChargeTriggerThreshold);
+        Assert.Equal(10, policy.IdleChargeDelayMinutes);
         Assert.Equal(90, policy.TargetChargeLevel);
         Assert.Equal(ChargingPriority.High, policy.ChargeTaskPriority);
+    }
+
+    [Fact]
+    public void ChargingPolicy_ValidatesStrictThresholdOrderingAndIdleDelay()
+    {
+        // 边界合法：Critical == Low，IdleTrigger == Target，IdleChargeDelayMinutes == 0
+        var boundary = new ChargingPolicy(
+            lowBatteryThreshold: 20,
+            criticalBatteryThreshold: 20,
+            targetChargeLevel: 70,
+            chargeInterruptibleThreshold: 50,
+            idleChargeTriggerThreshold: 70,
+            idleChargeDelayMinutes: 0);
+        Assert.Equal(50, boundary.ChargeInterruptibleThreshold);
+        Assert.Equal(70, boundary.IdleChargeTriggerThreshold);
+        Assert.Equal(0, boundary.IdleChargeDelayMinutes);
+
+        // 严格不等式：Low < Interruptible < IdleTrigger <= Target
+        Assert.Throws<DomainException>(() =>
+            new ChargingPolicy(lowBatteryThreshold: 50, chargeInterruptibleThreshold: 50));
+        Assert.Throws<DomainException>(() =>
+            new ChargingPolicy(lowBatteryThreshold: 55, chargeInterruptibleThreshold: 50));
+        Assert.Throws<DomainException>(() =>
+            new ChargingPolicy(chargeInterruptibleThreshold: 70, idleChargeTriggerThreshold: 70));
+        Assert.Throws<DomainException>(() =>
+            new ChargingPolicy(chargeInterruptibleThreshold: 75, idleChargeTriggerThreshold: 70));
+        Assert.Throws<DomainException>(() =>
+            new ChargingPolicy(idleChargeTriggerThreshold: 95, targetChargeLevel: 90));
+        Assert.Throws<DomainException>(() =>
+            new ChargingPolicy(idleChargeDelayMinutes: -1));
+        Assert.Throws<DomainException>(() =>
+            new ChargingPolicy(chargeInterruptibleThreshold: double.NaN));
+        Assert.Throws<DomainException>(() =>
+            new ChargingPolicy(idleChargeTriggerThreshold: double.PositiveInfinity));
     }
 
     [Fact]
@@ -81,10 +118,16 @@ public class LayoutModelTests
 
         Assert.Throws<DomainException>(() => policy.Update(30, 40, 90, false, ChargingPriority.Normal));
 
-        policy.Update(25, 15, 95, true, ChargingPriority.Normal);
+        policy.Update(25, 15, 95, true, ChargingPriority.Normal, 45, 75, 15);
 
         Assert.True(policy.AllowChargeDuringTask);
         Assert.Equal(95, policy.TargetChargeLevel);
+        Assert.Equal(45, policy.ChargeInterruptibleThreshold);
+        Assert.Equal(75, policy.IdleChargeTriggerThreshold);
+        Assert.Equal(15, policy.IdleChargeDelayMinutes);
+
+        Assert.Throws<DomainException>(() => policy.Update(25, 15, 95, true, ChargingPriority.Normal, 75, 75, 10));
+        Assert.Throws<DomainException>(() => policy.Update(25, 15, 95, true, ChargingPriority.Normal, 45, 75, -1));
     }
 
     [Fact]
@@ -105,6 +148,28 @@ public class LayoutModelTests
         Assert.Equal(0, setting.FailOnTaskNumber);
         Assert.Equal(60, setting.WaitTimeoutSeconds);
         Assert.Equal(1, setting.RerouteLimit);
+        Assert.Equal(1.0, setting.StandbyBatteryDrainPerMinute);
+    }
+
+    [Fact]
+    public void SimulationSetting_StandbyBatteryDrainPerMinute_ValidatesAndUpdates()
+    {
+        var disabled = new SimulationSetting(standbyBatteryDrainPerMinute: 0);
+        Assert.Equal(0, disabled.StandbyBatteryDrainPerMinute);
+
+        Assert.Throws<DomainException>(() => new SimulationSetting(standbyBatteryDrainPerMinute: -0.1));
+        Assert.Throws<DomainException>(() => new SimulationSetting(standbyBatteryDrainPerMinute: double.NaN));
+        Assert.Throws<DomainException>(() => new SimulationSetting(standbyBatteryDrainPerMinute: double.PositiveInfinity));
+
+        var setting = new SimulationSetting();
+        setting.Update(1.0, 2.0, 1.5, 4.0, 0.2, 0.5, 0.5, 90, 5, 0.01, 0, 60, 1, true, 2.5);
+        Assert.Equal(2.5, setting.StandbyBatteryDrainPerMinute);
+
+        setting.Update(1.0, 2.0, 1.5, 4.0, 0.2, 0.5, 0.5, 90, 5, 0.01, 0, 60, 1, true, 0);
+        Assert.Equal(0, setting.StandbyBatteryDrainPerMinute);
+
+        Assert.Throws<DomainException>(() =>
+            setting.Update(1.0, 2.0, 1.5, 4.0, 0.2, 0.5, 0.5, 90, 5, 0.01, 0, 60, 1, true, -1));
     }
 
     [Fact]

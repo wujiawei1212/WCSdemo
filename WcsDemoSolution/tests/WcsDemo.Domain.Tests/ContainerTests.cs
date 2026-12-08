@@ -122,4 +122,69 @@ public class ContainerTests
     {
         Assert.Throws<DomainException>(() => new Container(barcode, itemId, quantity, locationId));
     }
+
+    [Fact]
+    public void Constructor_FormatsBatchNoUsingBeijingTimeUtcPlus8()
+    {
+        var utcTime = new DateTime(2026, 12, 7, 18, 30, 0, DateTimeKind.Utc);
+        var container = new Container("TRAY-BEIJING-1", 1, 10, 5, inboundAt: utcTime);
+
+        Assert.Equal(utcTime, container.InboundAt);
+        Assert.Equal(DateTimeKind.Utc, container.InboundAt.Kind);
+        Assert.Equal("20261208", container.BatchNo);
+
+        Assert.Equal("20261207", Container.FormatBatchNo(new DateTime(2026, 12, 7, 15, 59, 59, DateTimeKind.Utc)));
+        Assert.Equal("20261208", Container.FormatBatchNo(new DateTime(2026, 12, 7, 16, 0, 0, DateTimeKind.Utc)));
+    }
+
+    [Fact]
+    public void MoveStageRestore_PreservesInboundAtAndBatchNo()
+    {
+        var utcTime = new DateTime(2026, 12, 7, 18, 30, 0, DateTimeKind.Utc);
+        var container = new Container("TRAY-FIFO-1", 1, 10, 5, inboundAt: utcTime);
+
+        container.MoveTo(7);
+        Assert.Equal(utcTime, container.InboundAt);
+        Assert.Equal("20261208", container.BatchNo);
+
+        container.StageTo(99, 7, 42);
+        Assert.Equal(utcTime, container.InboundAt);
+        Assert.Equal("20261208", container.BatchNo);
+
+        container.RestoreTo(7);
+        Assert.Equal(utcTime, container.InboundAt);
+        Assert.Equal("20261208", container.BatchNo);
+    }
+
+    [Fact]
+    public void UpdateInfoManually_OptionalBatchNo_NormalizesAndPreservesInboundAt()
+    {
+        var utcTime = new DateTime(2026, 12, 7, 18, 30, 0, DateTimeKind.Utc);
+        var container = new Container("TRAY-MAN-1", 1, 10, 5, inboundAt: utcTime);
+
+        // 不传 batchNo 时保留原批次号与入库时间
+        container.UpdateInfoManually("TRAY-MAN-2", 2, 15);
+        Assert.Equal("20261208", container.BatchNo);
+        Assert.Equal(utcTime, container.InboundAt);
+
+        // 传入带分隔符的批次号时规范化为 20261207
+        container.UpdateInfoManually("TRAY-MAN-2", 2, 15, batchNo: "2026-12-07");
+        Assert.Equal("20261207", container.BatchNo);
+        Assert.Equal(utcTime, container.InboundAt);
+
+        // 支持斜杠分隔符
+        container.UpdateInfoManually("TRAY-MAN-2", 2, 15, batchNo: "2026/12/06");
+        Assert.Equal("20261206", container.BatchNo);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("---")]
+    [InlineData("///")]
+    [InlineData("123456789012345678901234567890123")]
+    public void NormalizeBatchNo_InvalidInput_Throws(string invalidBatch)
+    {
+        Assert.Throws<DomainException>(() => Container.NormalizeBatchNo(invalidBatch));
+    }
 }

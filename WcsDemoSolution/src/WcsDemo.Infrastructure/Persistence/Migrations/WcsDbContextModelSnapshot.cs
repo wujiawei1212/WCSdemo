@@ -204,6 +204,10 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                     b.Property<bool>("AllowChargeDuringTask")
                         .HasColumnType("tinyint(1)");
 
+                    b.Property<double>("ChargeInterruptibleThreshold")
+                        .HasColumnType("double")
+                        .HasDefaultValue(50.0);
+
                     b.Property<string>("ChargeTaskPriority")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -215,6 +219,14 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                     b.Property<string>("DeviceId")
                         .HasMaxLength(32)
                         .HasColumnType("varchar(32)");
+
+                    b.Property<int>("IdleChargeDelayMinutes")
+                        .HasColumnType("int")
+                        .HasDefaultValue(10);
+
+                    b.Property<double>("IdleChargeTriggerThreshold")
+                        .HasColumnType("double")
+                        .HasDefaultValue(70.0);
 
                     b.Property<double>("LowBatteryThreshold")
                         .HasColumnType("double");
@@ -416,6 +428,10 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
 
                     b.Property<int>("RerouteLimit")
                         .HasColumnType("int");
+
+                    b.Property<double>("StandbyBatteryDrainPerMinute")
+                        .HasColumnType("double")
+                        .HasDefaultValue(1.0);
 
                     b.Property<int>("StatusReportIntervalSeconds")
                         .HasColumnType("int");
@@ -747,6 +763,14 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("varchar(64)");
 
+                    b.Property<string>("BatchNo")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<DateTime>("InboundAt")
+                        .HasColumnType("datetime(6)");
+
                     b.Property<long>("ItemId")
                         .HasColumnType("bigint");
 
@@ -774,6 +798,10 @@ namespace WcsDemo.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Barcode")
                         .IsUnique();
+
+                    b.HasIndex("BatchNo");
+
+                    b.HasIndex("InboundAt");
 
                     b.HasIndex("ItemId");
 

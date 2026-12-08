@@ -123,6 +123,18 @@ public sealed class TransferTask : Entity
         FinishedAt = DateTime.UtcNow;
     }
 
+    /// <summary>取消任务（如闲时充电被业务任务抢占）：仅允许从排队或执行中状态取消。</summary>
+    public void Cancel(string? reason = null)
+    {
+        if (Status is not (TransferTaskStatus.Queued or TransferTaskStatus.Executing))
+            throw new DomainException($"任务 {TaskNo} 当前状态 {Status} 不能取消");
+
+        Status = TransferTaskStatus.Cancelled;
+        WaitingForClearance = false;
+        ErrorCode = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
+        FinishedAt = DateTime.UtcNow;
+    }
+
     /// <summary>人工清障后重新下发：失败 → 排队；可选保留等待清障标记。</summary>
     public void Requeue(bool waitingForClearance = false)
     {

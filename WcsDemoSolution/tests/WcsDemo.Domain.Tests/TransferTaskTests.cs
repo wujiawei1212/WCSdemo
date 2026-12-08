@@ -167,11 +167,54 @@ public class TransferTaskTests
     [Theory]
     [InlineData(TransferTaskType.Charge)]
     [InlineData(TransferTaskType.LeaveCharger)]
+    [InlineData(TransferTaskType.IdleCharge)]
     public void Constructor_SupportsChargingTaskTypes(TransferTaskType type)
     {
         var task = new TransferTask("TASK-CHG-1", type, 90, "L1-R1-C1", "L1-R1-C3");
 
         Assert.Equal(type, task.Type);
+    }
+
+    [Fact]
+    public void Cancel_FromQueuedOrExecuting_TransitionsToCancelled()
+    {
+        var queued = new TransferTask("TASK-IDLE-1", TransferTaskType.IdleCharge, 10, "L1-R1-C1", "CHG-1");
+        queued.Cancel("PREEMPTED_BY_BUSINESS");
+
+        Assert.Equal(TransferTaskStatus.Cancelled, queued.Status);
+        Assert.Equal("PREEMPTED_BY_BUSINESS", queued.ErrorCode);
+        Assert.NotNull(queued.FinishedAt);
+
+        var executing = new TransferTask("TASK-IDLE-2", TransferTaskType.IdleCharge, 10, "L1-R1-C1", "CHG-1");
+        executing.Start();
+        executing.Cancel();
+
+        Assert.Equal(TransferTaskStatus.Cancelled, executing.Status);
+        Assert.Null(executing.ErrorCode);
+        Assert.NotNull(executing.FinishedAt);
+    }
+
+    [Fact]
+    public void Cancel_FromTerminalOrWaitingPickupStates_Throws()
+    {
+        var cancelled = new TransferTask("TASK-IDLE-3", TransferTaskType.IdleCharge, 10, "L1-R1-C1", "CHG-1");
+        cancelled.Cancel();
+        Assert.Throws<DomainException>(() => cancelled.Cancel());
+
+        var completed = NewTask();
+        completed.Start();
+        completed.Complete();
+        Assert.Throws<DomainException>(() => completed.Cancel());
+
+        var failed = NewTask();
+        failed.Start();
+        failed.Fail("DEVICE_FAULT");
+        Assert.Throws<DomainException>(() => failed.Cancel());
+
+        var waitingPickup = new TransferTask("TASK-OUT-9", TransferTaskType.Outbound, 80, "R1-C01-L01", "CONVEYOR-01");
+        waitingPickup.Start();
+        waitingPickup.MarkWaitingPickup();
+        Assert.Throws<DomainException>(() => waitingPickup.Cancel());
     }
 
     [Theory]

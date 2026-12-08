@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 using WcsDemo.Domain.Layout;
 using WcsDemo.Domain.System;
 using WcsDemo.Domain.Wcs;
@@ -74,5 +75,41 @@ public class DbContextModelTests
         var simProp = db.Model.FindEntityType(typeof(SimulationSetting))!
             .FindProperty(nameof(SimulationSetting.AutoConfirmOutboundPickup))!;
         Assert.Equal(true, simProp.GetDefaultValue());
+    }
+
+    [Fact]
+    public void StandbyDrainIdleChargingAndContainerBatchColumns_HaveExpectedMetadata()
+    {
+        using var db = TestDbContexts.MySql();
+
+        var simEntity = db.Model.FindEntityType(typeof(SimulationSetting))!;
+        var standbyProp = simEntity.FindProperty(nameof(SimulationSetting.StandbyBatteryDrainPerMinute))!;
+        Assert.Equal(1.0, standbyProp.GetDefaultValue());
+        Assert.Equal(ValueGenerated.Never, standbyProp.ValueGenerated);
+
+        var policyEntity = db.Model.FindEntityType(typeof(ChargingPolicy))!;
+        var interruptibleProp = policyEntity.FindProperty(nameof(ChargingPolicy.ChargeInterruptibleThreshold))!;
+        var idleTriggerProp = policyEntity.FindProperty(nameof(ChargingPolicy.IdleChargeTriggerThreshold))!;
+        var idleDelayProp = policyEntity.FindProperty(nameof(ChargingPolicy.IdleChargeDelayMinutes))!;
+        Assert.Equal(50.0, interruptibleProp.GetDefaultValue());
+        Assert.Equal(ValueGenerated.Never, interruptibleProp.ValueGenerated);
+        Assert.Equal(70.0, idleTriggerProp.GetDefaultValue());
+        Assert.Equal(ValueGenerated.Never, idleTriggerProp.ValueGenerated);
+        Assert.Equal(10, idleDelayProp.GetDefaultValue());
+        Assert.Equal(ValueGenerated.Never, idleDelayProp.ValueGenerated);
+
+        var containerEntity = db.Model.FindEntityType(typeof(Container))!;
+        var batchProp = containerEntity.FindProperty(nameof(Container.BatchNo))!;
+        var inboundAtProp = containerEntity.FindProperty(nameof(Container.InboundAt))!;
+        Assert.Equal(32, batchProp.GetMaxLength());
+        Assert.False(batchProp.IsNullable);
+        Assert.Equal("datetime(6)", inboundAtProp.GetColumnType());
+        Assert.False(inboundAtProp.IsNullable);
+
+        var indexColumnSets = containerEntity.GetIndexes()
+            .Select(i => string.Join(",", i.Properties.Select(p => p.Name)))
+            .ToHashSet();
+        Assert.Contains(nameof(Container.BatchNo), indexColumnSets);
+        Assert.Contains(nameof(Container.InboundAt), indexColumnSets);
     }
 }

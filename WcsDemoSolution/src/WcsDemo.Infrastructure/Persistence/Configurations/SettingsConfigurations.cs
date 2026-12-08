@@ -13,6 +13,15 @@ public sealed class ChargingPolicyConfiguration : IEntityTypeConfiguration<Charg
         builder.Property(x => x.DeviceId).HasMaxLength(32);
         builder.HasIndex(x => x.DeviceId).IsUnique();
         builder.Property(x => x.ChargeTaskPriority).HasConversion<string>().HasMaxLength(32).IsRequired();
+        builder.Property(x => x.ChargeInterruptibleThreshold)
+            .HasDefaultValue(50.0)
+            .ValueGeneratedNever();
+        builder.Property(x => x.IdleChargeTriggerThreshold)
+            .HasDefaultValue(70.0)
+            .ValueGeneratedNever();
+        builder.Property(x => x.IdleChargeDelayMinutes)
+            .HasDefaultValue(10)
+            .ValueGeneratedNever();
     }
 }
 
@@ -24,6 +33,9 @@ public sealed class SimulationSettingConfiguration : IEntityTypeConfiguration<Si
         builder.HasKey(x => x.Id);
         builder.Property(x => x.AutoConfirmOutboundPickup)
             .HasDefaultValue(true)
+            .ValueGeneratedNever();
+        builder.Property(x => x.StandbyBatteryDrainPerMinute)
+            .HasDefaultValue(1.0)
             .ValueGeneratedNever();
     }
 }
