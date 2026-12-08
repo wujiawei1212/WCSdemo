@@ -14,15 +14,16 @@ namespace WcsDemoWebApi.Controllers;
 [Authorize(Policy = AuthPolicies.ViewerOrAbove)]
 public sealed class InventoryController(IInventoryService inventoryService) : ControllerBase
 {
-    /// <summary>按物料 SKU、物料编号或容器状态筛选容器列表。</summary>
+    /// <summary>按物料 SKU、物料编号、容器状态或批次号筛选容器列表。</summary>
     [HttpGet("containers")]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<ContainerView>>>> ListContainers(
         [FromQuery] string? sku = null,
         [FromQuery] long? itemId = null,
         [FromQuery] ContainerStatus? status = null,
+        [FromQuery] string? batchNo = null,
         CancellationToken cancellationToken = default)
     {
-        var containers = await inventoryService.ListContainersAsync(sku, itemId, status, cancellationToken);
+        var containers = await inventoryService.ListContainersAsync(sku, itemId, status, batchNo, cancellationToken);
         return Ok(ApiResponse<IReadOnlyList<ContainerView>>.Ok(containers));
     }
 

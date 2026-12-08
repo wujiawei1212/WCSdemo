@@ -18,7 +18,10 @@ public sealed class SettingsController(ISettingsService settingsService) : Contr
         double CriticalBatteryThreshold,
         double TargetChargeLevel,
         bool AllowChargeDuringTask,
-        ChargingPriority ChargeTaskPriority);
+        ChargingPriority ChargeTaskPriority,
+        double ChargeInterruptibleThreshold = 50,
+        double IdleChargeTriggerThreshold = 70,
+        int IdleChargeDelayMinutes = 10);
 
     /// <summary>全局仿真参数更新请求。</summary>
     public sealed record UpdateSimulationSettingRequest(
@@ -35,7 +38,8 @@ public sealed class SettingsController(ISettingsService settingsService) : Contr
         int FailOnTaskNumber,
         int WaitTimeoutSeconds,
         int RerouteLimit,
-        bool AutoConfirmOutboundPickup = true);
+        bool AutoConfirmOutboundPickup = true,
+        double StandbyBatteryDrainPerMinute = 1.0);
 
     /// <summary>充电策略响应视图。</summary>
     public sealed record ChargingPolicyResponse(
@@ -45,7 +49,10 @@ public sealed class SettingsController(ISettingsService settingsService) : Contr
         double CriticalBatteryThreshold,
         double TargetChargeLevel,
         bool AllowChargeDuringTask,
-        ChargingPriority ChargeTaskPriority);
+        ChargingPriority ChargeTaskPriority,
+        double ChargeInterruptibleThreshold = 50,
+        double IdleChargeTriggerThreshold = 70,
+        int IdleChargeDelayMinutes = 10);
 
     /// <summary>全局仿真参数响应视图。</summary>
     public sealed record SimulationSettingResponse(
@@ -63,7 +70,8 @@ public sealed class SettingsController(ISettingsService settingsService) : Contr
         int FailOnTaskNumber,
         int WaitTimeoutSeconds,
         int RerouteLimit,
-        bool AutoConfirmOutboundPickup = true);
+        bool AutoConfirmOutboundPickup = true,
+        double StandbyBatteryDrainPerMinute = 1.0);
 
     /// <summary>查询全部充电策略（含全局默认策略与单车覆写策略）。</summary>
     [HttpGet("charging-policies")]
@@ -141,7 +149,8 @@ public sealed class SettingsController(ISettingsService settingsService) : Contr
             request.FailOnTaskNumber,
             request.WaitTimeoutSeconds,
             request.RerouteLimit,
-            request.AutoConfirmOutboundPickup);
+            request.AutoConfirmOutboundPickup,
+            request.StandbyBatteryDrainPerMinute);
 
         var updated = await settingsService.UpdateSimulationSettingAsync(
             update,
@@ -158,7 +167,10 @@ public sealed class SettingsController(ISettingsService settingsService) : Contr
             request.CriticalBatteryThreshold,
             request.TargetChargeLevel,
             request.AllowChargeDuringTask,
-            request.ChargeTaskPriority);
+            request.ChargeTaskPriority,
+            request.ChargeInterruptibleThreshold,
+            request.IdleChargeTriggerThreshold,
+            request.IdleChargeDelayMinutes);
 
     private static ChargingPolicyResponse ToChargingPolicyResponse(ChargingPolicy policy) =>
         new(
@@ -168,7 +180,10 @@ public sealed class SettingsController(ISettingsService settingsService) : Contr
             policy.CriticalBatteryThreshold,
             policy.TargetChargeLevel,
             policy.AllowChargeDuringTask,
-            policy.ChargeTaskPriority);
+            policy.ChargeTaskPriority,
+            policy.ChargeInterruptibleThreshold,
+            policy.IdleChargeTriggerThreshold,
+            policy.IdleChargeDelayMinutes);
 
     private static SimulationSettingResponse ToSimulationSettingResponse(SimulationSetting setting) =>
         new(
@@ -186,5 +201,6 @@ public sealed class SettingsController(ISettingsService settingsService) : Contr
             setting.FailOnTaskNumber,
             setting.WaitTimeoutSeconds,
             setting.RerouteLimit,
-            setting.AutoConfirmOutboundPickup);
+            setting.AutoConfirmOutboundPickup,
+            setting.StandbyBatteryDrainPerMinute);
 }

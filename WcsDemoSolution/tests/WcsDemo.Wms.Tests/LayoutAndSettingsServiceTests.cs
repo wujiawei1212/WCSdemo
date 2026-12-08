@@ -455,4 +455,95 @@ public sealed class LayoutAndSettingsServiceTests
             "admin");
         Assert.True(reenabled.AutoConfirmOutboundPickup);
     }
+
+    [Fact]
+    public async Task SettingsService_StandbyBatteryDrainPerMinute_PersistsSurvivesChargingPolicySyncAndExportsToSimulator()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        var layoutSvc = CreateLayoutService(ctx);
+        var settingsSvc = CreateSettingsService(ctx);
+
+        await layoutSvc.PublishAsync(CreateValidDraft(layers: 1), "admin");
+
+        var initial = await settingsSvc.GetSimulationSettingAsync();
+        Assert.Equal(1.0, initial.StandbyBatteryDrainPerMinute);
+
+        var updated = await settingsSvc.UpdateSimulationSettingAsync(
+            new SimulationSettingUpdate(
+                1.0, 2.0, 1.5, 4.0, 0.2, 0.5, 0.5, 90, 5, 0.01, 0, 60, 1,
+                AutoConfirmOutboundPickup: true,
+                StandbyBatteryDrainPerMinute: 2.5),
+            "admin");
+        Assert.Equal(2.5, updated.StandbyBatteryDrainPerMinute);
+
+        // 修改全局充电策略同步仿真参数时，不得将 StandbyBatteryDrainPerMinute 重置为默认值
+        await settingsSvc.UpdateGlobalChargingPolicyAsync(
+            new ChargingPolicyUpdate(22, 10, 88, false, ChargingPriority.High),
+            "admin");
+        var afterSync = await settingsSvc.GetSimulationSettingAsync();
+        Assert.Equal(88, afterSync.TargetChargeLevel);
+        Assert.Equal(2.5, afterSync.StandbyBatteryDrainPerMinute);
+
+        var exported = await layoutSvc.ExportForSimulatorAsync();
+        Assert.NotNull(exported);
+        Assert.Equal(2.5, exported!.Simulation.StandbyBatteryDrainPerMinute);
+
+        // 负待机耗电速率应抛出 DomainException
+        await Assert.ThrowsAsync<DomainException>(() =>
+            settingsSvc.UpdateSimulationSettingAsync(
+                new SimulationSettingUpdate(
+                    1.0, 2.0, 1.5, 4.0, 0.2, 0.5, 0.5, 88, 5, 0.01, 0, 60, 1,
+                    AutoConfirmOutboundPickup: true,
+                    StandbyBatteryDrainPerMinute: -0.5),
+                "admin"));
+    }
+
+    [Fact]
+    public async Task SettingsService_IdleChargingThresholds_PersistSurviveSimSyncAndValidateAgainstTargetChargeLevel()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        var settingsSvc = CreateSettingsService(ctx);
+
+        // 1. 持久化全局策略的 3 个新增字段
+        var updatedGlobal = await settingsSvc.UpdateGlobalChargingPolicyAsync(
+            new ChargingPolicyUpdate(
+                LowBatteryThreshold: 22,
+                CriticalBatteryThreshold: 12,
+                TargetChargeLevel: 92,
+                AllowChargeDuringTask: true,
+                ChargeTaskPriority: ChargingPriority.Normal,
+                ChargeInterruptibleThreshold: 45,
+                IdleChargeTriggerThreshold: 75,
+                IdleChargeDelayMinutes: 15),
+            "admin");
+        Assert.Equal(45, updatedGlobal.ChargeInterruptibleThreshold);
+        Assert.Equal(75, updatedGlobal.IdleChargeTriggerThreshold);
+        Assert.Equal(15, updatedGlobal.IdleChargeDelayMinutes);
+
+        // 2. 单车覆写同样持久化新增字段
+        var devicePolicy = await settingsSvc.UpsertDeviceChargingPolicyAsync(
+            "SHUTTLE-01",
+            new ChargingPolicyUpdate(25, 10, 95, false, ChargingPriority.High, 55, 80, 5),
+            "admin");
+        Assert.Equal(55, devicePolicy.ChargeInterruptibleThreshold);
+        Assert.Equal(80, devicePolicy.IdleChargeTriggerThreshold);
+        Assert.Equal(5, devicePolicy.IdleChargeDelayMinutes);
+
+        // 3. 更新仿真参数 TargetChargeLevel=85 → 保留全局策略 3 个新增字段
+        await settingsSvc.UpdateSimulationSettingAsync(
+            new SimulationSettingUpdate(1.0, 2.0, 1.5, 4.0, 0.2, 0.5, 0.5, 85, 5, 0.01, 0, 60, 1),
+            "admin");
+        var globalAfterSim = await settingsSvc.GetGlobalChargingPolicyAsync();
+        Assert.Equal(85, globalAfterSim.TargetChargeLevel);
+        Assert.Equal(45, globalAfterSim.ChargeInterruptibleThreshold);
+        Assert.Equal(75, globalAfterSim.IdleChargeTriggerThreshold);
+        Assert.Equal(15, globalAfterSim.IdleChargeDelayMinutes);
+
+        // 4. SimulationSetting.TargetChargeLevel < IdleChargeTriggerThreshold (70 < 75) → 抛 DomainException
+        await Assert.ThrowsAsync<DomainException>(() =>
+            settingsSvc.UpdateSimulationSettingAsync(
+                new SimulationSettingUpdate(1.0, 2.0, 1.5, 4.0, 0.2, 0.5, 0.5, 70, 5, 0.01, 0, 60, 1),
+                "admin"));
+        Assert.Equal(85, (await settingsSvc.GetGlobalChargingPolicyAsync()).TargetChargeLevel);
+    }
 }

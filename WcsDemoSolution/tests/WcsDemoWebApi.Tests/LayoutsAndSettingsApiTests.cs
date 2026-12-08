@@ -24,7 +24,10 @@ public sealed class LayoutsAndSettingsApiTests
         double CriticalBatteryThreshold,
         double TargetChargeLevel,
         bool AllowChargeDuringTask,
-        ChargingPriority ChargeTaskPriority);
+        ChargingPriority ChargeTaskPriority,
+        double ChargeInterruptibleThreshold = 50,
+        double IdleChargeTriggerThreshold = 70,
+        int IdleChargeDelayMinutes = 10);
 
     private sealed record SimulationSettingPayload(
         long Id,
@@ -41,7 +44,8 @@ public sealed class LayoutsAndSettingsApiTests
         int FailOnTaskNumber,
         int WaitTimeoutSeconds,
         int RerouteLimit,
-        bool AutoConfirmOutboundPickup);
+        bool AutoConfirmOutboundPickup,
+        double StandbyBatteryDrainPerMinute = 1.0);
 
     private static LayoutDraft CreateValidDraft(
         string warehouseName = "主仓库",
@@ -618,6 +622,134 @@ public sealed class LayoutsAndSettingsApiTests
         var defaultEnvelope = await defaultResp.Content.ReadFromJsonAsync<ApiEnvelope<SimulationSettingPayload>>(
             WcsWebApiFactory.JsonOptions);
         Assert.True(defaultEnvelope!.Data!.AutoConfirmOutboundPickup);
+    }
+
+    [Fact]
+    public async Task Settings_StandbyDrainAndIdleChargingFields_RoundTripAndExportToSimulatorJson()
+    {
+        using var factory = new WcsWebApiFactory();
+        using var adminClient = await factory.CreateAuthenticatedClientAsync("admin", "Admin@123");
+        using var anonClient = factory.CreateClient();
+
+        var publishResp = await adminClient.PostAsJsonAsync(
+            "/api/v1/layouts/publish",
+            CreateValidDraft(),
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, publishResp.StatusCode);
+
+        // 1. 更新全局充电策略，含 3 个闲时/可中断新字段
+        var policyResp = await adminClient.PutAsJsonAsync(
+            "/api/v1/settings/charging-policy",
+            new
+            {
+                lowBatteryThreshold = 20.0,
+                criticalBatteryThreshold = 10.0,
+                targetChargeLevel = 92.0,
+                allowChargeDuringTask = true,
+                chargeTaskPriority = ChargingPriority.High,
+                chargeInterruptibleThreshold = 48.0,
+                idleChargeTriggerThreshold = 76.0,
+                idleChargeDelayMinutes = 12,
+            },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, policyResp.StatusCode);
+        var updatedPolicy = (await policyResp.Content.ReadFromJsonAsync<ApiEnvelope<ChargingPolicyPayload>>(
+            WcsWebApiFactory.JsonOptions))!.Data!;
+        Assert.Equal(48.0, updatedPolicy.ChargeInterruptibleThreshold);
+        Assert.Equal(76.0, updatedPolicy.IdleChargeTriggerThreshold);
+        Assert.Equal(12, updatedPolicy.IdleChargeDelayMinutes);
+
+        // 2. 更新仿真参数，含 standbyBatteryDrainPerMinute = 1.8，目标电量调整为 88
+        var simResp = await adminClient.PutAsJsonAsync(
+            "/api/v1/settings/simulation",
+            new
+            {
+                travelSecondsPerCell = 1.0,
+                forkSecondsPerOperation = 2.0,
+                conveyorSecondsPerSegment = 1.5,
+                liftSecondsPerLayer = 4.0,
+                batteryDrainPerCell = 0.2,
+                forkBatteryDrain = 0.5,
+                chargeRatePerSecond = 0.5,
+                targetChargeLevel = 88.0,
+                statusReportIntervalSeconds = 5,
+                randomFailureRate = 0.01,
+                failOnTaskNumber = 0,
+                waitTimeoutSeconds = 60,
+                rerouteLimit = 1,
+                autoConfirmOutboundPickup = true,
+                standbyBatteryDrainPerMinute = 1.8,
+            },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, simResp.StatusCode);
+        var updatedSim = (await simResp.Content.ReadFromJsonAsync<ApiEnvelope<SimulationSettingPayload>>(
+            WcsWebApiFactory.JsonOptions))!.Data!;
+        Assert.Equal(1.8, updatedSim.StandbyBatteryDrainPerMinute);
+
+        // 全局充电策略应保留 48/76/12 且同步 TargetChargeLevel = 88
+        var policiesAfterSim = (await (await adminClient.GetAsync("/api/v1/settings/charging-policies"))
+            .Content.ReadFromJsonAsync<ApiEnvelope<IReadOnlyList<ChargingPolicyPayload>>>(WcsWebApiFactory.JsonOptions))!.Data!;
+        var globalAfterSim = Assert.Single(policiesAfterSim, p => p.DeviceId == null);
+        Assert.Equal(88.0, globalAfterSim.TargetChargeLevel);
+        Assert.Equal(48.0, globalAfterSim.ChargeInterruptibleThreshold);
+        Assert.Equal(76.0, globalAfterSim.IdleChargeTriggerThreshold);
+        Assert.Equal(12, globalAfterSim.IdleChargeDelayMinutes);
+
+        // 3. 再次更新充电策略时，standbyBatteryDrainPerMinute 保持 1.8 不被重置
+        var policyResp2 = await adminClient.PutAsJsonAsync(
+            "/api/v1/settings/charging-policy",
+            new
+            {
+                lowBatteryThreshold = 20.0,
+                criticalBatteryThreshold = 10.0,
+                targetChargeLevel = 90.0,
+                allowChargeDuringTask = true,
+                chargeTaskPriority = ChargingPriority.High,
+                chargeInterruptibleThreshold = 48.0,
+                idleChargeTriggerThreshold = 76.0,
+                idleChargeDelayMinutes = 12,
+            },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, policyResp2.StatusCode);
+
+        var simAfterPolicy = (await (await adminClient.GetAsync("/api/v1/settings/simulation"))
+            .Content.ReadFromJsonAsync<ApiEnvelope<SimulationSettingPayload>>(WcsWebApiFactory.JsonOptions))!.Data!;
+        Assert.Equal(1.8, simAfterPolicy.StandbyBatteryDrainPerMinute);
+
+        // 4. /api/v1/layouts/simulator 裸 JSON 导出包含 standbyBatteryDrainPerMinute
+        var exportResp = await anonClient.GetAsync("/api/v1/layouts/simulator");
+        Assert.Equal(HttpStatusCode.OK, exportResp.StatusCode);
+        var exportJson = await exportResp.Content.ReadAsStringAsync();
+        Assert.Contains("\"standbyBatteryDrainPerMinute\":1.8", exportJson);
+        var exportDto = System.Text.Json.JsonSerializer.Deserialize<SimulatorLayoutExportDto>(
+            exportJson, WcsWebApiFactory.JsonOptions);
+        Assert.Equal(1.8, exportDto!.Simulation.StandbyBatteryDrainPerMinute);
+
+        // 5. TargetChargeLevel < IdleChargeTriggerThreshold (70 < 76) 返回 400 ProblemDetails
+        var invalidSimResp = await adminClient.PutAsJsonAsync(
+            "/api/v1/settings/simulation",
+            new
+            {
+                travelSecondsPerCell = 1.0,
+                forkSecondsPerOperation = 2.0,
+                conveyorSecondsPerSegment = 1.5,
+                liftSecondsPerLayer = 4.0,
+                batteryDrainPerCell = 0.2,
+                forkBatteryDrain = 0.5,
+                chargeRatePerSecond = 0.5,
+                targetChargeLevel = 70.0,
+                statusReportIntervalSeconds = 5,
+                randomFailureRate = 0.01,
+                failOnTaskNumber = 0,
+                waitTimeoutSeconds = 60,
+                rerouteLimit = 1,
+                autoConfirmOutboundPickup = true,
+                standbyBatteryDrainPerMinute = 1.8,
+            },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidSimResp.StatusCode);
+        var problem = await invalidSimResp.Content.ReadFromJsonAsync<ProblemDetails>(WcsWebApiFactory.JsonOptions);
+        Assert.Equal(400, problem?.Status);
     }
 
     private static async Task<HttpClient> CreateAuthenticatedClientAsync(

@@ -47,6 +47,7 @@ public sealed class OutboundService(
     IContainerRepository containers,
     ILocationRepository locations,
     ITransferTaskRepository tasks,
+    IOutboundAllocationStrategy outboundAllocationStrategy,
     IConveyorAllocationStrategy conveyorAllocationStrategy,
     IReachabilityService reachability,
     IRelocationService relocation,
@@ -114,29 +115,26 @@ public sealed class OutboundService(
         var candidates = allContainers
             .Where(c => c.Status == ContainerStatus.InStock && c.LocationId.HasValue)
             .Select(c => occupiedLocationsById.TryGetValue(c.LocationId!.Value, out var loc)
-                ? (Container: c, Location: loc)
-                : default)
-            .Where(pair => pair.Container is not null)
-            .OrderBy(pair => pair.Location.Layer)
-            .ThenBy(pair => pair.Location.Row)
-            .ThenBy(pair => pair.Location.Column)
-            .ThenBy(pair => pair.Container.Id)
+                ? new OutboundAllocationCandidate(c, loc)
+                : null)
+            .Where(pair => pair is not null)
+            .Select(pair => pair!)
             .ToList();
 
-        // 整托原子匹配：任一明细无精确整托库存则整体失败，不产生部分预留
+        // 整托原子匹配：委托出库分配策略（默认 FIFO），任一明细无精确整托库存则整体失败，不产生部分预留
         var usedContainerIds = new HashSet<long>();
         var usedLocationIds = new HashSet<long>();
         var allocations = new List<(OutboundOrderLine Line, Container Container, Location Location)>(order.Lines.Count);
 
         foreach (var line in order.Lines)
         {
-            var match = candidates.FirstOrDefault(pair =>
-                pair.Container.ItemId == line.ItemId
-                && pair.Container.Quantity == line.Quantity
-                && !usedContainerIds.Contains(pair.Container.Id)
-                && !usedLocationIds.Contains(pair.Location.Id));
+            var match = outboundAllocationStrategy.SelectForLine(
+                line,
+                candidates,
+                usedContainerIds,
+                usedLocationIds);
 
-            if (match.Container is null)
+            if (match is null)
             {
                 var item = await items.GetByIdAsync(line.ItemId, ct);
                 var skuLabel = item?.Sku ?? line.ItemId.ToString();

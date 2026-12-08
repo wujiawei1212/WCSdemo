@@ -20,7 +20,9 @@ public sealed record ContainerView(
     int? Layer,
     long? StagingBufferId,
     long? OriginalLocationId,
-    long? StagedByTaskId);
+    long? StagedByTaskId,
+    string BatchNo,
+    DateTime InboundAt);
 
 /// <summary>库存流水只读视图。</summary>
 public sealed record InventoryTransactionView(
@@ -48,6 +50,7 @@ public interface IInventoryService
         string? sku = null,
         long? itemId = null,
         ContainerStatus? status = null,
+        string? batchNo = null,
         CancellationToken ct = default);
 
     Task<ContainerView?> GetContainerByIdAsync(long id, CancellationToken ct = default);
@@ -68,8 +71,13 @@ public sealed class InventoryService(
         string? sku = null,
         long? itemId = null,
         ContainerStatus? status = null,
+        string? batchNo = null,
         CancellationToken ct = default)
     {
+        var normalizedBatchNo = string.IsNullOrWhiteSpace(batchNo)
+            ? null
+            : Container.NormalizeBatchNo(batchNo);
+
         var effectiveItemId = itemId;
         if (!string.IsNullOrWhiteSpace(sku))
         {
@@ -84,9 +92,13 @@ public sealed class InventoryService(
             ? await containers.ListByItemAsync(effectiveItemId.Value, ct)
             : await containers.ListAllAsync(ct);
 
-        var filtered = status.HasValue
-            ? rawContainers.Where(c => c.Status == status.Value).ToList()
-            : rawContainers;
+        IEnumerable<Container> query = rawContainers;
+        if (status.HasValue)
+            query = query.Where(c => c.Status == status.Value);
+        if (normalizedBatchNo is not null)
+            query = query.Where(c => string.Equals(c.BatchNo, normalizedBatchNo, StringComparison.Ordinal));
+
+        var filtered = query.ToList();
 
         if (filtered.Count == 0)
             return [];
@@ -224,5 +236,7 @@ public sealed class InventoryService(
             location?.Layer,
             container.StagingBufferId,
             container.OriginalLocationId,
-            container.StagedByTaskId);
+            container.StagedByTaskId,
+            container.BatchNo,
+            container.InboundAt);
 }

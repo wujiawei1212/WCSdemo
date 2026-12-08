@@ -16,7 +16,8 @@ public sealed record UpdateLocationManualRequest(
     string? ContainerBarcode,
     long? ItemId,
     int? Quantity,
-    string? Remark);
+    string? Remark,
+    string? BatchNo = null);
 
 /// <summary>库位查询、启禁用、人工恢复编辑与入库分配服务。</summary>
 public interface ILocationService
@@ -192,12 +193,18 @@ public sealed class LocationService(
                 if (sameBarcode is not null && (existing is null || sameBarcode.Id != existing.Id))
                     throw new DomainException($"容器条码 {barcode} 已被其他容器占用");
 
+                // 空白批次号归一化为 null：新建时走默认北京时间切日，编辑时保留原批次号
+                var normalizedBatchNo = string.IsNullOrWhiteSpace(request.BatchNo)
+                    ? null
+                    : request.BatchNo;
+
                 if (existing is not null)
                 {
                     var oldItemId = existing.ItemId;
                     var oldQty = existing.Quantity;
                     var oldBarcode = existing.Barcode;
-                    existing.UpdateInfoManually(barcode, item.Id, request.Quantity.Value);
+                    var oldBatchNo = existing.BatchNo;
+                    existing.UpdateInfoManually(barcode, item.Id, request.Quantity.Value, normalizedBatchNo);
 
                     if (oldItemId != item.Id)
                     {
@@ -248,7 +255,8 @@ public sealed class LocationService(
                                 orderNo: orderNo),
                             innerCt);
                     }
-                    else if (!string.Equals(oldBarcode, barcode, StringComparison.Ordinal))
+                    else if (!string.Equals(oldBarcode, barcode, StringComparison.Ordinal)
+                        || !string.Equals(oldBatchNo, existing.BatchNo, StringComparison.Ordinal))
                     {
                         await transactions.AddAsync(
                             new InventoryTransaction(
@@ -264,7 +272,8 @@ public sealed class LocationService(
                 }
                 else
                 {
-                    var created = new Container(barcode, item.Id, request.Quantity.Value, location.Id);
+                    var inboundAt = DateTime.UtcNow;
+                    var created = new Container(barcode, item.Id, request.Quantity.Value, location.Id, inboundAt, normalizedBatchNo);
                     await containers.AddAsync(created, innerCt);
                     await unitOfWork.SaveChangesAsync(innerCt);
                     await transactions.AddAsync(
@@ -275,7 +284,8 @@ public sealed class LocationService(
                             created.Id,
                             fromLocationId: null,
                             toLocationId: location.Id,
-                            orderNo: orderNo),
+                            orderNo: orderNo,
+                            occurredAt: inboundAt),
                         innerCt);
                 }
             }

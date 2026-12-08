@@ -260,7 +260,8 @@ public sealed class LayoutService(
             simSetting.StatusReportIntervalSeconds,
             new SimulatorFaultInjectionDto(
                 simSetting.RandomFailureRate,
-                simSetting.FailOnTaskNumber));
+                simSetting.FailOnTaskNumber),
+            simSetting.StandbyBatteryDrainPerMinute);
 
         return new SimulatorLayoutExportDto(
             version.VersionNumber,

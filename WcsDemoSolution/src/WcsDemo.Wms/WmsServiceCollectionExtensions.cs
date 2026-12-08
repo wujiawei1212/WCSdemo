@@ -16,6 +16,7 @@ public static class WmsServiceCollectionExtensions
         services.AddScoped<ISettingsService, SettingsService>();
         services.AddScoped<IItemService, ItemService>();
         services.AddScoped<ILocationAllocationStrategy, DefaultLocationAllocationStrategy>();
+        services.AddScoped<IOutboundAllocationStrategy, FifoOutboundAllocationStrategy>();
         services.AddScoped<IConveyorAllocationStrategy, DefaultConveyorAllocationStrategy>();
         services.AddScoped<ILocationService, LocationService>();
         services.AddScoped<IInventoryService, InventoryService>();

@@ -512,4 +512,107 @@ public class ItemLocationInventoryServiceTests
             "admin");
         Assert.Equal(LocationStatus.Occupied, recovered.Status);
     }
+
+    [Fact]
+    public async Task InventoryService_FilterByBatchNo_SupportsHyphenatedAndCombinedFilters()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await ctx.SeedStandardLayoutAsync();
+
+        var item1 = new Item("SKU-B1", "批次物料1");
+        var item2 = new Item("SKU-B2", "批次物料2");
+        await ctx.Items.AddAsync(item1);
+        await ctx.Items.AddAsync(item2);
+        await ctx.Db.SaveChangesAsync();
+
+        var loc1 = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+        var loc2 = (await ctx.Locations.GetByCodeAsync("R2-C02-L01"))!;
+        var loc3 = (await ctx.Locations.GetByCodeAsync("R2-C03-L01"))!;
+        loc1.Occupy();
+        loc2.Occupy();
+        loc3.Occupy();
+
+        var tDec07 = new DateTime(2026, 12, 7, 10, 0, 0, DateTimeKind.Utc);
+        var tDec08 = new DateTime(2026, 12, 8, 2, 30, 0, DateTimeKind.Utc);
+
+        var c1 = new Container("PAL-B-01", item1.Id, 10, loc1.Id, tDec08, "20261208");
+        var c2 = new Container("PAL-B-02", item1.Id, 10, loc2.Id, tDec07, "20261207");
+        var c3 = new Container("PAL-B-03", item2.Id, 10, loc3.Id, tDec08, "20261208");
+        c3.Ship();
+        await ctx.Containers.AddAsync(c1);
+        await ctx.Containers.AddAsync(c2);
+        await ctx.Containers.AddAsync(c3);
+        await ctx.Db.SaveChangesAsync();
+
+        var service = new InventoryService(ctx.Containers, ctx.Items, ctx.Locations, ctx.Transactions);
+
+        var byCompact = await service.ListContainersAsync(batchNo: "20261208");
+        Assert.Equal(2, byCompact.Count);
+        Assert.All(byCompact, v => Assert.Equal("20261208", v.BatchNo));
+
+        var byHyphenated = await service.ListContainersAsync(batchNo: "2026-12-08");
+        Assert.Equal(2, byHyphenated.Count);
+        Assert.Contains(byHyphenated, v => v.Barcode == "PAL-B-01" && v.InboundAt == tDec08);
+
+        var combined = await service.ListContainersAsync(sku: "SKU-B1", status: ContainerStatus.InStock, batchNo: "2026-12-08");
+        var only = Assert.Single(combined);
+        Assert.Equal("PAL-B-01", only.Barcode);
+        Assert.Equal("20261208", only.BatchNo);
+        Assert.Equal(tDec08, only.InboundAt);
+
+        var detail = await service.GetContainerByIdAsync(c2.Id);
+        Assert.NotNull(detail);
+        Assert.Equal("20261207", detail!.BatchNo);
+        Assert.Equal(tDec07, detail.InboundAt);
+
+        await Assert.ThrowsAsync<DomainException>(() => service.ListContainersAsync(batchNo: "---"));
+    }
+
+    [Fact]
+    public async Task UpdateManuallyAsync_SupportsBatchNoSetUpdatePreserveAndWhitespaceFallback()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await ctx.SeedStandardLayoutAsync();
+        var item = new Item("SKU-BATCH-MAN", "人工批次物料");
+        await ctx.Items.AddAsync(item);
+        await ctx.Db.SaveChangesAsync();
+
+        var service = CreateLocationService(ctx);
+        var loc1 = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+        var loc2 = (await ctx.Locations.GetByCodeAsync("R2-C02-L01"))!;
+
+        // 1. 显式传入带短横线 BatchNo → 自动规范化落库
+        await service.UpdateManuallyAsync(
+            loc1.Id,
+            new UpdateLocationManualRequest(LocationStatus.Occupied, true, "PAL-MB-01", item.Id, 10, "补录批次", BatchNo: "2026-12-05"),
+            "op1");
+        var c1 = (await ctx.Containers.GetByLocationAsync(loc1.Id))!;
+        Assert.Equal("20261205", c1.BatchNo);
+
+        // 2. 传入空白 BatchNo → 归一化为 null 走默认北京时间切日，不抛异常
+        await service.UpdateManuallyAsync(
+            loc2.Id,
+            new UpdateLocationManualRequest(LocationStatus.Occupied, true, "PAL-MB-02", item.Id, 10, "空白批次", BatchNo: "   "),
+            "op1");
+        var c2 = (await ctx.Containers.GetByLocationAsync(loc2.Id))!;
+        Assert.Equal(Container.FormatBatchNo(c2.InboundAt), c2.BatchNo);
+
+        // 3. 就地编辑时 BatchNo 为空白或 null → 保留原批次号
+        await service.UpdateManuallyAsync(
+            loc1.Id,
+            new UpdateLocationManualRequest(LocationStatus.Occupied, true, "PAL-MB-01", item.Id, 12, "改数量不改批次", BatchNo: "  "),
+            "op1");
+        Assert.Equal("20261205", (await ctx.Containers.GetByIdAsync(c1.Id))!.BatchNo);
+
+        // 4. 仅修改批次号（条码/物料/数量均不变）→ 更新批次号并记录 ManualAdjust 流水
+        var txCountBefore = (await ctx.Transactions.ListByContainerAsync(c1.Id)).Count;
+        await service.UpdateManuallyAsync(
+            loc1.Id,
+            new UpdateLocationManualRequest(LocationStatus.Occupied, true, "PAL-MB-01", item.Id, 12, "修正批次", BatchNo: "2026-12-06"),
+            "op1");
+        Assert.Equal("20261206", (await ctx.Containers.GetByIdAsync(c1.Id))!.BatchNo);
+        var txsAfter = await ctx.Transactions.ListByContainerAsync(c1.Id);
+        Assert.Equal(txCountBefore + 1, txsAfter.Count);
+        Assert.Equal(InventoryTransactionType.ManualAdjust, txsAfter.First().Type);
+    }
 }

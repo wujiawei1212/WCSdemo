@@ -26,12 +26,13 @@ public sealed class InboundOutboundServiceTests
             ctx.Containers, ctx.Locations, ctx.Transactions,
             ctx.TaskEvents, ctx.OperationLogs, relocation, ctx.UnitOfWork);
         var conveyorStrategy = new DefaultConveyorAllocationStrategy(ctx.Layouts, ctx.Tasks);
+        var outboundAllocationStrategy = new FifoOutboundAllocationStrategy();
         var inbound = new InboundService(
             ctx.InboundOrders, ctx.Items, ctx.Layouts, ctx.Tasks,
             locationService, reachability, relocation, ctx.OperationLogs, ctx.UnitOfWork);
         var outbound = new OutboundService(
             ctx.OutboundOrders, ctx.Items, ctx.Containers, ctx.Locations,
-            ctx.Tasks, conveyorStrategy, reachability, relocation, ctx.OperationLogs, ctx.UnitOfWork);
+            ctx.Tasks, outboundAllocationStrategy, conveyorStrategy, reachability, relocation, ctx.OperationLogs, ctx.UnitOfWork);
 
         return (inbound, outbound, callback);
     }
@@ -71,8 +72,10 @@ public sealed class InboundOutboundServiceTests
         var updatedOrder = await inbound.GetByNoAsync(order.OrderNo);
         Assert.Equal(InboundOrderStatus.Completed, updatedOrder!.Status);
         Assert.Equal(LocationStatus.Occupied, (await ctx.Locations.GetByIdAsync(assignedLocId))!.Status);
-        Assert.Single(await ctx.Containers.ListByItemAsync(item.Id));
-        Assert.Single(await ctx.Transactions.ListRecentAsync(10));
+        var createdContainer = Assert.Single(await ctx.Containers.ListByItemAsync(item.Id));
+        var createdTx = Assert.Single(await ctx.Transactions.ListRecentAsync(10));
+        Assert.Equal(createdContainer.InboundAt, createdTx.OccurredAt);
+        Assert.Equal(Container.FormatBatchNo(createdContainer.InboundAt), createdContainer.BatchNo);
     }
 
     [Fact]
@@ -223,9 +226,10 @@ public sealed class InboundOutboundServiceTests
         locLayer2!.Occupy();
         locLayer1Col3!.Occupy();
 
-        // 故意先插入 Layer2，再插入 Layer1，验证分配按 Layer/Row/Column 升序选择 Layer1
-        var cLayer2 = new Container("PAL-L2", item.Id, 15, locLayer2.Id);
-        var cLayer1 = new Container("PAL-L1", item.Id, 15, locLayer1Col3.Id);
+        // 故意先插入 Layer2，再插入 Layer1，且入库时间一致，验证同时间下按 Layer/Row/Column 升序选择 Layer1
+        var sameInboundAt = new DateTime(2026, 12, 8, 8, 0, 0, DateTimeKind.Utc);
+        var cLayer2 = new Container("PAL-L2", item.Id, 15, locLayer2.Id, sameInboundAt);
+        var cLayer1 = new Container("PAL-L1", item.Id, 15, locLayer1Col3.Id, sameInboundAt);
         await ctx.Containers.AddAsync(cLayer2);
         await ctx.Containers.AddAsync(cLayer1);
         await ctx.Db.SaveChangesAsync();
@@ -307,6 +311,7 @@ public sealed class InboundOutboundServiceTests
         Assert.NotNull(sp.GetRequiredService<ISettingsService>());
         Assert.NotNull(sp.GetRequiredService<IItemService>());
         Assert.NotNull(sp.GetRequiredService<ILocationAllocationStrategy>());
+        Assert.NotNull(sp.GetRequiredService<IOutboundAllocationStrategy>());
         Assert.NotNull(sp.GetRequiredService<IConveyorAllocationStrategy>());
         Assert.NotNull(sp.GetRequiredService<ILocationService>());
         Assert.NotNull(sp.GetRequiredService<IInventoryService>());
@@ -787,5 +792,97 @@ public sealed class InboundOutboundServiceTests
         Assert.Equal(
             targetConveyors.OrderBy(x => x, StringComparer.Ordinal),
             outTasks.Select(t => t.TargetCode).OrderBy(x => x, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task Outbound_AllocateAsync_UsesFifoEarliestInboundAtEvenAcrossHigherLayer()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await ctx.SeedStandardLayoutAsync();
+        var item = new Item("SKU-FIFO-1", "FIFO 跨层物料");
+        await ctx.Items.AddAsync(item);
+        await ctx.Db.SaveChangesAsync();
+
+        var locLayer1 = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+        var locLayer2 = (await ctx.Locations.GetByCodeAsync("R2-C04-L02"))!;
+        locLayer1.Occupy();
+        locLayer2.Occupy();
+
+        var newerOnLayer1 = new Container("PAL-NEW-L1", item.Id, 20, locLayer1.Id, new DateTime(2026, 12, 8, 1, 0, 0, DateTimeKind.Utc));
+        var olderOnLayer2 = new Container("PAL-OLD-L2", item.Id, 20, locLayer2.Id, new DateTime(2026, 12, 7, 10, 0, 0, DateTimeKind.Utc));
+        await ctx.Containers.AddAsync(newerOnLayer1);
+        await ctx.Containers.AddAsync(olderOnLayer2);
+        await ctx.Db.SaveChangesAsync();
+
+        var (_, outbound, _) = BuildServices(ctx);
+        var order = await outbound.CreateAsync("OUT-FIFO-L2", [new OrderLineInput(item.Id, 20)], "admin");
+        var allocated = await outbound.AllocateAsync(order.OrderNo, "admin");
+
+        Assert.Equal(olderOnLayer2.Id, allocated.Lines.Single().ContainerId);
+        Assert.Equal(locLayer2.Id, allocated.Lines.Single().SourceLocationId);
+    }
+
+    [Fact]
+    public async Task Outbound_AllocateAsync_UsesIntraDayEarlierInboundAt_AndPreservesFifoAfterMove()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await ctx.SeedStandardLayoutAsync();
+        var item = new Item("SKU-FIFO-MOVE", "同日移库 FIFO 物料");
+        await ctx.Items.AddAsync(item);
+        await ctx.Db.SaveChangesAsync();
+
+        var locInitial = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+        var locMovedTarget = (await ctx.Locations.GetByCodeAsync("R2-C04-L02"))!;
+        var locNewer = (await ctx.Locations.GetByCodeAsync("R2-C02-L01"))!;
+        locInitial.Occupy();
+        locNewer.Occupy();
+
+        var earlierTime = new DateTime(2026, 12, 8, 2, 0, 0, DateTimeKind.Utc);
+        var laterSameDay = new DateTime(2026, 12, 8, 6, 30, 0, DateTimeKind.Utc);
+        var movedOlder = new Container("PAL-MOVED-OLD", item.Id, 10, locInitial.Id, earlierTime);
+        var newerL1 = new Container("PAL-LATER-L1", item.Id, 10, locNewer.Id, laterSameDay);
+
+        // 模拟移库：移动到 2 层深处后仍保留原始 InboundAt 与 BatchNo
+        movedOlder.MoveTo(locMovedTarget.Id);
+        locInitial.Release();
+        locMovedTarget.Occupy();
+
+        await ctx.Containers.AddAsync(newerL1);
+        await ctx.Containers.AddAsync(movedOlder);
+        await ctx.Db.SaveChangesAsync();
+
+        Assert.Equal(earlierTime, movedOlder.InboundAt);
+        Assert.Equal("20261208", movedOlder.BatchNo);
+
+        var (_, outbound, _) = BuildServices(ctx);
+        var order = await outbound.CreateAsync("OUT-FIFO-INTRA", [new OrderLineInput(item.Id, 10)], "admin");
+        var allocated = await outbound.AllocateAsync(order.OrderNo, "admin");
+
+        Assert.Equal(movedOlder.Id, allocated.Lines.Single().ContainerId);
+        Assert.Equal(locMovedTarget.Id, allocated.Lines.Single().SourceLocationId);
+    }
+
+    [Fact]
+    public async Task WmsTaskCompletionCallback_SkipsIdleChargeTaskWithoutSideEffects()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await ctx.SeedStandardLayoutAsync();
+
+        var idleChargeTask = new TransferTask(
+            "TSK-IDLE-CHG-01",
+            TransferTaskType.IdleCharge,
+            priority: 30,
+            sourceCode: "SHUTTLE-01",
+            targetCode: "CHG-L1-R1-C3");
+        idleChargeTask.Start();
+        idleChargeTask.Complete();
+        await ctx.Tasks.AddAsync(idleChargeTask);
+        await ctx.Db.SaveChangesAsync();
+
+        var (_, _, callback) = BuildServices(ctx);
+        await callback.OnTaskCompletedAsync(idleChargeTask.Id);
+
+        Assert.Empty(await ctx.Transactions.ListRecentAsync(10));
+        Assert.Empty(await ctx.Containers.ListAllAsync());
     }
 }

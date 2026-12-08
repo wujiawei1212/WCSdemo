@@ -12,7 +12,10 @@ public sealed record ChargingPolicyUpdate(
     double CriticalBatteryThreshold,
     double TargetChargeLevel,
     bool AllowChargeDuringTask,
-    ChargingPriority ChargeTaskPriority);
+    ChargingPriority ChargeTaskPriority,
+    double ChargeInterruptibleThreshold = 50,
+    double IdleChargeTriggerThreshold = 70,
+    int IdleChargeDelayMinutes = 10);
 
 /// <summary>全局仿真参数更新请求。</summary>
 public sealed record SimulationSettingUpdate(
@@ -29,7 +32,8 @@ public sealed record SimulationSettingUpdate(
     int FailOnTaskNumber,
     int WaitTimeoutSeconds,
     int RerouteLimit,
-    bool AutoConfirmOutboundPickup = true);
+    bool AutoConfirmOutboundPickup = true,
+    double StandbyBatteryDrainPerMinute = 1.0);
 
 /// <summary>充电策略与全局仿真参数管理服务。</summary>
 public interface ISettingsService
@@ -100,7 +104,11 @@ public sealed class SettingsService(
                 update.CriticalBatteryThreshold,
                 update.TargetChargeLevel,
                 update.AllowChargeDuringTask,
-                update.ChargeTaskPriority);
+                update.ChargeTaskPriority,
+                deviceId: null,
+                update.ChargeInterruptibleThreshold,
+                update.IdleChargeTriggerThreshold,
+                update.IdleChargeDelayMinutes);
             await chargingPolicies.AddAsync(policy, ct);
         }
         else
@@ -110,10 +118,13 @@ public sealed class SettingsService(
                 update.CriticalBatteryThreshold,
                 update.TargetChargeLevel,
                 update.AllowChargeDuringTask,
-                update.ChargeTaskPriority);
+                update.ChargeTaskPriority,
+                update.ChargeInterruptibleThreshold,
+                update.IdleChargeTriggerThreshold,
+                update.IdleChargeDelayMinutes);
         }
 
-        // 双向同步 SimulationSetting.TargetChargeLevel
+        // 双向同步 SimulationSetting.TargetChargeLevel（保留既有 AutoConfirmOutboundPickup 与 StandbyBatteryDrainPerMinute）
         var sim = await simulationSettings.GetAsync(ct);
         if (sim is null)
         {
@@ -136,13 +147,14 @@ public sealed class SettingsService(
                 sim.FailOnTaskNumber,
                 sim.WaitTimeoutSeconds,
                 sim.RerouteLimit,
-                sim.AutoConfirmOutboundPickup);
+                sim.AutoConfirmOutboundPickup,
+                sim.StandbyBatteryDrainPerMinute);
         }
 
         await operationLogs.AddAsync(
             new OperationLog(
                 "Settings",
-                $"更新全局充电策略（紧急={policy.CriticalBatteryThreshold}%，低电量={policy.LowBatteryThreshold}%，目标={policy.TargetChargeLevel}%）",
+                $"更新全局充电策略（紧急={policy.CriticalBatteryThreshold}%，低电量={policy.LowBatteryThreshold}%，可中断={policy.ChargeInterruptibleThreshold}%，闲时触发={policy.IdleChargeTriggerThreshold}%/{policy.IdleChargeDelayMinutes}min，目标={policy.TargetChargeLevel}%）",
                 operatorName),
             ct);
         await unitOfWork.SaveChangesAsync(ct);
@@ -173,7 +185,10 @@ public sealed class SettingsService(
                 update.TargetChargeLevel,
                 update.AllowChargeDuringTask,
                 update.ChargeTaskPriority,
-                normalizedDeviceId);
+                normalizedDeviceId,
+                update.ChargeInterruptibleThreshold,
+                update.IdleChargeTriggerThreshold,
+                update.IdleChargeDelayMinutes);
             await chargingPolicies.AddAsync(policy, ct);
         }
         else
@@ -183,13 +198,16 @@ public sealed class SettingsService(
                 update.CriticalBatteryThreshold,
                 update.TargetChargeLevel,
                 update.AllowChargeDuringTask,
-                update.ChargeTaskPriority);
+                update.ChargeTaskPriority,
+                update.ChargeInterruptibleThreshold,
+                update.IdleChargeTriggerThreshold,
+                update.IdleChargeDelayMinutes);
         }
 
         await operationLogs.AddAsync(
             new OperationLog(
                 "Settings",
-                $"更新设备 {normalizedDeviceId} 充电策略（紧急={policy.CriticalBatteryThreshold}%，低电量={policy.LowBatteryThreshold}%，目标={policy.TargetChargeLevel}%）",
+                $"更新设备 {normalizedDeviceId} 充电策略（紧急={policy.CriticalBatteryThreshold}%，低电量={policy.LowBatteryThreshold}%，可中断={policy.ChargeInterruptibleThreshold}%，闲时触发={policy.IdleChargeTriggerThreshold}%/{policy.IdleChargeDelayMinutes}min，目标={policy.TargetChargeLevel}%）",
                 operatorName),
             ct);
         await unitOfWork.SaveChangesAsync(ct);
@@ -219,7 +237,7 @@ public sealed class SettingsService(
     {
         ArgumentNullException.ThrowIfNull(update);
 
-        // 先校验仿真参数本身与全局充电阈值（紧急 ≤ 低电量 ≤ 目标电量），防止失败时污染已跟踪实体
+        // 先校验仿真参数本身与全局充电阈值（紧急 ≤ 低电量 < 可中断 < 闲时触发 ≤ 目标电量），防止失败时污染已跟踪实体
         var candidate = new SimulationSetting(
             update.TravelSecondsPerCell,
             update.ForkSecondsPerOperation,
@@ -234,7 +252,8 @@ public sealed class SettingsService(
             update.FailOnTaskNumber,
             update.WaitTimeoutSeconds,
             update.RerouteLimit,
-            update.AutoConfirmOutboundPickup);
+            update.AutoConfirmOutboundPickup,
+            update.StandbyBatteryDrainPerMinute);
 
         var globalPolicy = await chargingPolicies.GetGlobalAsync(ct);
         if (globalPolicy is null)
@@ -249,7 +268,10 @@ public sealed class SettingsService(
                 globalPolicy.CriticalBatteryThreshold,
                 update.TargetChargeLevel,
                 globalPolicy.AllowChargeDuringTask,
-                globalPolicy.ChargeTaskPriority);
+                globalPolicy.ChargeTaskPriority,
+                globalPolicy.ChargeInterruptibleThreshold,
+                globalPolicy.IdleChargeTriggerThreshold,
+                globalPolicy.IdleChargeDelayMinutes);
         }
 
         var sim = await simulationSettings.GetAsync(ct);
@@ -274,13 +296,14 @@ public sealed class SettingsService(
                 update.FailOnTaskNumber,
                 update.WaitTimeoutSeconds,
                 update.RerouteLimit,
-                update.AutoConfirmOutboundPickup);
+                update.AutoConfirmOutboundPickup,
+                update.StandbyBatteryDrainPerMinute);
         }
 
         await operationLogs.AddAsync(
             new OperationLog(
                 "Settings",
-                $"更新全局仿真参数（目标电量={sim.TargetChargeLevel}%，单格耗时={sim.TravelSecondsPerCell}s，出库自动确认取货={(sim.AutoConfirmOutboundPickup ? "开启" : "关闭")}）",
+                $"更新全局仿真参数（目标电量={sim.TargetChargeLevel}%，单格耗时={sim.TravelSecondsPerCell}s，待机耗电={sim.StandbyBatteryDrainPerMinute}%/min，出库自动确认取货={(sim.AutoConfirmOutboundPickup ? "开启" : "关闭")}）",
                 operatorName),
             ct);
         await unitOfWork.SaveChangesAsync(ct);

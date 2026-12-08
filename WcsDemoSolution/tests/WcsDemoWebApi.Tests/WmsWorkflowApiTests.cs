@@ -665,4 +665,77 @@ public sealed class WmsWorkflowApiTests
         Assert.Contains(orderOutboundTasks, t => t.TargetCode == "CONVEYOR-01");
         Assert.Contains(orderOutboundTasks, t => t.TargetCode == "CONVEYOR-02");
     }
+
+    [Fact]
+    public async Task InventoryContainers_FilterByBatchNo_AndExposeBatchAndInboundAt_ThroughHttpEndpoint()
+    {
+        using var factory = new WcsWebApiFactory();
+        using var adminClient = await factory.CreateAuthenticatedClientAsync("admin", "Admin@123");
+
+        var publishResp = await adminClient.PostAsJsonAsync(
+            "/api/v1/layouts/publish",
+            CreateValidDraft(),
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, publishResp.StatusCode);
+
+        var opUser = $"op_bt_{Guid.NewGuid():N}"[..14];
+        await factory.SeedUserAsync(opUser, "Oper@123", AppRoles.Operator);
+        using var operatorClient = await factory.CreateAuthenticatedClientAsync(opUser, "Oper@123");
+
+        var item = await ReadDataAsync<ItemPayload>(
+            await operatorClient.PostAsJsonAsync(
+                "/api/v1/items",
+                new { sku = "SKU-BATCH-API", name = "批次查询物料" },
+                WcsWebApiFactory.JsonOptions));
+
+        var locations = await ReadDataAsync<List<LocationPayload>>(
+            await operatorClient.GetAsync("/api/v1/locations?status=Free"));
+        var loc1 = locations[0];
+        var loc2 = locations[1];
+
+        var put1 = await operatorClient.PutAsJsonAsync(
+            $"/api/v1/locations/{loc1.Id}",
+            new
+            {
+                status = LocationStatus.Occupied,
+                hasContainer = true,
+                containerBarcode = "PAL-API-B1",
+                itemId = item.Id,
+                quantity = 10,
+                remark = "批次1补录",
+                batchNo = "2026-12-07",
+            },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, put1.StatusCode);
+
+        var put2 = await operatorClient.PutAsJsonAsync(
+            $"/api/v1/locations/{loc2.Id}",
+            new
+            {
+                status = LocationStatus.Occupied,
+                hasContainer = true,
+                containerBarcode = "PAL-API-B2",
+                itemId = item.Id,
+                quantity = 15,
+                remark = "批次2补录",
+                batchNo = "20261208",
+            },
+            WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, put2.StatusCode);
+
+        var compactResp = await operatorClient.GetAsync("/api/v1/inventory/containers?batchNo=20261208");
+        Assert.Equal(HttpStatusCode.OK, compactResp.StatusCode);
+        var compactList = await ReadDataAsync<List<ContainerView>>(compactResp);
+        var cDec08 = Assert.Single(compactList);
+        Assert.Equal("PAL-API-B2", cDec08.Barcode);
+        Assert.Equal("20261208", cDec08.BatchNo);
+        Assert.True(cDec08.InboundAt > DateTime.MinValue);
+
+        var hyphenResp = await operatorClient.GetAsync($"/api/v1/inventory/containers?sku={item.Sku}&status=InStock&batchNo=2026-12-07");
+        Assert.Equal(HttpStatusCode.OK, hyphenResp.StatusCode);
+        var hyphenList = await ReadDataAsync<List<ContainerView>>(hyphenResp);
+        var cDec07 = Assert.Single(hyphenList);
+        Assert.Equal("PAL-API-B1", cDec07.Barcode);
+        Assert.Equal("20261207", cDec07.BatchNo);
+    }
 }

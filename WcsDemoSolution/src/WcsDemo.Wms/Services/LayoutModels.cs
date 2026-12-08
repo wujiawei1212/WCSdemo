@@ -110,7 +110,8 @@ public sealed record SimulatorSimulationDto(
     double ChargeRatePerSecond,
     double TargetChargeLevel,
     int StatusReportIntervalSeconds,
-    SimulatorFaultInjectionDto FaultInjection);
+    SimulatorFaultInjectionDto FaultInjection,
+    double StandbyBatteryDrainPerMinute = 1.0);
 
 /// <summary>导出至模拟器的完整布局契约（对齐 SimulatorLayout JSON）。</summary>
 public sealed record SimulatorLayoutExportDto(

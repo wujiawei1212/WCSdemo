@@ -27,7 +27,7 @@ public sealed class WmsTaskCompletionCallback(
         var task = await tasks.GetByIdAsync(transferTaskId, cancellationToken)
             ?? throw new KeyNotFoundException($"搬运任务 {transferTaskId} 不存在");
 
-        if (task.Type is TransferTaskType.Charge or TransferTaskType.LeaveCharger)
+        if (task.Type is TransferTaskType.Charge or TransferTaskType.IdleCharge or TransferTaskType.LeaveCharger)
             return;
 
         await unitOfWork.ExecuteInTransactionAsync(async innerCt =>
@@ -151,7 +151,8 @@ public sealed class WmsTaskCompletionCallback(
             if (await containers.GetByBarcodeAsync(barcode, innerCt) is not null)
                 barcode = $"{barcode}-{Guid.NewGuid().ToString("N")[..4].ToUpperInvariant()}";
 
-            var container = new Container(barcode, line.ItemId, line.Quantity, targetLoc.Id);
+            var inboundAt = DateTime.UtcNow;
+            var container = new Container(barcode, line.ItemId, line.Quantity, targetLoc.Id, inboundAt);
             await containers.AddAsync(container, innerCt);
             await unitOfWork.SaveChangesAsync(innerCt);
 
@@ -163,7 +164,8 @@ public sealed class WmsTaskCompletionCallback(
                     container.Id,
                     fromLocationId: null,
                     toLocationId: targetLoc.Id,
-                    orderNo: order.OrderNo),
+                    orderNo: order.OrderNo,
+                    occurredAt: inboundAt),
                 innerCt);
 
             // 以全部入库任务是否已完成作为整单完成依据，避免前置明细容器提前出库释放库位导致订单长期滞留 Receiving
