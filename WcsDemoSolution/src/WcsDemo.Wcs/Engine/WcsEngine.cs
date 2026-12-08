@@ -64,6 +64,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
     }
 
     private readonly Dictionary<long, TaskExecutionContext> _activeTasks = new();
+    private readonly Dictionary<string, DateTimeOffset> _shuttleIdleSince = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _notifiedLowBatteryTasks = new(StringComparer.Ordinal);
     private readonly HashSet<string> _notifiedStandbyUnavailable = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<(string DeviceId, TransferTaskType Type)> _suppressedAutoBatteryTasks = new();
@@ -270,6 +271,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         {
             Volatile.Write(ref _engineRunning, false);
             Interlocked.MemoryBarrier();
+            _shuttleIdleSince.Clear();
             DrainPendingManualRequests();
         }
     }
@@ -382,6 +384,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         _notifiedLowBatteryTasks.Clear();
         _notifiedStandbyUnavailable.Clear();
         _suppressedAutoBatteryTasks.Clear();
+        _shuttleIdleSince.Clear();
         _topologyLoadedAt = _timeProvider.GetUtcNow();
         _recoveryPending = true;
         _waitingPickupLocksRestored = false;
@@ -400,6 +403,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
     private async Task HandleDeviceDisconnectedAsync(DeviceDisconnectedEvent ev, CancellationToken ct)
     {
         var snapshot = _stateStore.MarkDisconnected(ev.DeviceId);
+        _shuttleIdleSince.Remove(ev.DeviceId);
         _reservations.ReleaseAllForDevice(ev.DeviceId);
         if (snapshot is { Kind: DeviceKind.Shuttle, InHoist: true } && !string.IsNullOrWhiteSpace(snapshot.HoistId))
         {
@@ -431,6 +435,16 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
         if (runtime.Kind == DeviceKind.Shuttle)
         {
+            var isAtChargingStation = runtime.Position is GridCoord stationCheckCoord
+                && topology?.IsChargingStation(stationCheckCoord) == true;
+            if (runtime.State != DeviceRunState.Idle
+                || runtime.InHoist
+                || runtime.IsLoaded
+                || isAtChargingStation)
+            {
+                _shuttleIdleSince.Remove(runtime.DeviceId);
+            }
+
             var activeCtx = _activeTasks.Values.FirstOrDefault(c =>
                 string.Equals(c.AssignedShuttleId, runtime.DeviceId, StringComparison.OrdinalIgnoreCase));
 
@@ -455,7 +469,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                         _reservations.ReleaseHoistCabinsForShuttle(runtime.DeviceId);
 
                     var onNonChargeTask = _activeTasks.Values.Any(c =>
-                        c.TaskType != TransferTaskType.Charge
+                        c.TaskType is not (TransferTaskType.Charge or TransferTaskType.IdleCharge)
                         && string.Equals(c.AssignedShuttleId, runtime.DeviceId, StringComparison.OrdinalIgnoreCase));
                     var atStation = topology?.IsChargingStation(coord) == true;
                     var isChargingOrFullOnStation = !onNonChargeTask
@@ -802,6 +816,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             };
             RestoreRecoveredConveyorPortLock(task, stages, ctx);
             _activeTasks[task.Id] = ctx;
+            _shuttleIdleSince.Remove(shuttleId);
             Volatile.Write(ref _activeTaskCount, _activeTasks.Count);
             _logger.LogInformation("WCS 重启已恢复执行中任务 {TaskNo}，分配穿梭车 {ShuttleId}", task.TaskNo, shuttleId);
         }
@@ -826,8 +841,25 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
     internal void RegisterActiveTaskForTest(TaskExecutionContext ctx)
     {
         _activeTasks[ctx.TaskId] = ctx;
+        _shuttleIdleSince.Remove(ctx.AssignedShuttleId);
         Volatile.Write(ref _activeTaskCount, _activeTasks.Count);
     }
+
+    private static bool IsShuttleReadyForStageDispatch(DeviceRuntimeState shuttleState) =>
+        shuttleState.State is DeviceRunState.Idle or DeviceRunState.Charging;
+
+    private static bool IsCommittedToHoistRide(TaskExecutionContext ctx) =>
+        ctx.CurrentStage is ShuttleExitHoistStage
+        || (ctx.CurrentStage is HoistTransferStage
+            && ctx.HoistSubState is HoistTransferSubState.EnteringHoist
+                or HoistTransferSubState.WaitingLiftAcquire
+                or HoistTransferSubState.MovingLift
+                or HoistTransferSubState.ExitingHoist);
+
+    private static bool CanCancelIdleChargeNow(TaskExecutionContext ctx) =>
+        ctx.TaskType == TransferTaskType.IdleCharge
+        && !ctx.HasAnyInFlight
+        && !IsCommittedToHoistRide(ctx);
 
     private async Task AdvanceActiveTasksAsync(DateTimeOffset now, CancellationToken ct)
     {
@@ -844,6 +876,19 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
     {
         while (_activeTasks.ContainsKey(ctx.TaskId))
         {
+            if (ctx.TaskType == TransferTaskType.IdleCharge && ctx.PreemptRequested)
+            {
+                if (CanCancelIdleChargeNow(ctx))
+                {
+                    await CancelIdleChargeTaskAsync(ctx, ctx.PreemptReason ?? "PREEMPTED_BY_TASK", ct);
+                    _clientManager.PostWakeup("IdleChargePreempted");
+                    return;
+                }
+
+                if (!IsCommittedToHoistRide(ctx))
+                    return;
+            }
+
             var allowConcurrentAdvance = ctx.CurrentStage is HoistTransferStage
                 && ctx.HoistSubState == HoistTransferSubState.ApproachingAndCallingLift;
 
@@ -1100,7 +1145,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             {
                 if (ctx.HasAnyInFlight
                     || shuttleState.Position is not GridCoord shuttleCoord
-                    || shuttleState.State != DeviceRunState.Idle)
+                    || !IsShuttleReadyForStageDispatch(shuttleState))
                 {
                     return;
                 }
@@ -1170,11 +1215,11 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 // 1. 穿梭车侧：若尚未抵达源层外侧等候格，且穿梭车无在途指令，则按格避障推进至 SourceWaitingCoord（排除 HoistAccess）
                 var shuttleInFlight = ctx.HasInFlightForDevice(hoist.ShuttleId);
                 var shuttleAtWaiting = !shuttleInFlight
-                    && shuttleState.State == DeviceRunState.Idle
+                    && IsShuttleReadyForStageDispatch(shuttleState)
                     && shuttleCoord == hoist.SourceWaitingCoord;
                 var shuttleWaiting = false;
 
-                if (shuttleCoord != hoist.SourceWaitingCoord && !shuttleInFlight && shuttleState.State == DeviceRunState.Idle)
+                if (shuttleCoord != hoist.SourceWaitingCoord && !shuttleInFlight && IsShuttleReadyForStageDispatch(shuttleState))
                 {
                     var (handledBlockedWait, switchedHoistOrWait, updatedHoist) =
                         await TryHandleSourceWaitingBlockedTimeoutAsync(ctx, hoist, shuttleCoord, now, ct);
@@ -2110,6 +2155,38 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 .Select(c => c.AssignedShuttleId)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+            var queuedIdleChargeTasksByShuttle = new Dictionary<string, TransferTask>(StringComparer.OrdinalIgnoreCase);
+            foreach (var qTask in queued)
+            {
+                if (qTask.Type == TransferTaskType.IdleCharge
+                    && !string.IsNullOrWhiteSpace(qTask.OrderNo)
+                    && !_activeTasks.ContainsKey(qTask.Id))
+                {
+                    queuedIdleChargeTasksByShuttle.TryAdd(qTask.OrderNo, qTask);
+                }
+            }
+
+            var activeIdleChargeByShuttle = _activeTasks.Values
+                .Where(c => c.TaskType == TransferTaskType.IdleCharge)
+                .ToDictionary(c => c.AssignedShuttleId, StringComparer.OrdinalIgnoreCase);
+
+            var preemptableIdleChargeTasksByShuttle = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+            var deferredIdleChargeShuttles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (sId, qIdle) in queuedIdleChargeTasksByShuttle)
+            {
+                if (!busyShuttles.Contains(sId) && !activeIdleChargeByShuttle.ContainsKey(sId))
+                    preemptableIdleChargeTasksByShuttle[sId] = qIdle.Id;
+            }
+            foreach (var (sId, aIdle) in activeIdleChargeByShuttle)
+            {
+                preemptableIdleChargeTasksByShuttle[sId] = aIdle.TaskId;
+                if (!CanCancelIdleChargeNow(aIdle))
+                    deferredIdleChargeShuttles.Add(sId);
+            }
+
+            var cancelledIdleChargeTaskIds = new HashSet<long>();
+            var preemptedThisTick = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
             var blockedCargo = await LoadBlockedCargoCellsAsync(scope.ServiceProvider, ct);
             var (globalPolicy, perDevice) = await LoadPoliciesAsync(scope.ServiceProvider, ct);
 
@@ -2119,13 +2196,16 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                     && st.IsConnected
                     && st.HasReported
                     && st.State is not (DeviceRunState.Fault or DeviceRunState.Offline)
-                    && _batteryScheduler.CanAcceptNewWork(st, _batteryScheduler.ResolvePolicy(st.DeviceId, globalPolicy, perDevice)));
+                    && (_batteryScheduler.EvaluateWorkEligibility(
+                            st, _batteryScheduler.ResolvePolicy(st.DeviceId, globalPolicy, perDevice))
+                        != ShuttleWorkEligibility.Unavailable
+                        || preemptableIdleChargeTasksByShuttle.ContainsKey(st.DeviceId)));
 
             var claimedInboundConveyors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var task in queued)
             {
-                if (_activeTasks.ContainsKey(task.Id))
+                if (_activeTasks.ContainsKey(task.Id) || cancelledIdleChargeTaskIds.Contains(task.Id))
                     continue;
 
                 var steps = await stepRepo.ListByTaskAsync(task.Id, ct);
@@ -2163,6 +2243,8 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
                 string? shuttleId = null;
                 IReadOnlyList<ExecutionStage>? stages = null;
+                ShuttleSelectionResult? selection = null;
+                TransferTask? pendingQueuedIdleCancel = null;
 
                 if (!string.IsNullOrWhiteSpace(priorShuttleId))
                 {
@@ -2211,12 +2293,20 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
                 if (shuttleId is null)
                 {
-                    shuttleId = _orchestrator.SelectShuttleForTask(
-                        topology, task, busyShuttles, blockedCargo, globalPolicy, perDevice, _batteryScheduler.CanAcceptNewWork);
+                    selection = _orchestrator.SelectShuttleCandidateForTask(
+                        topology,
+                        task,
+                        busyShuttles,
+                        blockedCargo,
+                        globalPolicy,
+                        perDevice,
+                        _batteryScheduler.EvaluateWorkEligibility,
+                        preemptableIdleChargeTasksByShuttle,
+                        deferredIdleChargeShuttles);
 
-                    if (shuttleId is null)
+                    if (selection is null)
                     {
-                        if (task.Type is not (TransferTaskType.Charge or TransferTaskType.LeaveCharger)
+                        if (task.Type is not (TransferTaskType.Charge or TransferTaskType.IdleCharge or TransferTaskType.LeaveCharger)
                             && !hasAnyHealthyShuttle
                             && _stateStore.AreAllConnectedDevicesReported()
                             && now - _lastBatteryWarnAt >= TimeSpan.FromSeconds(10)
@@ -2233,6 +2323,40 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                         continue;
                     }
 
+                    if (selection.Tier == ShuttleSelectionTier.IdleChargeEnRoute)
+                    {
+                        if (queuedIdleChargeTasksByShuttle.TryGetValue(selection.ShuttleId, out var queuedIdleTask)
+                            && (!selection.PreemptTaskId.HasValue || queuedIdleTask.Id == selection.PreemptTaskId.Value))
+                        {
+                            pendingQueuedIdleCancel = queuedIdleTask;
+                        }
+                        else if (activeIdleChargeByShuttle.TryGetValue(selection.ShuttleId, out var activeIdleCtx))
+                        {
+                            if (preemptedThisTick.Contains(selection.ShuttleId))
+                                continue;
+
+                            activeIdleCtx.PreemptRequested = true;
+                            activeIdleCtx.PreemptReason = "PREEMPTED_BY_TASK";
+
+                            if (CanCancelIdleChargeNow(activeIdleCtx))
+                            {
+                                await CancelIdleChargeTaskAsync(activeIdleCtx, "PREEMPTED_BY_TASK", ct);
+                                activeIdleChargeByShuttle.Remove(selection.ShuttleId);
+                                busyShuttles.Remove(selection.ShuttleId);
+                                preemptableIdleChargeTasksByShuttle.Remove(selection.ShuttleId);
+                                deferredIdleChargeShuttles.Remove(selection.ShuttleId);
+                            }
+                            else
+                            {
+                                preemptedThisTick.Add(selection.ShuttleId);
+                                preemptableIdleChargeTasksByShuttle.Remove(selection.ShuttleId);
+                                deferredIdleChargeShuttles.Remove(selection.ShuttleId);
+                                continue;
+                            }
+                        }
+                    }
+
+                    shuttleId = selection.ShuttleId;
                     stages = _orchestrator.BuildStagesForNewTask(topology, task, shuttleId, blockedCargo);
                 }
 
@@ -2242,23 +2366,63 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                     continue;
                 }
 
-                if (task.Type != TransferTaskType.Charge)
+                if (pendingQueuedIdleCancel is not null)
+                {
+                    if (pendingQueuedIdleCancel.Status is TransferTaskStatus.Queued or TransferTaskStatus.Executing)
+                    {
+                        pendingQueuedIdleCancel.Cancel("PREEMPTED_BY_TASK");
+                    }
+
+                    cancelledIdleChargeTaskIds.Add(pendingQueuedIdleCancel.Id);
+                    queuedIdleChargeTasksByShuttle.Remove(shuttleId);
+                    preemptableIdleChargeTasksByShuttle.Remove(shuttleId);
+                    deferredIdleChargeShuttles.Remove(shuttleId);
+                    _shuttleIdleSince.Remove(shuttleId);
+                }
+
+                if (selection?.Tier == ShuttleSelectionTier.InterruptibleCharging)
+                {
+                    await _clientManager.SendStopChargingAsync(shuttleId, ct);
+                    _logger.LogInformation(
+                        "穿梭车 {ShuttleId} 充电中电量满足可中断阈值，已发送停止充电并改派任务 {TaskNo}",
+                        shuttleId, task.TaskNo);
+                }
+
+                if (task.Type is not (TransferTaskType.Charge or TransferTaskType.IdleCharge))
                 {
                     _reservations.ReleaseChargingStationsForDevice(shuttleId);
                 }
 
+                _shuttleIdleSince.Remove(shuttleId);
                 task.Start();
                 await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveChangesAsync(ct);
+
+                if (pendingQueuedIdleCancel is not null)
+                {
+                    await _notifier.NotifyTaskCompletedAsync(new TaskTerminalEvent(
+                        pendingQueuedIdleCancel.Id,
+                        pendingQueuedIdleCancel.TaskNo,
+                        pendingQueuedIdleCancel.Type,
+                        TransferTaskStatus.Cancelled,
+                        "PREEMPTED_BY_TASK",
+                        now.UtcDateTime), ct);
+                    _logger.LogInformation(
+                        "排队中的闲时补电任务 {IdleTaskNo}（穿梭车 {ShuttleId}）已被业务任务 {TaskNo} 抢占取消",
+                        pendingQueuedIdleCancel.TaskNo, shuttleId, task.TaskNo);
+                }
 
                 if (inboundSourceConveyorId is not null)
                     claimedInboundConveyors.Add(inboundSourceConveyorId);
 
                 _notifiedLowBatteryTasks.Remove(task.TaskNo);
-                if (task.Type is TransferTaskType.Charge or TransferTaskType.LeaveCharger)
+                if (task.Type is TransferTaskType.Charge or TransferTaskType.IdleCharge or TransferTaskType.LeaveCharger)
                     _suppressedAutoBatteryTasks.Remove((NormalizeDeviceKey(shuttleId), task.Type));
                 else
                     _suppressedAutoBatteryTasks.RemoveWhere(k => string.Equals(k.DeviceId, shuttleId, StringComparison.OrdinalIgnoreCase));
                 busyShuttles.Add(shuttleId);
+                queuedIdleChargeTasksByShuttle.Remove(shuttleId);
+                preemptableIdleChargeTasksByShuttle.Remove(shuttleId);
+                deferredIdleChargeShuttles.Remove(shuttleId);
                 var ctx = new TaskExecutionContext(task.Id, task.TaskNo, task.Type, shuttleId, stages)
                 {
                     NextSegmentIndex = nextSegmentIndex,
@@ -2288,12 +2452,17 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         var taskRepo = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
+        var now = _timeProvider.GetUtcNow();
+        var utcNow = now.UtcDateTime;
         var queuedTasks = await taskRepo.ListAllAsync(TransferTaskStatus.Queued, null, 200, ct);
         var executingTasks = await taskRepo.ListAllAsync(TransferTaskStatus.Executing, null, 200, ct);
         var queuedAndExec = queuedTasks.Concat(executingTasks).ToList();
-        var activeChargeShuttles = queuedAndExec
+        var hasQueuedBusinessTasks = queuedTasks.Any(t =>
+            t.Type is not (TransferTaskType.Charge or TransferTaskType.IdleCharge or TransferTaskType.LeaveCharger));
+
+        var activeBatteryTaskShuttles = queuedAndExec
             .Where(t => t.Status is TransferTaskStatus.Queued or TransferTaskStatus.Executing
-                && t.Type is TransferTaskType.Charge or TransferTaskType.LeaveCharger
+                && t.Type is TransferTaskType.Charge or TransferTaskType.IdleCharge or TransferTaskType.LeaveCharger
                 && !string.IsNullOrWhiteSpace(t.OrderNo))
             .Select(t => t.OrderNo!)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -2302,7 +2471,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         foreach (var task in queuedAndExec)
         {
             if (task.Status is TransferTaskStatus.Queued or TransferTaskStatus.Executing
-                && task.Type == TransferTaskType.Charge
+                && task.Type is TransferTaskType.Charge or TransferTaskType.IdleCharge
                 && !string.IsNullOrWhiteSpace(task.TargetCode)
                 && topology.TryResolveCode(task.TargetCode, out var targetCoord))
             {
@@ -2314,15 +2483,35 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             .Select(c => c.AssignedShuttleId)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        UpdateShuttleIdleTimers(topology, now, busyShuttles, activeBatteryTaskShuttles);
+
         var (globalPolicy, perDevice) = await LoadPoliciesAsync(scope.ServiceProvider, ct);
         ClearResolvedBatterySuppressions(topology, globalPolicy, perDevice);
+        var activeChargeShuttles = new HashSet<string>(activeBatteryTaskShuttles, StringComparer.OrdinalIgnoreCase);
         foreach (var suppressed in _suppressedAutoBatteryTasks)
+        {
+            if (suppressed.Type == TransferTaskType.IdleCharge)
+            {
+                var st = _stateStore.TryGet(suppressed.DeviceId);
+                var pol = _batteryScheduler.ResolvePolicy(suppressed.DeviceId, globalPolicy, perDevice);
+                if (st?.BatteryLevel is double lvl && lvl < pol.LowBatteryThreshold)
+                    continue;
+            }
             activeChargeShuttles.Add(suppressed.DeviceId);
+        }
+
         var actions = _batteryScheduler.EvaluateShuttles(
-            topology, globalPolicy, perDevice, busyShuttles, activeChargeShuttles, reservedChargeTargetCoords);
+            topology,
+            globalPolicy,
+            perDevice,
+            busyShuttles,
+            activeChargeShuttles,
+            reservedChargeTargetCoords,
+            _shuttleIdleSince,
+            now,
+            hasQueuedBusinessTasks);
 
         var createdAnyTask = false;
-        var utcNow = _timeProvider.GetUtcNow().UtcDateTime;
         foreach (var action in actions)
         {
             switch (action)
@@ -2340,6 +2529,23 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                     await uow.SaveChangesAsync(ct);
                     createdAnyTask = true;
                     _logger.LogInformation("穿梭车 {DeviceId} 电量低于阈值，已生成自动充电任务 {TaskNo}", charge.DeviceId, taskNo);
+                    break;
+                }
+
+                case CreateIdleChargeTaskAction idleCharge:
+                {
+                    if (_suppressedAutoBatteryTasks.Contains((NormalizeDeviceKey(idleCharge.DeviceId), TransferTaskType.IdleCharge)))
+                        break;
+
+                    var taskNo = $"ICH-{utcNow:HHmmss}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
+                    var task = new TransferTask(
+                        taskNo, TransferTaskType.IdleCharge, idleCharge.Priority,
+                        idleCharge.SourceCode, idleCharge.TargetStationCode, orderNo: idleCharge.DeviceId);
+                    await taskRepo.AddAsync(task, ct);
+                    await uow.SaveChangesAsync(ct);
+                    createdAnyTask = true;
+                    _logger.LogInformation("穿梭车 {DeviceId} 连续空闲且电量低于闲时补电阈值，已生成闲时补电任务 {TaskNo} -> {Station}",
+                        idleCharge.DeviceId, taskNo, idleCharge.TargetStationCode);
                     break;
                 }
 
@@ -2375,6 +2581,41 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
         if (createdAnyTask)
             _clientManager.PostWakeup("BatteryPolicy");
+    }
+
+    private void UpdateShuttleIdleTimers(
+        WcsGridTopology topology,
+        DateTimeOffset now,
+        IReadOnlySet<string> busyShuttles,
+        IReadOnlySet<string> activeBatteryTaskShuttles)
+    {
+        var knownShuttles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var shuttle in topology.GetShuttles())
+        {
+            knownShuttles.Add(shuttle.DeviceId);
+            var state = _stateStore.TryGet(shuttle.DeviceId);
+            var isContinuouslyIdleOffCharger = state is { IsConnected: true, HasReported: true, Position: GridCoord pos }
+                && state.State == DeviceRunState.Idle
+                && !state.InHoist
+                && !state.IsLoaded
+                && !busyShuttles.Contains(shuttle.DeviceId)
+                && !activeBatteryTaskShuttles.Contains(shuttle.DeviceId)
+                && topology.TryGetChargingStationAt(pos) is null;
+
+            if (isContinuouslyIdleOffCharger)
+            {
+                _shuttleIdleSince.TryAdd(shuttle.DeviceId, now);
+            }
+            else
+            {
+                _shuttleIdleSince.Remove(shuttle.DeviceId);
+            }
+        }
+
+        foreach (var staleKey in _shuttleIdleSince.Keys.Where(k => !knownShuttles.Contains(k)).ToArray())
+        {
+            _shuttleIdleSince.Remove(staleKey);
+        }
     }
 
     private async Task DispatchStepAsync(
@@ -2441,8 +2682,11 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         if (st is { InHoist: false, Position: GridCoord finalCoord })
             _reservations.ReleaseUnusedWindow(ctx.AssignedShuttleId, finalCoord);
 
-        if (ctx.TaskType == TransferTaskType.Charge && st?.Position is GridCoord stationCoord)
+        if (ctx.TaskType is TransferTaskType.Charge or TransferTaskType.IdleCharge
+            && st?.Position is GridCoord stationCoord)
+        {
             _reservations.TryAcquireChargingStation(ctx.AssignedShuttleId, ctx.TaskId, stationCoord, out _);
+        }
 
         // 防御性清理：若任务正常完成时仍残留未释放的输送线口独占锁，在此兜底释放
         if (!string.IsNullOrWhiteSpace(ctx.HeldConveyorId))
@@ -2470,6 +2714,82 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         await _notifier.NotifyTaskCompletedAsync(new TaskTerminalEvent(
             ctx.TaskId, ctx.TaskNo, ctx.TaskType, TransferTaskStatus.Completed,
             null, _timeProvider.GetUtcNow().UtcDateTime), ct);
+    }
+
+    private async Task CancelIdleChargeTaskAsync(
+        TaskExecutionContext ctx,
+        string reason,
+        CancellationToken ct)
+    {
+        _activeTasks.Remove(ctx.TaskId);
+        Volatile.Write(ref _activeTaskCount, _activeTasks.Count);
+        _notifiedLowBatteryTasks.Remove(ctx.TaskNo);
+        _shuttleIdleSince.Remove(ctx.AssignedShuttleId);
+
+        var st = _stateStore.TryGet(ctx.AssignedShuttleId);
+        var keepCoordOnRelease = st is { InHoist: false, State: not (DeviceRunState.Fault or DeviceRunState.Offline) }
+            ? st.Position
+            : null;
+
+        if (keepCoordOnRelease.HasValue)
+            _reservations.ReleaseUnusedWindow(ctx.AssignedShuttleId, keepCoordOnRelease.Value);
+        else if (st is { State: DeviceRunState.Fault or DeviceRunState.Offline } || st?.Position is null)
+            _reservations.ReleaseAllForDevice(ctx.AssignedShuttleId);
+        else if (st.InHoist)
+            _reservations.ReleasePhysicalCell(ctx.AssignedShuttleId);
+
+        if (ctx.CurrentStage is HoistTransferStage hoist)
+        {
+            _reservations.ReleaseHoistShaft(hoist.HoistId, expectedTaskId: ctx.TaskId);
+            _reservations.ReleaseHoistTransfer(
+                hoist.ShuttleId, hoist.HoistId, hoist.TargetLayer, keepCoordOnRelease);
+        }
+        else if (ctx.CurrentStage is ShuttleExitHoistStage exitStage)
+        {
+            _reservations.ReleaseHoistTransfer(
+                exitStage.ShuttleId, exitStage.HoistId, exitStage.ExitCoord.Layer, keepCoordOnRelease);
+        }
+        else if (ctx.CurrentStage is LiftMoveStage lift)
+        {
+            _reservations.ReleaseHoistShaft(lift.HoistId, expectedTaskId: ctx.TaskId);
+        }
+
+        if (st is { InHoist: true } && !string.IsNullOrWhiteSpace(st.HoistId))
+            _reservations.ReserveHoistCabin(ctx.AssignedShuttleId, st.HoistId, null);
+        else
+            _reservations.ReleaseHoistCabinsForShuttle(ctx.AssignedShuttleId);
+
+        _reservations.ReleaseChargingStationsForDevice(ctx.AssignedShuttleId);
+
+        if (!string.IsNullOrWhiteSpace(ctx.HeldConveyorId))
+        {
+            _reservations.ReleaseConveyorPort(ctx.HeldConveyorId, ctx.TaskId);
+            ctx.HeldConveyorId = null;
+        }
+
+        var effectiveReason = string.IsNullOrWhiteSpace(reason) ? "PREEMPTED_BY_TASK" : reason.Trim();
+        using (var scope = _scopeFactory.CreateScope())
+        {
+            var taskRepo = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            var task = await taskRepo.GetByIdAsync(ctx.TaskId, ct);
+            if (task is not null && task.Status is TransferTaskStatus.Queued or TransferTaskStatus.Executing)
+            {
+                task.Cancel(effectiveReason);
+                await uow.SaveChangesAsync(ct);
+            }
+        }
+
+        await _notifier.NotifyTaskCompletedAsync(new TaskTerminalEvent(
+            ctx.TaskId,
+            ctx.TaskNo,
+            ctx.TaskType,
+            TransferTaskStatus.Cancelled,
+            effectiveReason,
+            _timeProvider.GetUtcNow().UtcDateTime), ct);
+
+        _logger.LogInformation("闲时补电任务 {TaskNo}（穿梭车 {ShuttleId}）已被取消：{Reason}",
+            ctx.TaskNo, ctx.AssignedShuttleId, effectiveReason);
     }
 
     private async Task FailStepAndTaskAsync(
@@ -2609,7 +2929,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
     private void SuppressAutoBatteryTask(string deviceId, TransferTaskType taskType, string errorCode)
     {
-        if (taskType is not (TransferTaskType.Charge or TransferTaskType.LeaveCharger)
+        if (taskType is not (TransferTaskType.Charge or TransferTaskType.IdleCharge or TransferTaskType.LeaveCharger)
             || string.IsNullOrWhiteSpace(deviceId))
         {
             return;
@@ -2643,6 +2963,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             var shouldClear = entry.Type switch
             {
                 TransferTaskType.Charge => atStation || (st.BatteryLevel is double lvl && lvl >= policy.LowBatteryThreshold),
+                TransferTaskType.IdleCharge => atStation || (st.BatteryLevel is double idleLvl && idleLvl >= policy.IdleChargeTriggerThreshold),
                 TransferTaskType.LeaveCharger => !atStation || st.ChargingState != DeviceChargingState.FullyCharged,
                 _ => true,
             };
@@ -2973,6 +3294,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 switch (device.Kind)
                 {
                     case DeviceKind.Shuttle:
+                        _shuttleIdleSince.Remove(device.DeviceId);
                         _reservations.ReleaseAllForDevice(device.DeviceId);
                         _reservations.ReleaseChargingStationsForDevice(device.DeviceId);
                         _reservations.RegisterPhysicalCell(
@@ -2985,6 +3307,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                         unboundShuttles = _stateStore.ClearShuttleHoistBindings(device.DeviceId);
                         foreach (var unbound in unboundShuttles)
                         {
+                            _shuttleIdleSince.Remove(unbound.DeviceId);
                             // 已连接穿梭车将由模拟器异步脱离轿厢并上报最新梯外坐标，此前不在 HoistAccess 上登记物理占位
                             if (!unbound.IsConnected && unbound.Position is GridCoord pos)
                                 _reservations.RegisterPhysicalCell(unbound.DeviceId, pos);

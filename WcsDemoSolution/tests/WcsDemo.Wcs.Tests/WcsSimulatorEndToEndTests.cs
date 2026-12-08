@@ -55,7 +55,8 @@ public sealed class WcsSimulatorEndToEndTests
             double chargeRatePerSecond = 50,
             int failOnTaskNumber = 0,
             double travelSecondsPerCell = 0.04,
-            bool autoConfirmOutboundPickup = true)
+            bool autoConfirmOutboundPickup = true,
+            double standbyBatteryDrainPerMinute = 1.0)
         {
             var dbName = $"wcs-e2e-{Guid.NewGuid():N}";
             var sp = BuildWcsServiceProvider(dbName);
@@ -84,7 +85,12 @@ public sealed class WcsSimulatorEndToEndTests
                     "e2e-seed");
             }
 
-            var simLayout = ToSimulatorLayout(draft, chargeRatePerSecond, failOnTaskNumber, travelSecondsPerCell);
+            var simLayout = ToSimulatorLayout(
+                draft,
+                chargeRatePerSecond,
+                failOnTaskNumber,
+                travelSecondsPerCell,
+                standbyBatteryDrainPerMinute);
             var faultInjector = new FaultInjector(simLayout.Simulation.FaultInjection);
             var registry = new DeviceRegistry();
             registry.Replace(DeviceFactory.Create(simLayout, faultInjector));
@@ -298,7 +304,8 @@ public sealed class WcsSimulatorEndToEndTests
             LayoutDraft draft,
             double chargeRatePerSecond,
             int failOnTaskNumber,
-            double travelSecondsPerCell = 0.04)
+            double travelSecondsPerCell = 0.04,
+            double standbyBatteryDrainPerMinute = 1.0)
         {
             var cells = draft.Cells.Select(c => new GridCellSpec(
                 c.Layer,
@@ -346,6 +353,7 @@ public sealed class WcsSimulatorEndToEndTests
                     LiftSecondsPerLayer = 0.04,
                     BatteryDrainPerCell = 0.2,
                     ForkBatteryDrain = 0.5,
+                    StandbyBatteryDrainPerMinute = standbyBatteryDrainPerMinute,
                     ChargeRatePerSecond = chargeRatePerSecond,
                     TargetChargeLevel = 90,
                     StatusReportIntervalSeconds = 1,
@@ -1099,5 +1107,105 @@ public sealed class WcsSimulatorEndToEndTests
             return outOrder?.Status == OutboundOrderStatus.Completed
                 && inOrder?.Status == InboundOrderStatus.Completed;
         });
+    }
+
+    [Fact]
+    public async Task RealTcp_ChargingShuttleExceedsInterruptibleThreshold_StopsChargingAndCompletesOutboundTask()
+    {
+        var baseDraft = CreateStandardDraft(shuttleBattery: 42);
+        var chargingDraft = baseDraft with
+        {
+            Devices = baseDraft.Devices
+                .Select(d => d.DeviceId == "SHUTTLE-01"
+                    ? d with { Row = 1, Column = 3, Layer = 1, InitialBattery = 42 }
+                    : d)
+                .ToList(),
+        };
+
+        await using var harness = await E2EHarness.StartAsync(
+            chargingDraft,
+            chargeRatePerSecond: 10.0,
+            standbyBatteryDrainPerMinute: 60.0);
+
+        var stateStore = harness.Services.GetRequiredService<WcsDemo.Wcs.State.DeviceStateStore>();
+
+        // 1. 等待 SHUTTLE-01 在充电桩 (1,3,1) 充至严格大于 50%（且未充满 90%）
+        await harness.WaitUntilAsync(
+            _ =>
+            {
+                var st = stateStore.TryGet("SHUTTLE-01");
+                return Task.FromResult(
+                    st is { State: DeviceRunState.Charging, BatteryLevel: > 50 and < 85 });
+            },
+            timeout: TimeSpan.FromSeconds(10),
+            describeOnTimeout: _ =>
+            {
+                var st = stateStore.TryGet("SHUTTLE-01");
+                return Task.FromResult($"SHUTTLE-01 state={st?.State}, battery={st?.BatteryLevel}, pos={st?.Position}");
+            });
+
+        // 2. 下发出库任务：WCS 经真实 TCP 下发 StopCharging，穿梭车停止充电离开充电桩并完成出库闭环
+        using (var scope = harness.Services.CreateScope())
+        {
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+            var containers = scope.ServiceProvider.GetRequiredService<IContainerRepository>();
+            var outbound = scope.ServiceProvider.GetRequiredService<IOutboundService>();
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+
+            var item = await items.CreateAsync("SKU-INT-CHG", "中断充电出库物料", "标准箱");
+            var srcLoc = (await locations.GetByCodeAsync("R2-C01-L01"))!;
+            srcLoc.Occupy();
+            await containers.AddAsync(new Container("CTN-INT-CHG-1", item.Id, 4, srcLoc.Id));
+            await db.SaveChangesAsync();
+
+            await outbound.CreateAsync("OUT-INT-CHG-1", [new OrderLineInput(item.Id, 4)]);
+            await outbound.AllocateAsync("OUT-INT-CHG-1", "e2e");
+            await outbound.StartPickingAsync("OUT-INT-CHG-1", "e2e");
+        }
+        harness.Engine.NotifyWakeup("outbound-interrupt-charging");
+
+        await harness.WaitUntilAsync(
+            async sp =>
+            {
+                var outbound = sp.GetRequiredService<IOutboundService>();
+                var order = await outbound.GetByNoAsync("OUT-INT-CHG-1");
+                return order?.Status == OutboundOrderStatus.Completed;
+            },
+            timeout: TimeSpan.FromSeconds(15),
+            describeOnTimeout: async sp =>
+            {
+                var st = stateStore.TryGet("SHUTTLE-01");
+                var tasks = sp.GetRequiredService<ITransferTaskRepository>();
+                var all = await tasks.ListAllAsync();
+                return $"SHUTTLE-01 state={st?.State}, bat={st?.BatteryLevel}, pos={st?.Position}; tasks={string.Join(",", all.Select(t => $"{t.TaskNo}:{t.Status}"))}";
+            });
+
+        var afterOutbound = stateStore.TryGet("SHUTTLE-01");
+        Assert.NotNull(afterOutbound);
+        Assert.Equal(DeviceRunState.Idle, afterOutbound!.State);
+        Assert.Equal(DeviceChargingState.NotCharging, afterOutbound.ChargingState);
+        Assert.NotEqual(new WcsDemo.Wcs.Topology.GridCoord(1, 1, 3), afterOutbound.Position);
+        Assert.True(afterOutbound.BatteryLevel < 90, $"期望中途打断充电而非充至 90%，实际电量 {afterOutbound.BatteryLevel}");
+
+        // 3. 验证离桩空闲时周期性 StatusReport 刷新 DeviceStateStore.UpdatedAt 且待机耗电持续降低电量
+        var updatedAtBefore = afterOutbound.UpdatedAt;
+        var batteryBefore = afterOutbound.BatteryLevel!.Value;
+
+        await harness.WaitUntilAsync(
+            _ =>
+            {
+                var st = stateStore.TryGet("SHUTTLE-01");
+                return Task.FromResult(
+                    st is { State: DeviceRunState.Idle, BatteryLevel: double bat }
+                    && st.UpdatedAt > updatedAtBefore
+                    && bat < batteryBefore);
+            },
+            timeout: TimeSpan.FromSeconds(6),
+            describeOnTimeout: _ =>
+            {
+                var st = stateStore.TryGet("SHUTTLE-01");
+                return Task.FromResult($"before=({updatedAtBefore:O},{batteryBefore}), now=({st?.UpdatedAt:O},{st?.BatteryLevel})");
+            });
     }
 }

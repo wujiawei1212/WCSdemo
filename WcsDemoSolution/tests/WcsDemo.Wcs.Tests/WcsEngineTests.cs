@@ -4649,4 +4649,690 @@ public sealed class WcsEngineTests
         Assert.Equal(new Position(3, 2, 2), shuttle1Pos);
         await engine.StopAsync(CancellationToken.None);
     }
+
+    [Fact]
+    public async Task IdleCharge_TriggersAfterIdleDelay_AndPreemptsImmediatelyMidRouteOnSameLayer()
+    {
+        var dbName = $"wcs-engine-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedLayoutAsync(sp, twoShuttles: false);
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+
+        // 单车 60%（低于 70% 闲时阈值、高于 20% 低电量阈值），停在离 CHG-L01(1,3,1) 较远的 (3,4,1)
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(3, 4, 1), 60));
+        fake.PostWakeup("idle-seed");
+
+        var stateStore = sp.GetRequiredService<WcsDemo.Wcs.State.DeviceStateStore>();
+        var reportDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < reportDeadline && stateStore.TryGet("SHUTTLE-01")?.HasReported != true)
+            await Task.Delay(15);
+        await Task.Delay(60);
+
+        // 推进 9 分钟：未满 10 分钟不应生成闲时补电任务
+        time.Advance(TimeSpan.FromMinutes(9));
+        fake.PostWakeup("idle-9min");
+        await Task.Delay(100);
+
+        using (var checkScope = sp.CreateScope())
+        {
+            var tasks = checkScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            Assert.Empty(await tasks.ListAllAsync(type: TransferTaskType.IdleCharge));
+        }
+        Assert.Empty(fake.SentTasks);
+
+        // 再推进 1 分钟（累计 10 分钟）：应生成 ICH-* 闲时补电任务并开始按格向 CHG-L01 移动
+        time.Advance(TimeSpan.FromMinutes(1));
+        fake.PostWakeup("idle-10min");
+
+        var dispatchDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < dispatchDeadline && fake.SentTasks.Count < 1)
+            await Task.Delay(15);
+
+        Assert.Single(fake.SentTasks);
+        var firstStep = fake.SentTasks[0];
+        Assert.Equal("SHUTTLE-01", firstStep.DeviceId);
+        Assert.Equal(DeviceCommands.MoveTo, firstStep.Command);
+
+        long idleTaskId;
+        using (var checkScope = sp.CreateScope())
+        {
+            var tasks = checkScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var idleTask = Assert.Single(await tasks.ListAllAsync(type: TransferTaskType.IdleCharge));
+            Assert.StartsWith("ICH-", idleTask.TaskNo);
+            Assert.Equal(TransferTaskStatus.Executing, idleTask.Status);
+            idleTaskId = idleTask.Id;
+        }
+
+        // 在第 1 格 MoveTo 在途时下发业务移库任务：在途步未完成前不得中断
+        long bizTaskId;
+        using (var scope = sp.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+            var containers = scope.ServiceProvider.GetRequiredService<IContainerRepository>();
+            var relocation = scope.ServiceProvider.GetRequiredService<IRelocationService>();
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+
+            var item = await items.CreateAsync("SKU-PREEMPT", "抢占测试物料", "1x1");
+            var srcLoc = (await locations.GetByCodeAsync("R2-C01-L01"))!;
+            var dstLoc = (await locations.GetByCodeAsync("R2-C02-L01"))!;
+            srcLoc.Occupy();
+            var ctn = new Container("CTN-PREEMPT-1", item.Id, 5, srcLoc.Id);
+            await containers.AddAsync(ctn);
+            await db.SaveChangesAsync();
+
+            await relocation.CreateAndStartAsync(ctn.Id, dstLoc.Id, "test");
+            bizTaskId = (await tasks.ListAllAsync(type: TransferTaskType.Move)).Single().Id;
+        }
+        fake.PostWakeup("biz-enqueued");
+        await Task.Delay(80);
+        Assert.Single(fake.SentTasks);
+
+        // 完成当前 1 格 MoveTo -> 闲时补电立即 Cancelled(PREEMPTED_BY_TASK)，穿梭车立刻改派执行业务任务
+        var firstArgs = System.Text.Json.JsonSerializer.SerializeToElement(firstStep.Args);
+        var midPos = new Position(firstArgs.GetProperty("row").GetInt32(), firstArgs.GetProperty("column").GetInt32(), 1);
+        fake.PushAccepted(firstStep.DeviceId, firstStep.CorrelationId);
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, midPos, 59.8));
+        fake.PushCompleted(firstStep.DeviceId, firstStep.CorrelationId);
+        fake.PostWakeup("step1-done");
+
+        var preemptDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < preemptDeadline && fake.SentTasks.Count < 2)
+            await Task.Delay(15);
+
+        using (var verifyScope = sp.CreateScope())
+        {
+            var tasks = verifyScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var idleTask = (await tasks.GetByIdAsync(idleTaskId))!;
+            var bizTask = (await tasks.GetByIdAsync(bizTaskId))!;
+
+            Assert.Equal(TransferTaskStatus.Cancelled, idleTask.Status);
+            Assert.Equal("PREEMPTED_BY_TASK", idleTask.ErrorCode);
+            Assert.Equal(TransferTaskStatus.Executing, bizTask.Status);
+        }
+
+        Assert.Empty(notifier.FailedEvents);
+        Assert.Contains(notifier.CompletedEvents, e =>
+            e.TaskId == idleTaskId
+            && e.TaskType == TransferTaskType.IdleCharge
+            && e.Status == TransferTaskStatus.Cancelled
+            && e.ErrorCode == "PREEMPTED_BY_TASK");
+        Assert.Equal("SHUTTLE-01", fake.SentTasks[1].DeviceId);
+
+        // 驱动业务任务完成后再空闲 10 分钟：验证未被写入 _suppressedAutoBatteryTasks，仍可再次触发新的 ICH-*
+        var handled = 1;
+        var pos = midPos;
+        var isLoaded = false;
+        var bizDoneDeadline = DateTime.UtcNow.AddSeconds(6);
+        while (DateTime.UtcNow < bizDoneDeadline
+            && notifier.CompletedEvents.All(e => e.TaskId != bizTaskId))
+        {
+            while (handled < fake.SentTasks.Count)
+            {
+                var (devId, corr, cmd, args) = fake.SentTasks[handled++];
+                fake.PushAccepted(devId, corr);
+                var json = System.Text.Json.JsonSerializer.SerializeToElement(args);
+                if (cmd == DeviceCommands.MoveTo)
+                    pos = new Position(json.GetProperty("row").GetInt32(), json.GetProperty("column").GetInt32(), pos.Layer);
+                else if (cmd == DeviceCommands.Fetch)
+                    isLoaded = true;
+                else if (cmd == DeviceCommands.Store)
+                    isLoaded = false;
+
+                fake.PushStatus(new DeviceStatus(devId, DeviceType.Shuttle, DeviceState.Idle, pos, 58.0, IsLoaded: isLoaded));
+                fake.PushCompleted(devId, corr);
+            }
+            await Task.Delay(15);
+        }
+
+        Assert.Contains(notifier.CompletedEvents, e => e.TaskId == bizTaskId && e.Status == TransferTaskStatus.Completed);
+
+        // 等待业务完成后的首拍记录新的空闲起始时间，再推进 10 分钟应生成第 2 个 ICH-* 任务
+        fake.PostWakeup("after-biz-idle");
+        await Task.Delay(60);
+        time.Advance(TimeSpan.FromMinutes(10));
+        fake.PostWakeup("second-idle-10min");
+
+        var secondIdleDeadline = DateTime.UtcNow.AddSeconds(5);
+        var idleCount = 0;
+        while (DateTime.UtcNow < secondIdleDeadline && idleCount < 2)
+        {
+            using var s = sp.CreateScope();
+            var tRepo = s.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            idleCount = (await tRepo.ListAllAsync(type: TransferTaskType.IdleCharge)).Count;
+            if (idleCount < 2)
+                await Task.Delay(20);
+        }
+
+        Assert.Equal(2, idleCount);
+        await engine.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task IdleCharge_CrossLayerRidingHoist_WaitsUntilExitHoistBeforePreempting()
+    {
+        var dbName = $"wcs-engine-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+
+        // 构建 2 层仓，仅第 2 层 (1,3,2) 有充电桩 CHG-L02，逼迫 1 层穿梭车乘 LIFT-01 跨层闲时补电
+        using (var scope = sp.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+            var layouts = scope.ServiceProvider.GetRequiredService<ILayoutRepository>();
+            var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+            var policies = scope.ServiceProvider.GetRequiredService<IChargingPolicyRepository>();
+            var settings = scope.ServiceProvider.GetRequiredService<ISimulationSettingRepository>();
+
+            var warehouse = new Warehouse("跨层闲时补电打断仓", 3, 4, 2);
+            await layouts.AddWarehouseAsync(warehouse);
+            await db.SaveChangesAsync();
+            var version = new LayoutVersion(warehouse.Id, 1, "{}");
+            await layouts.AddVersionAsync(version);
+            await db.SaveChangesAsync();
+            warehouse.SetCurrentVersion(1);
+
+            var cells = new List<GridCell>();
+            for (var layer = 1; layer <= 2; layer++)
+            {
+                cells.Add(new GridCell(version.Id, layer, 1, 1, GridCellKind.HoistAccess, GridDirection.East | GridDirection.South));
+                cells.Add(new GridCell(version.Id, layer, 1, 2, GridCellKind.Aisle, GridDirection.East | GridDirection.South | GridDirection.West));
+                cells.Add(new GridCell(version.Id, layer, 1, 3, layer == 2 ? GridCellKind.ChargingStation : GridCellKind.Aisle, GridDirection.East | GridDirection.South | GridDirection.West));
+                cells.Add(new GridCell(version.Id, layer, 1, 4, GridCellKind.Aisle, GridDirection.South | GridDirection.West));
+                cells.Add(new GridCell(version.Id, layer, 2, 1, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South));
+                cells.Add(new GridCell(version.Id, layer, 2, 2, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West));
+                cells.Add(new GridCell(version.Id, layer, 2, 3, GridCellKind.Location, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West));
+                cells.Add(new GridCell(version.Id, layer, 2, 4, GridCellKind.Location, GridDirection.North | GridDirection.South | GridDirection.West));
+                cells.Add(new GridCell(version.Id, layer, 3, 1, layer == 1 ? GridCellKind.Conveyor : GridCellKind.Aisle, GridDirection.North | GridDirection.East));
+                cells.Add(new GridCell(version.Id, layer, 3, 2, GridCellKind.Aisle, GridDirection.North | GridDirection.East | GridDirection.West));
+                cells.Add(new GridCell(version.Id, layer, 3, 3, GridCellKind.Buffer, GridDirection.North | GridDirection.East | GridDirection.West));
+                cells.Add(new GridCell(version.Id, layer, 3, 4, GridCellKind.Aisle, GridDirection.North | GridDirection.West));
+
+                for (var col = 1; col <= 4; col++)
+                    await locations.AddRangeAsync([new Location($"R2-C{col:D2}-L{layer:D2}", 2, col, layer)]);
+            }
+
+            await layouts.AddGridCellsAsync(cells);
+            await layouts.AddChargingStationsAsync([new ChargingStation(version.Id, "CHG-L02", 2, 1, 3)]);
+            await layouts.AddBufferPositionsAsync([new BufferPosition(version.Id, "BUF-L1-R3-C3", 1, 3, 3, 1)]);
+            await layouts.AddDeviceInstancesAsync(
+            [
+                new DeviceInstance(version.Id, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 2, 1, 1, 60),
+                new DeviceInstance(version.Id, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 3, 1, 1),
+                new DeviceInstance(version.Id, "LIFT-01", DeviceKind.Lift, 5301, 1, 1, 1),
+            ]);
+            await policies.AddAsync(new ChargingPolicy());
+            await settings.AddAsync(new SimulationSetting(waitTimeoutSeconds: 60, rerouteLimit: 1));
+            await db.SaveChangesAsync();
+        }
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+
+        // SHUTTLE-01 位于 1 层 LIFT-01 外侧等候格 (2,1,1)，LIFT-01 已在 1 层，触发闲时补电后直接进入 EnteringHoist
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 60));
+        fake.PostWakeup("xlayer-idle-seed");
+
+        var stateStore = sp.GetRequiredService<WcsDemo.Wcs.State.DeviceStateStore>();
+        var repDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < repDeadline && stateStore.TryGet("SHUTTLE-01")?.HasReported != true)
+            await Task.Delay(15);
+        await Task.Delay(60);
+
+        time.Advance(TimeSpan.FromMinutes(10));
+        fake.PostWakeup("xlayer-idle-10min");
+
+        var enterDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < enterDeadline && !fake.SentTasks.Any(t => t.Command == DeviceCommands.EnterHoist))
+            await Task.Delay(15);
+
+        var enterStep = Assert.Single(fake.SentTasks, t => t.Command == DeviceCommands.EnterHoist);
+        long idleTaskId;
+        using (var s = sp.CreateScope())
+        {
+            var tasks = s.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var idleTask = Assert.Single(await tasks.ListAllAsync(type: TransferTaskType.IdleCharge));
+            Assert.Equal("CHG-L02", idleTask.TargetCode);
+            idleTaskId = idleTask.Id;
+        }
+
+        // 在 EnteringHoist 阶段下发 2 层业务任务：必须等待出梯后再打断
+        long bizTaskId;
+        using (var scope = sp.CreateScope())
+        {
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var uow = scope.ServiceProvider.GetRequiredService<WcsDemo.Domain.Common.IUnitOfWork>();
+            var biz = new TransferTask("MV-XLAYER-PREEMPT", TransferTaskType.Move, 70, "R2-C02-L02", "R2-C03-L02");
+            await tasks.AddAsync(biz);
+            await uow.SaveChangesAsync();
+            bizTaskId = biz.Id;
+        }
+        fake.PostWakeup("biz-during-entering");
+        await Task.Delay(80);
+
+        using (var checkScope = sp.CreateScope())
+        {
+            var tasks = checkScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            Assert.Equal(TransferTaskStatus.Executing, (await tasks.GetByIdAsync(idleTaskId))!.Status);
+            Assert.Equal(TransferTaskStatus.Queued, (await tasks.GetByIdAsync(bizTaskId))!.Status);
+        }
+
+        // 1. 完成 EnterHoist -> 推进到 MovingLift，期间闲时补电不得中止
+        fake.PushAccepted(enterStep.DeviceId, enterStep.CorrelationId);
+        fake.PushStatus(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle,
+            new Position(1, 1, 1), 59.8, IsLoaded: false, InHoist: true, HoistId: "LIFT-01"));
+        fake.PushCompleted(enterStep.DeviceId, enterStep.CorrelationId);
+
+        var liftMoveDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < liftMoveDeadline
+            && !fake.SentTasks.Any(t => t.DeviceId == "LIFT-01" && t.Command == DeviceCommands.MoveTo))
+        {
+            await Task.Delay(15);
+        }
+
+        var liftStep = Assert.Single(fake.SentTasks, t => t.DeviceId == "LIFT-01" && t.Command == DeviceCommands.MoveTo);
+        using (var checkScope = sp.CreateScope())
+        {
+            var tasks = checkScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            Assert.Equal(TransferTaskStatus.Executing, (await tasks.GetByIdAsync(idleTaskId))!.Status);
+            Assert.Equal(TransferTaskStatus.Queued, (await tasks.GetByIdAsync(bizTaskId))!.Status);
+        }
+
+        // 2. 完成 LIFT-01 升至 2 层 -> 推进到 ExitingHoist，期间仍不得中止
+        fake.PushAccepted(liftStep.DeviceId, liftStep.CorrelationId);
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 2)));
+        fake.PushStatus(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle,
+            new Position(1, 1, 2), 59.8, IsLoaded: false, InHoist: true, HoistId: "LIFT-01"));
+        fake.PushCompleted(liftStep.DeviceId, liftStep.CorrelationId);
+
+        var exitDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < exitDeadline
+            && !fake.SentTasks.Any(t => t.Command == DeviceCommands.ExitHoist))
+        {
+            await Task.Delay(15);
+        }
+
+        var exitStep = Assert.Single(fake.SentTasks, t => t.Command == DeviceCommands.ExitHoist);
+        var exitArgs = System.Text.Json.JsonSerializer.SerializeToElement(exitStep.Args);
+        var exitPos = new Position(exitArgs.GetProperty("row").GetInt32(), exitArgs.GetProperty("column").GetInt32(), 2);
+
+        using (var checkScope = sp.CreateScope())
+        {
+            var tasks = checkScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            Assert.Equal(TransferTaskStatus.Executing, (await tasks.GetByIdAsync(idleTaskId))!.Status);
+        }
+
+        // 3. 完成 ExitHoist -> 释放提升机，在进入尾段前往 CHG-L02 的 ShuttleMoveStage 之前立刻取消闲时补电并启动业务任务
+        fake.PushAccepted(exitStep.DeviceId, exitStep.CorrelationId);
+        fake.PushStatus(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle,
+            exitPos, 59.6, IsLoaded: false, InHoist: false, HoistId: null));
+        fake.PushCompleted(exitStep.DeviceId, exitStep.CorrelationId);
+
+        var bizStartDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < bizStartDeadline && fake.SentTasks.Count < 4)
+            await Task.Delay(15);
+
+        using (var verifyScope = sp.CreateScope())
+        {
+            var tasks = verifyScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var steps = verifyScope.ServiceProvider.GetRequiredService<ITaskStepRepository>();
+
+            var idleTask = (await tasks.GetByIdAsync(idleTaskId))!;
+            var bizTask = (await tasks.GetByIdAsync(bizTaskId))!;
+            Assert.Equal(TransferTaskStatus.Cancelled, idleTask.Status);
+            Assert.Equal("PREEMPTED_BY_TASK", idleTask.ErrorCode);
+            Assert.Equal(TransferTaskStatus.Executing, bizTask.Status);
+
+            // 闲时补电仅执行了 EnterHoist / Lift MoveTo / ExitHoist，绝未下发前往充电桩的尾段 MoveTo
+            var idleSteps = await steps.ListByTaskAsync(idleTaskId);
+            Assert.Equal(3, idleSteps.Count);
+            Assert.DoesNotContain(idleSteps, s => s.DeviceId == "SHUTTLE-01" && s.Command == DeviceCommands.MoveTo);
+
+            var bizSteps = await steps.ListByTaskAsync(bizTaskId);
+            Assert.NotEmpty(bizSteps);
+            Assert.All(bizSteps, s => Assert.Equal("SHUTTLE-01", s.DeviceId));
+        }
+
+        var reservations = sp.GetRequiredService<WcsDemo.Wcs.Routing.SpaceReservationManager>();
+        Assert.True(reservations.IsHoistCabinFree("LIFT-01", "OTHER"));
+        Assert.True(reservations.IsHoistShaftFree("LIFT-01"));
+        Assert.Empty(notifier.FailedEvents);
+        await engine.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task IdleCharge_PrefersTrulyIdleShuttle_OverIdleChargeEnRouteShuttle()
+    {
+        var dbName = $"wcs-engine-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedLayoutAsync(sp, twoShuttles: true);
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+
+        // SHUTTLE-01 电量 60% 且紧邻业务起点 R2-C01-L01；SHUTTLE-02 电量 85%（纯空闲不触发闲时补电）且离业务起点更远 (3,4,1)
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 60));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(3, 4, 1), 85));
+        fake.PostWakeup("prefer-idle-seed");
+
+        var stateStore = sp.GetRequiredService<WcsDemo.Wcs.State.DeviceStateStore>();
+        var repDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < repDeadline
+            && (stateStore.TryGet("SHUTTLE-01")?.HasReported != true
+                || stateStore.TryGet("SHUTTLE-02")?.HasReported != true))
+        {
+            await Task.Delay(15);
+        }
+        await Task.Delay(60);
+
+        // 推进 10 分钟：仅 SHUTTLE-01 触发闲时补电并开始赴桩
+        time.Advance(TimeSpan.FromMinutes(10));
+        fake.PostWakeup("prefer-idle-10min");
+
+        var idleStartDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < idleStartDeadline && fake.SentTasks.Count < 1)
+            await Task.Delay(15);
+
+        Assert.Equal("SHUTTLE-01", fake.SentTasks[0].DeviceId);
+
+        // 下发起点在 (2,1,1) 的业务任务：尽管 SHUTTLE-01 更近，但必须优先选纯空闲的 SHUTTLE-02（Tier 0 > Tier 1）
+        long bizTaskId;
+        using (var scope = sp.CreateScope())
+        {
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var uow = scope.ServiceProvider.GetRequiredService<WcsDemo.Domain.Common.IUnitOfWork>();
+            var biz = new TransferTask("MV-PREFER-TIER0", TransferTaskType.Move, 70, "R2-C01-L01", "R2-C02-L01");
+            await tasks.AddAsync(biz);
+            await uow.SaveChangesAsync();
+            bizTaskId = biz.Id;
+        }
+        fake.PostWakeup("biz-tier0-check");
+
+        var bizDispatchDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < bizDispatchDeadline && !fake.SentTasks.Any(t => t.DeviceId == "SHUTTLE-02"))
+            await Task.Delay(15);
+
+        Assert.Contains(fake.SentTasks, t => t.DeviceId == "SHUTTLE-02");
+
+        // 继续驱动 SHUTTLE-01 完成闲时补电到达 CHG-L01 (1,3,1)
+        var handled = 0;
+        var s1Pos = new Position(2, 1, 1);
+        var finishDeadline = DateTime.UtcNow.AddSeconds(6);
+        while (DateTime.UtcNow < finishDeadline
+            && notifier.CompletedEvents.All(e => e.TaskType != TransferTaskType.IdleCharge))
+        {
+            while (handled < fake.SentTasks.Count)
+            {
+                var (devId, corr, cmd, args) = fake.SentTasks[handled++];
+                if (devId != "SHUTTLE-01")
+                    continue;
+                fake.PushAccepted(devId, corr);
+                var json = System.Text.Json.JsonSerializer.SerializeToElement(args);
+                if (cmd == DeviceCommands.MoveTo)
+                    s1Pos = new Position(json.GetProperty("row").GetInt32(), json.GetProperty("column").GetInt32(), 1);
+                fake.PushStatus(new DeviceStatus(devId, DeviceType.Shuttle, DeviceState.Idle, s1Pos, 59.5));
+                fake.PushCompleted(devId, corr);
+            }
+            await Task.Delay(15);
+        }
+
+        using (var verifyScope = sp.CreateScope())
+        {
+            var tasks = verifyScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var steps = verifyScope.ServiceProvider.GetRequiredService<ITaskStepRepository>();
+            var idleTask = Assert.Single(await tasks.ListAllAsync(type: TransferTaskType.IdleCharge));
+            Assert.Equal(TransferTaskStatus.Completed, idleTask.Status);
+
+            var bizSteps = await steps.ListByTaskAsync(bizTaskId);
+            Assert.NotEmpty(bizSteps);
+            Assert.All(bizSteps, s => Assert.Equal("SHUTTLE-02", s.DeviceId));
+        }
+
+        Assert.Equal(new Position(1, 3, 1), s1Pos);
+        await engine.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task ChargingShuttle_AboveInterruptibleThreshold_StopsChargingAndExecutesTask_IncludingCrossLayer()
+    {
+        var dbName = $"wcs-engine-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedLayoutAsync(sp, twoShuttles: false);
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+
+        // SHUTTLE-01 正在第 2 层充电桩 CHG-L02(1,3,2) 充电，电量 55%（> 50% 可中断阈值）
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
+        fake.PushStatus(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Charging,
+            new Position(1, 3, 2), 55, ChargingState.Charging));
+        fake.PostWakeup("charging-l2-seed");
+
+        var reservations = sp.GetRequiredService<WcsDemo.Wcs.Routing.SpaceReservationManager>();
+        var stationCoordL2 = new WcsDemo.Wcs.Topology.GridCoord(2, 1, 3);
+        var lockDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < lockDeadline && !reservations.IsChargingStationOccupiedByOther(stationCoordL2, "OTHER"))
+            await Task.Delay(15);
+
+        Assert.True(reservations.IsChargingStationOccupiedByOther(stationCoordL2, "OTHER"));
+
+        // 下发 1 层业务任务（不先推回 Idle 状态，验证在 StopCharging 回包抵达前 HoistTransferStage 也能无卡死推进）
+        long bizTaskId;
+        using (var scope = sp.CreateScope())
+        {
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var uow = scope.ServiceProvider.GetRequiredService<WcsDemo.Domain.Common.IUnitOfWork>();
+            var biz = new TransferTask("MV-INT-XLAYER", TransferTaskType.Move, 70, "R2-C01-L01", "R2-C02-L01");
+            await tasks.AddAsync(biz);
+            await uow.SaveChangesAsync();
+            bizTaskId = biz.Id;
+        }
+        fake.PostWakeup("biz-l1-interrupt-charging");
+
+        var dispatchDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < dispatchDeadline
+            && (!fake.SentStopChargings.Contains("SHUTTLE-01")
+                || !fake.SentTasks.Any(t => t.DeviceId == "SHUTTLE-01")
+                || !fake.SentTasks.Any(t => t.DeviceId is "LIFT-01" or "LIFT-02")))
+        {
+            await Task.Delay(15);
+        }
+
+        Assert.Contains("SHUTTLE-01", fake.SentStopChargings);
+        Assert.False(reservations.IsChargingStationOccupiedByOther(stationCoordL2, "OTHER"));
+        Assert.Contains(fake.SentTasks, t => t.DeviceId == "SHUTTLE-01" && t.Command == DeviceCommands.MoveTo);
+        Assert.Contains(fake.SentTasks, t => t.DeviceId is "LIFT-01" or "LIFT-02" && t.Command == DeviceCommands.MoveTo);
+
+        using (var verifyScope = sp.CreateScope())
+        {
+            var tasks = verifyScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var bizTask = (await tasks.GetByIdAsync(bizTaskId))!;
+            Assert.Equal(TransferTaskStatus.Executing, bizTask.Status);
+        }
+
+        await engine.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task ChargingShuttle_AtOrBelowInterruptibleThreshold_DoesNotInterrupt()
+    {
+        var dbName = $"wcs-engine-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedLayoutAsync(sp, twoShuttles: false);
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+
+        // 唯一穿梭车在 CHG-L01 充电中且电量恰好 50%（<= 50%，不可中断）
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
+        fake.PushStatus(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Charging,
+            new Position(1, 3, 1), 50, ChargingState.Charging));
+        fake.PostWakeup("charging-50-seed");
+
+        long bizTaskId;
+        using (var scope = sp.CreateScope())
+        {
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var uow = scope.ServiceProvider.GetRequiredService<WcsDemo.Domain.Common.IUnitOfWork>();
+            var biz = new TransferTask("MV-WAIT-OVER-50", TransferTaskType.Move, 70, "R2-C01-L01", "R2-C02-L01");
+            await tasks.AddAsync(biz);
+            await uow.SaveChangesAsync();
+            bizTaskId = biz.Id;
+        }
+        fake.PostWakeup("biz-at-50");
+        await Task.Delay(150);
+
+        using (var checkScope = sp.CreateScope())
+        {
+            var tasks = checkScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            Assert.Equal(TransferTaskStatus.Queued, (await tasks.GetByIdAsync(bizTaskId))!.Status);
+        }
+        Assert.Empty(fake.SentStopChargings);
+        Assert.Empty(fake.SentTasks);
+
+        // 电量升至 51%（严格 > 50%）-> 立即发送 StopCharging 并启动业务任务
+        fake.PushStatus(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Charging,
+            new Position(1, 3, 1), 51, ChargingState.Charging));
+        fake.PostWakeup("charging-51");
+
+        var dispatchDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < dispatchDeadline
+            && (!fake.SentStopChargings.Contains("SHUTTLE-01") || fake.SentTasks.Count < 1))
+        {
+            await Task.Delay(15);
+        }
+
+        Assert.Contains("SHUTTLE-01", fake.SentStopChargings);
+        Assert.Contains(fake.SentTasks, t => t.DeviceId == "SHUTTLE-01");
+        using (var verifyScope = sp.CreateScope())
+        {
+            var tasks = verifyScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            Assert.Equal(TransferTaskStatus.Executing, (await tasks.GetByIdAsync(bizTaskId))!.Status);
+        }
+
+        await engine.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task ChargingShuttle_PrefersIdleShuttle_OverInterruptibleChargingShuttle()
+    {
+        var dbName = $"wcs-engine-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedLayoutAsync(sp, twoShuttles: true);
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+
+        // SHUTTLE-01 充电中 65% 且紧邻起点 R2-C03-L01；SHUTTLE-02 纯空闲 80% 但在较远的 (3,4,1)
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
+        fake.PushStatus(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Charging,
+            new Position(1, 3, 1), 65, ChargingState.Charging));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(3, 4, 1), 80));
+        fake.PostWakeup("prefer-idle-over-chg-seed");
+
+        var stateStore = sp.GetRequiredService<WcsDemo.Wcs.State.DeviceStateStore>();
+        var repDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < repDeadline
+            && (stateStore.TryGet("SHUTTLE-01")?.HasReported != true
+                || stateStore.TryGet("SHUTTLE-02")?.HasReported != true))
+        {
+            await Task.Delay(15);
+        }
+
+        long bizTaskId;
+        using (var scope = sp.CreateScope())
+        {
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var uow = scope.ServiceProvider.GetRequiredService<WcsDemo.Domain.Common.IUnitOfWork>();
+            var biz = new TransferTask("MV-PREFER-IDLE-OVER-CHG", TransferTaskType.Move, 70, "R2-C03-L01", "R2-C04-L01");
+            await tasks.AddAsync(biz);
+            await uow.SaveChangesAsync();
+            bizTaskId = biz.Id;
+        }
+        fake.PostWakeup("biz-prefer-idle-over-chg");
+
+        var dispatchDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < dispatchDeadline && fake.SentTasks.Count < 1)
+            await Task.Delay(15);
+
+        Assert.Equal("SHUTTLE-02", fake.SentTasks[0].DeviceId);
+        Assert.Empty(fake.SentStopChargings);
+
+        using (var verifyScope = sp.CreateScope())
+        {
+            var tasks = verifyScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var steps = verifyScope.ServiceProvider.GetRequiredService<ITaskStepRepository>();
+            Assert.Equal(TransferTaskStatus.Executing, (await tasks.GetByIdAsync(bizTaskId))!.Status);
+            var bizSteps = await steps.ListByTaskAsync(bizTaskId);
+            Assert.NotEmpty(bizSteps);
+            Assert.All(bizSteps, s => Assert.Equal("SHUTTLE-02", s.DeviceId));
+        }
+
+        await engine.StopAsync(CancellationToken.None);
+    }
 }

@@ -195,4 +195,10 @@ public sealed class TaskExecutionContext
 
     /// <summary>最近一次已完成的任务步骤主键（用于状态推进事件上报）。</summary>
     public long? LastCompletedStepId { get; set; }
+
+    /// <summary>闲时补电任务是否已收到业务任务抢占取消请求（将在当前安全点后取消）。</summary>
+    public bool PreemptRequested { get; set; }
+
+    /// <summary>闲时补电任务抢占取消原因码。</summary>
+    public string? PreemptReason { get; set; }
 }
