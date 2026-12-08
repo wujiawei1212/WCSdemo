@@ -11,9 +11,16 @@ export type TransferTaskType =
   | 'Clearance'
   | 'Restore'
   | 'Charge'
+  | 'IdleCharge'
   | 'LeaveCharger'
 
-export type TransferTaskStatus = 'Queued' | 'Executing' | 'WaitingPickup' | 'Completed' | 'Failed'
+export type TransferTaskStatus =
+  | 'Queued'
+  | 'Executing'
+  | 'WaitingPickup'
+  | 'Completed'
+  | 'Failed'
+  | 'Cancelled'
 
 export type TaskStepStatus = 'Pending' | 'Dispatching' | 'Accepted' | 'Running' | 'Completed' | 'Failed' | 'TimedOut'
 

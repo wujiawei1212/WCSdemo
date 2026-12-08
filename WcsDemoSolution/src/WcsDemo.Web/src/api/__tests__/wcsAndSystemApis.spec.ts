@@ -101,19 +101,39 @@ describe('WCS、参数配置与系统管理 API 客户端', () => {
     await updateGlobalChargingPolicyApi({
       lowBatteryThreshold: 20,
       criticalBatteryThreshold: 10,
+      chargeInterruptibleThreshold: 50,
+      idleChargeTriggerThreshold: 70,
+      idleChargeDelayMinutes: 10,
       targetChargeLevel: 90,
       allowChargeDuringTask: false,
       chargeTaskPriority: 'High',
     })
-    expect(putSpy).toHaveBeenCalledWith('/v1/settings/charging-policy', expect.any(Object))
+    expect(putSpy).toHaveBeenCalledWith(
+      '/v1/settings/charging-policy',
+      expect.objectContaining({
+        chargeInterruptibleThreshold: 50,
+        idleChargeTriggerThreshold: 70,
+        idleChargeDelayMinutes: 10,
+      }),
+    )
     await upsertDeviceChargingPolicyApi('SHUTTLE-01', {
       lowBatteryThreshold: 25,
       criticalBatteryThreshold: 12,
+      chargeInterruptibleThreshold: 55,
+      idleChargeTriggerThreshold: 75,
+      idleChargeDelayMinutes: 15,
       targetChargeLevel: 95,
       allowChargeDuringTask: false,
       chargeTaskPriority: 'High',
     })
-    expect(putSpy).toHaveBeenCalledWith('/v1/settings/charging-policies/SHUTTLE-01', expect.any(Object))
+    expect(putSpy).toHaveBeenCalledWith(
+      '/v1/settings/charging-policies/SHUTTLE-01',
+      expect.objectContaining({
+        chargeInterruptibleThreshold: 55,
+        idleChargeTriggerThreshold: 75,
+        idleChargeDelayMinutes: 15,
+      }),
+    )
     await getSimulationSettingApi()
     expect(getSpy).toHaveBeenCalledWith('/v1/settings/simulation')
     await updateSimulationSettingApi({
@@ -123,9 +143,10 @@ describe('WCS、参数配置与系统管理 API 客户端', () => {
       liftSecondsPerLayer: 4,
       batteryDrainPerCell: 0.2,
       forkBatteryDrain: 0.5,
+      standbyBatteryDrainPerMinute: 1.5,
       chargeRatePerSecond: 0.5,
       targetChargeLevel: 90,
-      statusReportIntervalSeconds: 2,
+      statusReportIntervalSeconds: 5,
       randomFailureRate: 0.01,
       failOnTaskNumber: 0,
       waitTimeoutSeconds: 60,
@@ -134,7 +155,10 @@ describe('WCS、参数配置与系统管理 API 客户端', () => {
     })
     expect(putSpy).toHaveBeenCalledWith(
       '/v1/settings/simulation',
-      expect.objectContaining({ autoConfirmOutboundPickup: false }),
+      expect.objectContaining({
+        standbyBatteryDrainPerMinute: 1.5,
+        autoConfirmOutboundPickup: false,
+      }),
     )
 
     await listUsersApi()

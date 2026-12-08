@@ -110,6 +110,9 @@ describe('useDeviceStore 实时设备与告警状态', () => {
         deviceId: null,
         lowBatteryThreshold: 20,
         criticalBatteryThreshold: 10,
+        chargeInterruptibleThreshold: 50,
+        idleChargeTriggerThreshold: 70,
+        idleChargeDelayMinutes: 10,
         targetChargeLevel: 90,
         allowChargeDuringTask: false,
         chargeTaskPriority: 'High',
@@ -303,6 +306,9 @@ describe('useDeviceStore 实时设备与告警状态', () => {
         deviceId: null,
         lowBatteryThreshold: 35,
         criticalBatteryThreshold: 15,
+        chargeInterruptibleThreshold: 50,
+        idleChargeTriggerThreshold: 70,
+        idleChargeDelayMinutes: 10,
         targetChargeLevel: 90,
         allowChargeDuringTask: false,
         chargeTaskPriority: 'High',
@@ -372,5 +378,155 @@ describe('useDeviceStore 实时设备与告警状态', () => {
     resolveThirdConnect()
     await pendingStart
     expect(store.realtimeStatus).toBe('disconnected')
+  })
+
+  it('周期性状态上报每次刷新 updatedAt，但持续 Fault 与持续低电量仅首次记录告警，充电后再次低电量可重新告警', async () => {
+    vi.mocked(devicesApi.listDevicesApi).mockResolvedValue([
+      {
+        deviceId: 'SHUTTLE-01',
+        kind: 'Shuttle',
+        port: 5101,
+        isConnected: true,
+        state: 'Idle',
+        batteryLevel: 80,
+        chargingState: 'NotCharging',
+        row: 1,
+        column: 1,
+        layer: 1,
+        isLoaded: false,
+        inHoist: false,
+        hoistId: null,
+        updatedAt: '2026-12-08T10:00:00Z',
+      },
+    ])
+
+    const store = useDeviceStore()
+    await store.loadDevices()
+
+    // 1. 新进入 Fault：记录 1 条故障告警并刷新 updatedAt
+    store.applyDeviceStatusChanged({
+      deviceId: 'SHUTTLE-01',
+      kind: 'Shuttle',
+      state: 'Fault',
+      batteryLevel: 79,
+      chargingState: 'NotCharging',
+      row: 1,
+      column: 1,
+      layer: 1,
+      isLoaded: false,
+      inHoist: false,
+      hoistId: null,
+      updatedAt: '2026-12-08T10:00:05Z',
+    })
+    expect(store.shuttles[0].updatedAt).toBe('2026-12-08T10:00:05Z')
+    expect(store.alerts).toHaveLength(1)
+    expect(store.alerts[0].title).toContain('设备故障')
+
+    // 2. 5 秒后再次上报 Fault（状态未变）：刷新 updatedAt，不重复记录告警
+    store.applyDeviceStatusChanged({
+      deviceId: 'SHUTTLE-01',
+      kind: 'Shuttle',
+      state: 'Fault',
+      batteryLevel: 15,
+      chargingState: 'NotCharging',
+      row: 1,
+      column: 1,
+      layer: 1,
+      isLoaded: false,
+      inHoist: false,
+      hoistId: null,
+      updatedAt: '2026-12-08T10:00:10Z',
+    })
+    expect(store.shuttles[0].updatedAt).toBe('2026-12-08T10:00:10Z')
+    expect(store.alerts).toHaveLength(1)
+
+    // 3. 复位恢复正常高电量
+    store.applyDeviceStatusChanged({
+      deviceId: 'SHUTTLE-01',
+      kind: 'Shuttle',
+      state: 'Idle',
+      batteryLevel: 60,
+      chargingState: 'NotCharging',
+      row: 1,
+      column: 1,
+      layer: 1,
+      isLoaded: false,
+      inHoist: false,
+      hoistId: null,
+      updatedAt: '2026-12-08T10:00:15Z',
+    })
+    expect(store.alerts).toHaveLength(1)
+
+    // 4. 新进入非充电低电量态：记录 1 条低电量预警
+    store.applyDeviceStatusChanged({
+      deviceId: 'SHUTTLE-01',
+      kind: 'Shuttle',
+      state: 'Idle',
+      batteryLevel: 18,
+      chargingState: 'NotCharging',
+      row: 1,
+      column: 1,
+      layer: 1,
+      isLoaded: false,
+      inHoist: false,
+      hoistId: null,
+      updatedAt: '2026-12-08T10:00:20Z',
+    })
+    expect(store.shuttles[0].updatedAt).toBe('2026-12-08T10:00:20Z')
+    expect(store.alerts).toHaveLength(2)
+    expect(store.alerts[0].title).toContain('低电量预警')
+
+    // 5. 5 秒后继续处于非充电低电量态（待机继续掉电）：刷新 updatedAt，不重复记录告警
+    store.applyDeviceStatusChanged({
+      deviceId: 'SHUTTLE-01',
+      kind: 'Shuttle',
+      state: 'Idle',
+      batteryLevel: 17.5,
+      chargingState: 'NotCharging',
+      row: 1,
+      column: 1,
+      layer: 1,
+      isLoaded: false,
+      inHoist: false,
+      hoistId: null,
+      updatedAt: '2026-12-08T10:00:25Z',
+    })
+    expect(store.shuttles[0].updatedAt).toBe('2026-12-08T10:00:25Z')
+    expect(store.alerts).toHaveLength(2)
+
+    // 6. 进入充电态，随后再次脱离充电并处于低电量态：可重新触发低电量预警
+    store.applyDeviceStatusChanged({
+      deviceId: 'SHUTTLE-01',
+      kind: 'Shuttle',
+      state: 'Charging',
+      batteryLevel: 19,
+      chargingState: 'Charging',
+      row: 1,
+      column: 1,
+      layer: 1,
+      isLoaded: false,
+      inHoist: false,
+      hoistId: null,
+      updatedAt: '2026-12-08T10:00:30Z',
+    })
+    expect(store.alerts).toHaveLength(2)
+
+    store.applyDeviceStatusChanged({
+      deviceId: 'SHUTTLE-01',
+      kind: 'Shuttle',
+      state: 'Idle',
+      batteryLevel: 19,
+      chargingState: 'NotCharging',
+      row: 1,
+      column: 1,
+      layer: 1,
+      isLoaded: false,
+      inHoist: false,
+      hoistId: null,
+      updatedAt: '2026-12-08T10:00:35Z',
+    })
+    expect(store.shuttles[0].updatedAt).toBe('2026-12-08T10:00:35Z')
+    expect(store.alerts).toHaveLength(3)
+    expect(store.alerts[0].title).toContain('低电量预警')
   })
 })

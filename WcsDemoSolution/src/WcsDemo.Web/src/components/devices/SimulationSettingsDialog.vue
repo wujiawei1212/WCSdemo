@@ -25,9 +25,10 @@ const form = reactive<UpdateSimulationSettingRequest>({
   liftSecondsPerLayer: 4,
   batteryDrainPerCell: 0.2,
   forkBatteryDrain: 0.5,
+  standbyBatteryDrainPerMinute: 1,
   chargeRatePerSecond: 0.5,
   targetChargeLevel: 90,
-  statusReportIntervalSeconds: 2,
+  statusReportIntervalSeconds: 5,
   randomFailureRate: 0.01,
   failOnTaskNumber: 0,
   waitTimeoutSeconds: 60,
@@ -46,6 +47,7 @@ async function loadSetting(): Promise<void> {
       liftSecondsPerLayer: data.liftSecondsPerLayer,
       batteryDrainPerCell: data.batteryDrainPerCell,
       forkBatteryDrain: data.forkBatteryDrain,
+      standbyBatteryDrainPerMinute: data.standbyBatteryDrainPerMinute ?? 1,
       chargeRatePerSecond: data.chargeRatePerSecond,
       targetChargeLevel: data.targetChargeLevel,
       statusReportIntervalSeconds: data.statusReportIntervalSeconds,
@@ -138,6 +140,18 @@ async function handleSave(): Promise<void> {
         <el-col :span="12">
           <el-form-item label="叉取耗电 (%)">
             <el-input-number v-model="form.forkBatteryDrain" :min="0" :max="50" :step="0.1" :precision="2" />
+          </el-form-item>
+        </el-col>
+        <el-col :span="12">
+          <el-form-item label="空闲待机耗电 (%/min)">
+            <el-input-number
+              v-model="form.standbyBatteryDrainPerMinute"
+              data-testid="standby-battery-drain-input"
+              :min="0"
+              :max="20"
+              :step="0.1"
+              :precision="2"
+            />
           </el-form-item>
         </el-col>
         <el-col :span="12">

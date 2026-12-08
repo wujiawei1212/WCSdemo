@@ -11,6 +11,7 @@ import { useDeviceStore } from '@/stores/devices'
 import { createStarterLayout } from '@/utils/layoutTemplates'
 import { ApiError } from '@/types/api'
 import type { RealtimeStatus } from '@/composables/useRealtime'
+import { formatDateTime } from '@/utils/formatters'
 import * as layoutsApi from '@/api/layouts'
 import * as locationsApi from '@/api/locations'
 import * as inventoryApi from '@/api/inventory'
@@ -132,6 +133,8 @@ describe('LiveMonitorView 实时监控大屏', () => {
         stagingBufferId: null,
         originalLocationId: null,
         stagedByTaskId: null,
+        batchNo: '20261208',
+        inboundAt: '2026-12-08T08:00:00Z',
       },
     ])
     vi.mocked(devicesApi.listDevicesApi).mockResolvedValue([
@@ -178,6 +181,12 @@ describe('LiveMonitorView 实时监控大屏', () => {
     expect(wrapper.text()).toContain('SHUTTLE-01')
     expect(wrapper.text()).toContain('载货')
     expect(wrapper.text()).toContain('显示预约路径')
+
+    // 选中设备后详情面板展示「最近上报」时间
+    await wrapper.get('.device-mini-item').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('最近上报')
+    expect(wrapper.text()).toContain(formatDateTime('2026-11-30T10:05:00Z'))
 
     wrapper.unmount()
   })
@@ -476,6 +485,8 @@ describe('LiveMonitorView 实时监控大屏', () => {
         stagingBufferId: 12,
         originalLocationId: 201,
         stagedByTaskId: 88,
+        batchNo: '20261208',
+        inboundAt: '2026-12-08T08:01:00Z',
       },
       {
         id: 502,
@@ -493,6 +504,8 @@ describe('LiveMonitorView 实时监控大屏', () => {
         stagingBufferId: 11,
         originalLocationId: 202,
         stagedByTaskId: 89,
+        batchNo: '20261208',
+        inboundAt: '2026-12-08T08:02:00Z',
       },
       {
         id: 503,
@@ -510,6 +523,8 @@ describe('LiveMonitorView 实时监控大屏', () => {
         stagingBufferId: 13,
         originalLocationId: 202,
         stagedByTaskId: 90,
+        batchNo: '20261208',
+        inboundAt: '2026-12-08T08:03:00Z',
       },
     ])
     vi.mocked(devicesApi.listDevicesApi).mockResolvedValue([])
@@ -709,6 +724,8 @@ describe('LiveMonitorView 实时监控大屏', () => {
         stagingBufferId: null,
         originalLocationId: null,
         stagedByTaskId: null,
+        batchNo: '20261207',
+        inboundAt: '2026-12-07T09:15:00Z',
       },
     ])
     vi.mocked(itemsApi.listItemsApi).mockResolvedValue([
@@ -742,6 +759,12 @@ describe('LiveMonitorView 实时监控大屏', () => {
       wrapper.getComponent(WarehouseCanvas).vm.$emit('select-cell', { layer: 1, row: 1, column: 1 })
       await flushPromises()
 
+      // 库位详情展示容器批次与入库时间
+      expect(wrapper.text()).toContain('批次')
+      expect(wrapper.text()).toContain('20261207')
+      expect(wrapper.text()).toContain('入库时间')
+      expect(wrapper.text()).toContain(formatDateTime('2026-12-07T09:15:00Z'))
+
       const editBtn = wrapper.find('[data-testid="edit-location-btn"]')
       expect(editBtn.exists()).toBe(true)
 
@@ -755,6 +778,14 @@ describe('LiveMonitorView 实时监控大屏', () => {
       expect(barcodeInput).not.toBeNull()
       barcodeInput!.value = 'CNT-NEW-99'
       barcodeInput!.dispatchEvent(new Event('input', { bubbles: true }))
+
+      const batchInput = document.body.querySelector<HTMLInputElement>(
+        '[data-testid="location-batch-input"] input, input[data-testid="location-batch-input"]',
+      )
+      expect(batchInput).not.toBeNull()
+      expect(batchInput!.value).toBe('20261207')
+      batchInput!.value = '20261208'
+      batchInput!.dispatchEvent(new Event('input', { bubbles: true }))
       await flushPromises()
 
       const submitBtn = document.body.querySelector<HTMLButtonElement>(
@@ -770,6 +801,7 @@ describe('LiveMonitorView 实时监控大屏', () => {
         containerBarcode: 'CNT-NEW-99',
         itemId: 1,
         quantity: 5,
+        batchNo: '20261208',
         remark: null,
       })
       // 提交后刷新快照

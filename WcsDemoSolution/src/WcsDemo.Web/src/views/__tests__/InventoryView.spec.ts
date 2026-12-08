@@ -5,6 +5,7 @@ import { createRouter, createMemoryHistory } from 'vue-router'
 import ElementPlus, { ElMessage } from 'element-plus'
 import InventoryView from '@/views/InventoryView.vue'
 import { useAuthStore } from '@/stores/auth'
+import { formatDateTime } from '@/utils/formatters'
 import * as inventoryApi from '@/api/inventory'
 import * as locationsApi from '@/api/locations'
 import * as itemsApi from '@/api/items'
@@ -97,6 +98,8 @@ describe('InventoryView 库存、流水、库位与物料管理页', () => {
         stagingBufferId: 2,
         originalLocationId: 10,
         stagedByTaskId: 88,
+        batchNo: '20261208',
+        inboundAt: '2026-12-08T08:30:00Z',
       },
     ])
     vi.mocked(inventoryApi.listInventoryTransactionsApi).mockResolvedValue([
@@ -146,6 +149,10 @@ describe('InventoryView 库存、流水、库位与物料管理页', () => {
     expect(wrapper.text()).toContain('CNT-STAGED-1')
     expect(wrapper.text()).toContain('清障暂存')
     expect(wrapper.text()).toContain('缓冲位 #2')
+    expect(wrapper.text()).toContain('批次')
+    expect(wrapper.text()).toContain('入库时间')
+    expect(wrapper.text()).toContain('20261208')
+    expect(wrapper.text()).toContain(formatDateTime('2026-12-08T08:30:00Z'))
 
     const disableBtn = wrapper.get('[data-testid="disable-loc-10"]')
     await disableBtn.trigger('click')
@@ -188,6 +195,8 @@ describe('InventoryView 库存、流水、库位与物料管理页', () => {
         stagingBufferId: null,
         originalLocationId: null,
         stagedByTaskId: null,
+        batchNo: '20261207',
+        inboundAt: '2026-12-07T09:00:00Z',
       },
       {
         id: 2,
@@ -205,6 +214,8 @@ describe('InventoryView 库存、流水、库位与物料管理页', () => {
         stagingBufferId: null,
         originalLocationId: null,
         stagedByTaskId: null,
+        batchNo: '20261208',
+        inboundAt: '2026-12-08T09:00:00Z',
       },
     ])
 
@@ -386,5 +397,27 @@ describe('InventoryView 库存、流水、库位与物料管理页', () => {
     expect(wrapper.find('[data-testid="disable-loc-10"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="create-item-btn"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="edit-item-1"]').exists()).toBe(false)
+  })
+
+  it('支持按入库批次（年月日）筛选并向 listContainersApi 透传 batchNo', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+
+    const batchInput = wrapper.find('input[placeholder="按入库批次(年月日)"]')
+    expect(batchInput.exists()).toBe(true)
+    await batchInput.setValue('2026-12-08')
+    await batchInput.trigger('change')
+    await batchInput.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+
+    vi.mocked(inventoryApi.listContainersApi).mockClear()
+    await wrapper.get('[data-testid="query-containers-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(inventoryApi.listContainersApi).toHaveBeenCalledWith({
+      sku: null,
+      status: null,
+      batchNo: '20261208',
+    })
   })
 })

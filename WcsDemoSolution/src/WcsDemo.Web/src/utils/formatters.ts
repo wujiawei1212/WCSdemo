@@ -203,6 +203,7 @@ export const TASK_TYPE_META: Record<TransferTaskType, StatusMeta> = {
   Clearance: { label: '清障移库', type: 'warning' },
   Restore: { label: '恢复原位', type: 'warning' },
   Charge: { label: '自动充电', type: 'success' },
+  IdleCharge: { label: '闲时补电', type: 'info' },
   LeaveCharger: { label: '充满离桩', type: 'info' },
 }
 
@@ -212,6 +213,7 @@ export const TASK_STATUS_META: Record<TransferTaskStatus, StatusMeta> = {
   WaitingPickup: { label: '待确认搬离', type: 'warning' },
   Completed: { label: '已完成', type: 'success' },
   Failed: { label: '失败', type: 'danger' },
+  Cancelled: { label: '已取消', type: 'info' },
 }
 
 export const TASK_STEP_STATUS_META: Record<TaskStepStatus, StatusMeta> = {

@@ -6,6 +6,7 @@ export interface ListContainersQuery {
   sku?: string | null
   itemId?: number | null
   status?: ContainerStatus | null
+  batchNo?: string | null
 }
 
 export interface ListTransactionsQuery {
@@ -18,6 +19,7 @@ export function listContainersApi(query?: ListContainersQuery): Promise<Containe
   if (query?.sku?.trim()) params.sku = query.sku.trim()
   if (query?.itemId != null) params.itemId = query.itemId
   if (query?.status) params.status = query.status
+  if (query?.batchNo?.trim()) params.batchNo = query.batchNo.trim()
   return unwrapData(httpClient.get<ApiResponse<ContainerViewDto[]>>('/v1/inventory/containers', { params }))
 }
 

@@ -115,6 +115,8 @@ describe('业务单据管理页（入库 / 出库 / 移库）', () => {
         stagingBufferId: null,
         originalLocationId: null,
         stagedByTaskId: null,
+        batchNo: '20261208',
+        inboundAt: '2026-12-08T08:00:00Z',
       },
     ])
     vi.mocked(layoutsApi.getCurrentLayoutApi).mockResolvedValue({

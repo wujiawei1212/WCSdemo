@@ -32,6 +32,7 @@ const containers = ref<ContainerViewDto[]>([])
 const containerFilter = reactive({
   sku: '',
   status: '' as ContainerStatus | '',
+  batchNo: '',
 })
 const txDrawerOpen = ref(false)
 const drawerLoading = ref(false)
@@ -80,6 +81,7 @@ async function fetchContainers(): Promise<void> {
   containers.value = await listContainersApi({
     sku: containerFilter.sku || null,
     status: containerFilter.status || null,
+    batchNo: containerFilter.batchNo || null,
   })
 }
 
@@ -257,6 +259,17 @@ onMounted(() => void loadAll())
             <el-select v-model="containerFilter.status" clearable placeholder="容器状态" style="width: 130px">
               <el-option v-for="(meta, key) in CONTAINER_STATUS_META" :key="key" :label="meta.label" :value="key" />
             </el-select>
+            <el-date-picker
+              v-model="containerFilter.batchNo"
+              type="date"
+              value-format="YYYYMMDD"
+              format="YYYY-MM-DD"
+              editable
+              clearable
+              placeholder="按入库批次(年月日)"
+              data-testid="batch-filter-input"
+              style="width: 185px"
+            />
             <el-button type="primary" plain data-testid="query-containers-btn" @click="loadContainers">查询</el-button>
           </div>
           <el-button :icon="Refresh" :loading="loading" @click="loadAll">刷新全部</el-button>
@@ -267,6 +280,12 @@ onMounted(() => void loadAll())
           <el-table-column prop="sku" label="SKU" width="130" />
           <el-table-column prop="itemName" label="物料名称" min-width="140" />
           <el-table-column prop="quantity" label="数量" width="80" />
+          <el-table-column prop="batchNo" label="批次" width="110">
+            <template #default="{ row }">{{ row.batchNo || '--' }}</template>
+          </el-table-column>
+          <el-table-column label="入库时间" width="170">
+            <template #default="{ row }">{{ formatDateTime(row.inboundAt) }}</template>
+          </el-table-column>
           <el-table-column label="状态" width="110">
             <template #default="{ row }">
               <el-tag size="small" :type="CONTAINER_STATUS_META[row.status as ContainerStatus]?.type ?? 'info'">

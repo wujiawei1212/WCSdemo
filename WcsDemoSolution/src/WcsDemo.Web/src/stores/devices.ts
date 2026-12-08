@@ -94,9 +94,9 @@ export const useDeviceStore = defineStore('devices', () => {
 
   function applyDeviceStatusChanged(ev: DeviceStatusChangedEvent): void {
     const idx = devices.value.findIndex((d) => d.deviceId === ev.deviceId)
+    const prev = idx >= 0 ? devices.value[idx] : undefined
     const isConnected = ev.state !== 'Offline'
-    if (idx >= 0) {
-      const prev = devices.value[idx]
+    if (prev) {
       const updated: DeviceViewDto = {
         ...prev,
         kind: ev.kind,
@@ -146,27 +146,37 @@ export const useDeviceStore = defineStore('devices', () => {
       }
     }
 
+    // 周期性状态上报防刷屏：仅在新进入 Fault 或新进入非充电低电量态时记录告警
     if (ev.state === 'Fault') {
-      recordAlert({
-        level: 'error',
-        title: `设备故障：${ev.deviceId}`,
-        detail: `设备进入 Fault 状态，请前往设备管理清障复位`,
-        deviceId: ev.deviceId,
-        occurredAt: ev.updatedAt,
-      })
+      if (prev?.state !== 'Fault') {
+        recordAlert({
+          level: 'error',
+          title: `设备故障：${ev.deviceId}`,
+          detail: `设备进入 Fault 状态，请前往设备管理清障复位`,
+          deviceId: ev.deviceId,
+          occurredAt: ev.updatedAt,
+        })
+      }
     } else if (
       ev.kind === 'Shuttle' &&
       ev.batteryLevel !== null &&
       ev.batteryLevel <= lowBatteryThreshold.value &&
       ev.chargingState !== 'Charging'
     ) {
-      recordAlert({
-        level: 'warning',
-        title: `低电量预警：${ev.deviceId}`,
-        detail: `当前电量 ${ev.batteryLevel.toFixed(1)}%（阈值 ${lowBatteryThreshold.value}%）`,
-        deviceId: ev.deviceId,
-        occurredAt: ev.updatedAt,
-      })
+      const enteringLowBattery =
+        !prev ||
+        prev.chargingState === 'Charging' ||
+        prev.batteryLevel === null ||
+        prev.batteryLevel > lowBatteryThreshold.value
+      if (enteringLowBattery) {
+        recordAlert({
+          level: 'warning',
+          title: `低电量预警：${ev.deviceId}`,
+          detail: `当前电量 ${ev.batteryLevel.toFixed(1)}%（阈值 ${lowBatteryThreshold.value}%）`,
+          deviceId: ev.deviceId,
+          occurredAt: ev.updatedAt,
+        })
+      }
     }
   }
 

@@ -61,6 +61,7 @@ const locationForm = reactive({
   containerBarcode: '',
   itemId: null as number | null,
   quantity: 1,
+  batchNo: '',
   remark: '',
 })
 
@@ -435,10 +436,12 @@ function openLocationDialog(): void {
     locationForm.containerBarcode = selectedContainer.value.barcode
     locationForm.itemId = selectedContainer.value.itemId
     locationForm.quantity = selectedContainer.value.quantity
+    locationForm.batchNo = selectedContainer.value.batchNo ?? ''
   } else {
     locationForm.containerBarcode = ''
     locationForm.itemId = null
     locationForm.quantity = 1
+    locationForm.batchNo = ''
   }
   locationForm.remark = ''
   locationDialogOpen.value = true
@@ -474,6 +477,7 @@ async function handleSubmitLocationManual(): Promise<void> {
       containerBarcode: needsContainer ? trimmedBarcode : null,
       itemId: needsContainer ? locationForm.itemId : null,
       quantity: needsContainer ? locationForm.quantity : null,
+      batchNo: needsContainer ? (locationForm.batchNo.trim() || null) : null,
       remark: locationForm.remark.trim() || null,
     })
     ElMessage.success(`库位 ${loc.code} 已手动更新`)
@@ -734,6 +738,10 @@ onBeforeUnmount(() => {
               <span class="label">实时位置</span>
               <span>{{ formatDeviceLocation(activeSelectedDevice) }}</span>
             </div>
+            <div class="detail-row" data-testid="device-updated-at-row">
+              <span class="label">最近上报</span>
+              <span>{{ formatDateTime(activeSelectedDevice.updatedAt) }}</span>
+            </div>
             <div v-if="activeSelectedDevice.kind === 'Shuttle'" class="detail-row">
               <span class="label">电量 / 载货</span>
               <span>
@@ -812,6 +820,14 @@ onBeforeUnmount(() => {
             <div v-if="selectedContainer" class="detail-row">
               <span class="label">容器 / 物料</span>
               <span>{{ selectedContainer.barcode }} ({{ selectedContainer.sku }} × {{ selectedContainer.quantity }})</span>
+            </div>
+            <div v-if="selectedContainer" class="detail-row">
+              <span class="label">批次</span>
+              <span>{{ selectedContainer.batchNo || '--' }}</span>
+            </div>
+            <div v-if="selectedContainer" class="detail-row">
+              <span class="label">入库时间</span>
+              <span>{{ formatDateTime(selectedContainer.inboundAt) }}</span>
             </div>
             <div v-if="isOperatorOrAbove" class="detail-actions">
               <el-button
@@ -964,6 +980,14 @@ onBeforeUnmount(() => {
               controls-position="right"
               style="width: 100%"
               data-testid="location-qty-input"
+            />
+          </el-form-item>
+          <el-form-item label="批次">
+            <el-input
+              v-model="locationForm.batchNo"
+              clearable
+              placeholder="可选，格式 YYYYMMDD（留空保持或默认当日）"
+              data-testid="location-batch-input"
             />
           </el-form-item>
         </template>

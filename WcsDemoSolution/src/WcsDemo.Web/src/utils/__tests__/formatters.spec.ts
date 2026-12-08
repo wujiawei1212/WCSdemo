@@ -89,13 +89,15 @@ describe('formatters 通用格式化与预约资源解析', () => {
     expect(parseReservationResourceKey('Unknown(x)')).toBeNull()
   })
 
-  it('formatDateTime 与枚举映射返回友好中文文本（含 WaitingPickup）', () => {
+  it('formatDateTime 与枚举映射返回友好中文文本（含 WaitingPickup、IdleCharge 与 Cancelled）', () => {
     expect(formatDateTime(null)).toBe('--')
     expect(formatDateTime('2026-11-30T12:34:56Z')).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
     expect(getTaskTypeLabel('Clearance')).toBe('清障移库')
     expect(getTaskTypeLabel('Restore')).toBe('恢复原位')
+    expect(getTaskTypeLabel('IdleCharge')).toBe('闲时补电')
     expect(getDeviceStateMeta('Fault')).toEqual({ label: '故障', type: 'danger' })
     expect(TASK_STATUS_META.WaitingPickup).toEqual({ label: '待确认搬离', type: 'warning' })
+    expect(TASK_STATUS_META.Cancelled).toEqual({ label: '已取消', type: 'info' })
     expect(TASK_EVENT_TYPE_META.WaitingPickup).toEqual({ label: '等待人工搬离', type: 'warning' })
   })
 })

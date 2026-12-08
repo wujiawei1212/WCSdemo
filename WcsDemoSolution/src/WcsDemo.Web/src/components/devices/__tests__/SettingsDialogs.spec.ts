@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessage } from 'element-plus'
 import ChargingPolicyDialog from '@/components/devices/ChargingPolicyDialog.vue'
 import SimulationSettingsDialog from '@/components/devices/SimulationSettingsDialog.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -49,7 +49,7 @@ describe('充电策略与仿真参数配置弹窗', () => {
     document.body.innerHTML = ''
   })
 
-  it('ChargingPolicyDialog 加载全局策略并支持管理员保存', async () => {
+  it('ChargingPolicyDialog 加载全局策略（含可打断与闲时补电参数）并支持管理员保存', async () => {
     setAdminSession()
     vi.mocked(settingsApi.listChargingPoliciesApi).mockResolvedValue([
       {
@@ -57,6 +57,9 @@ describe('充电策略与仿真参数配置弹窗', () => {
         deviceId: null,
         lowBatteryThreshold: 20,
         criticalBatteryThreshold: 10,
+        chargeInterruptibleThreshold: 50,
+        idleChargeTriggerThreshold: 70,
+        idleChargeDelayMinutes: 10,
         targetChargeLevel: 90,
         allowChargeDuringTask: false,
         chargeTaskPriority: 'High',
@@ -67,6 +70,9 @@ describe('充电策略与仿真参数配置弹窗', () => {
       deviceId: null,
       lowBatteryThreshold: 20,
       criticalBatteryThreshold: 10,
+      chargeInterruptibleThreshold: 50,
+      idleChargeTriggerThreshold: 70,
+      idleChargeDelayMinutes: 10,
       targetChargeLevel: 90,
       allowChargeDuringTask: false,
       chargeTaskPriority: 'High',
@@ -80,11 +86,102 @@ describe('充电策略与仿真参数配置弹窗', () => {
     mountedWrappers.push(wrapper)
     await flushPromises()
 
+    expect(document.body.textContent).toContain('充电可打断电量')
+    expect(document.body.textContent).toContain('闲时补电电量')
+    expect(document.body.textContent).toContain('闲时补电空闲时长')
+
     const saveBtn = document.body.querySelector('[data-testid="save-charging-btn"]') as HTMLButtonElement
     expect(saveBtn).toBeTruthy()
     saveBtn.click()
     await flushPromises()
     expect(settingsApi.updateGlobalChargingPolicyApi).toHaveBeenCalledTimes(1)
+    expect(settingsApi.updateGlobalChargingPolicyApi).toHaveBeenCalledWith({
+      lowBatteryThreshold: 20,
+      criticalBatteryThreshold: 10,
+      chargeInterruptibleThreshold: 50,
+      idleChargeTriggerThreshold: 70,
+      idleChargeDelayMinutes: 10,
+      targetChargeLevel: 90,
+      allowChargeDuringTask: false,
+      chargeTaskPriority: 'High',
+    })
+  })
+
+  it('ChargingPolicyDialog 拦截非法充电阈值顺序（Low >= Interruptible / Interruptible >= IdleTrigger / IdleTrigger > Target）', async () => {
+    setAdminSession()
+    const warnSpy = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({ close: vi.fn() }) as never)
+
+    const cases = [
+      {
+        name: 'Low >= Interruptible',
+        policy: {
+          id: 1,
+          deviceId: null,
+          criticalBatteryThreshold: 10,
+          lowBatteryThreshold: 50,
+          chargeInterruptibleThreshold: 50,
+          idleChargeTriggerThreshold: 70,
+          idleChargeDelayMinutes: 10,
+          targetChargeLevel: 90,
+          allowChargeDuringTask: false,
+          chargeTaskPriority: 'High' as const,
+        },
+      },
+      {
+        name: 'Interruptible >= IdleTrigger',
+        policy: {
+          id: 1,
+          deviceId: null,
+          criticalBatteryThreshold: 10,
+          lowBatteryThreshold: 20,
+          chargeInterruptibleThreshold: 70,
+          idleChargeTriggerThreshold: 70,
+          idleChargeDelayMinutes: 10,
+          targetChargeLevel: 90,
+          allowChargeDuringTask: false,
+          chargeTaskPriority: 'High' as const,
+        },
+      },
+      {
+        name: 'IdleTrigger > Target',
+        policy: {
+          id: 1,
+          deviceId: null,
+          criticalBatteryThreshold: 10,
+          lowBatteryThreshold: 20,
+          chargeInterruptibleThreshold: 50,
+          idleChargeTriggerThreshold: 95,
+          idleChargeDelayMinutes: 10,
+          targetChargeLevel: 90,
+          allowChargeDuringTask: false,
+          chargeTaskPriority: 'High' as const,
+        },
+      },
+    ]
+
+    for (const c of cases) {
+      vi.clearAllMocks()
+      vi.mocked(settingsApi.listChargingPoliciesApi).mockResolvedValue([c.policy])
+
+      const wrapper = mount(ChargingPolicyDialog, {
+        props: { modelValue: true, shuttleIds: ['SHUTTLE-01'] },
+        global: { plugins: [ElementPlus] },
+        attachTo: document.body,
+      })
+      mountedWrappers.push(wrapper)
+      await flushPromises()
+
+      const saveBtn = document.body.querySelector('[data-testid="save-charging-btn"]') as HTMLButtonElement
+      expect(saveBtn).toBeTruthy()
+      saveBtn.click()
+      await flushPromises()
+
+      expect(warnSpy, c.name).toHaveBeenCalledTimes(1)
+      expect(settingsApi.updateGlobalChargingPolicyApi, c.name).not.toHaveBeenCalled()
+
+      wrapper.unmount()
+      document.body.innerHTML = ''
+    }
   })
 
   it('ChargingPolicyDialog 支持指定单车覆写策略保存且非管理员仅只读', async () => {
@@ -95,6 +192,9 @@ describe('充电策略与仿真参数配置弹窗', () => {
         deviceId: null,
         lowBatteryThreshold: 20,
         criticalBatteryThreshold: 10,
+        chargeInterruptibleThreshold: 50,
+        idleChargeTriggerThreshold: 70,
+        idleChargeDelayMinutes: 10,
         targetChargeLevel: 90,
         allowChargeDuringTask: false,
         chargeTaskPriority: 'High',
@@ -104,6 +204,9 @@ describe('充电策略与仿真参数配置弹窗', () => {
         deviceId: 'SHUTTLE-01',
         lowBatteryThreshold: 25,
         criticalBatteryThreshold: 15,
+        chargeInterruptibleThreshold: 55,
+        idleChargeTriggerThreshold: 75,
+        idleChargeDelayMinutes: 15,
         targetChargeLevel: 95,
         allowChargeDuringTask: true,
         chargeTaskPriority: 'Normal',
@@ -114,6 +217,9 @@ describe('充电策略与仿真参数配置弹窗', () => {
       deviceId: 'SHUTTLE-01',
       lowBatteryThreshold: 25,
       criticalBatteryThreshold: 15,
+      chargeInterruptibleThreshold: 55,
+      idleChargeTriggerThreshold: 75,
+      idleChargeDelayMinutes: 15,
       targetChargeLevel: 95,
       allowChargeDuringTask: true,
       chargeTaskPriority: 'Normal',
@@ -134,6 +240,9 @@ describe('充电策略与仿真参数配置弹窗', () => {
     expect(settingsApi.upsertDeviceChargingPolicyApi).toHaveBeenCalledWith('SHUTTLE-01', {
       lowBatteryThreshold: 25,
       criticalBatteryThreshold: 15,
+      chargeInterruptibleThreshold: 55,
+      idleChargeTriggerThreshold: 75,
+      idleChargeDelayMinutes: 15,
       targetChargeLevel: 95,
       allowChargeDuringTask: true,
       chargeTaskPriority: 'Normal',
@@ -155,7 +264,7 @@ describe('充电策略与仿真参数配置弹窗', () => {
     expect(document.body.querySelector('[data-testid="save-charging-btn"]')).toBeNull()
   })
 
-  it('SimulationSettingsDialog 加载 14 项仿真参数（含出库搬离确认开关）并支持管理员保存', async () => {
+  it('SimulationSettingsDialog 加载 15 项仿真参数（含空闲待机耗电与出库搬离确认开关）并支持管理员保存', async () => {
     setAdminSession()
     const setting = {
       id: 1,
@@ -165,9 +274,10 @@ describe('充电策略与仿真参数配置弹窗', () => {
       liftSecondsPerLayer: 4,
       batteryDrainPerCell: 0.2,
       forkBatteryDrain: 0.5,
+      standbyBatteryDrainPerMinute: 1.5,
       chargeRatePerSecond: 0.5,
       targetChargeLevel: 90,
-      statusReportIntervalSeconds: 2,
+      statusReportIntervalSeconds: 5,
       randomFailureRate: 0.01,
       failOnTaskNumber: 0,
       waitTimeoutSeconds: 60,
@@ -185,7 +295,14 @@ describe('充电策略与仿真参数配置弹窗', () => {
     mountedWrappers.push(wrapper)
     await flushPromises()
 
+    expect(document.body.textContent).toContain('空闲待机耗电 (%/min)')
     expect(document.body.textContent).toContain('输送线出库搬离确认')
+    const standbyInput = document.body.querySelector<HTMLInputElement>(
+      '[data-testid="standby-battery-drain-input"] input, input[data-testid="standby-battery-drain-input"]',
+    )
+    expect(standbyInput).toBeTruthy()
+    expect(standbyInput!.value).toBe('1.50')
+
     const pickupSwitch = document.body.querySelector(
       '[data-testid="auto-confirm-pickup-switch"]',
     ) as HTMLElement
@@ -199,7 +316,11 @@ describe('充电策略与仿真参数配置弹窗', () => {
     await flushPromises()
     expect(settingsApi.updateSimulationSettingApi).toHaveBeenCalledTimes(1)
     expect(settingsApi.updateSimulationSettingApi).toHaveBeenCalledWith(
-      expect.objectContaining({ autoConfirmOutboundPickup: true }),
+      expect.objectContaining({
+        standbyBatteryDrainPerMinute: 1.5,
+        statusReportIntervalSeconds: 5,
+        autoConfirmOutboundPickup: true,
+      }),
     )
   })
 
@@ -213,9 +334,10 @@ describe('充电策略与仿真参数配置弹窗', () => {
       liftSecondsPerLayer: 4,
       batteryDrainPerCell: 0.2,
       forkBatteryDrain: 0.5,
+      standbyBatteryDrainPerMinute: 1,
       chargeRatePerSecond: 0.5,
       targetChargeLevel: 90,
-      statusReportIntervalSeconds: 2,
+      statusReportIntervalSeconds: 5,
       randomFailureRate: 0.01,
       failOnTaskNumber: 0,
       waitTimeoutSeconds: 60,

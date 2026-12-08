@@ -107,6 +107,9 @@ export interface ChargingPolicyDto {
   deviceId: string | null
   lowBatteryThreshold: number
   criticalBatteryThreshold: number
+  chargeInterruptibleThreshold: number
+  idleChargeTriggerThreshold: number
+  idleChargeDelayMinutes: number
   targetChargeLevel: number
   allowChargeDuringTask: boolean
   chargeTaskPriority: ChargingPriority
@@ -115,6 +118,9 @@ export interface ChargingPolicyDto {
 export interface UpdateChargingPolicyRequest {
   lowBatteryThreshold: number
   criticalBatteryThreshold: number
+  chargeInterruptibleThreshold: number
+  idleChargeTriggerThreshold: number
+  idleChargeDelayMinutes: number
   targetChargeLevel: number
   allowChargeDuringTask: boolean
   chargeTaskPriority: ChargingPriority
@@ -128,6 +134,7 @@ export interface SimulationSettingDto {
   liftSecondsPerLayer: number
   batteryDrainPerCell: number
   forkBatteryDrain: number
+  standbyBatteryDrainPerMinute: number
   chargeRatePerSecond: number
   targetChargeLevel: number
   statusReportIntervalSeconds: number

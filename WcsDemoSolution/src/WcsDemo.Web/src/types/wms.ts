@@ -43,6 +43,7 @@ export interface UpdateLocationManualRequest {
   containerBarcode: string | null
   itemId: number | null
   quantity: number | null
+  batchNo?: string | null
   remark: string | null
 }
 
@@ -62,6 +63,8 @@ export interface ContainerViewDto {
   stagingBufferId: number | null
   originalLocationId: number | null
   stagedByTaskId: number | null
+  batchNo: string
+  inboundAt: string
 }
 
 export interface InventoryTransactionViewDto {

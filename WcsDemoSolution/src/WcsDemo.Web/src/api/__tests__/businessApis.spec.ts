@@ -77,6 +77,11 @@ describe('WMS 业务 API 客户端', () => {
       params: { sku: 'SKU-1', status: 'Staged' },
     })
 
+    await listContainersApi({ sku: 'SKU-1', batchNo: '20261208' })
+    expect(getSpy).toHaveBeenCalledWith('/v1/inventory/containers', {
+      params: { sku: 'SKU-1', batchNo: '20261208' },
+    })
+
     await getContainerByIdApi(9)
     expect(getSpy).toHaveBeenCalledWith('/v1/inventory/containers/9')
 
