@@ -24,13 +24,16 @@ public sealed record SimulationParameters
     /// <summary>每次叉取耗电（%）。</summary>
     public double ForkBatteryDrain { get; init; } = 0.5;
 
+    /// <summary>穿梭车待机耗电速率（%/分钟，0 表示关闭待机耗电）。</summary>
+    public double StandbyBatteryDrainPerMinute { get; init; } = 1.0;
+
     /// <summary>充电速率（%/秒）。</summary>
     public double ChargeRatePerSecond { get; init; } = 0.5;
 
     /// <summary>目标电量（%），达到后停止充电。</summary>
     public double TargetChargeLevel { get; init; } = 90;
 
-    /// <summary>充电中电量上报间隔（秒）。</summary>
+    /// <summary>设备状态周期上报间隔（秒）。</summary>
     public int StatusReportIntervalSeconds { get; init; } = 5;
 
     /// <summary>故障注入配置。</summary>

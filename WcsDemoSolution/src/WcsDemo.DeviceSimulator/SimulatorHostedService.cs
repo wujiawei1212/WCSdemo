@@ -243,6 +243,7 @@ public sealed class SimulatorHostedService : BackgroundService
             && a.LiftSecondsPerLayer == b.LiftSecondsPerLayer
             && a.BatteryDrainPerCell == b.BatteryDrainPerCell
             && a.ForkBatteryDrain == b.ForkBatteryDrain
+            && a.StandbyBatteryDrainPerMinute == b.StandbyBatteryDrainPerMinute
             && a.ChargeRatePerSecond == b.ChargeRatePerSecond
             && a.TargetChargeLevel == b.TargetChargeLevel
             && a.StatusReportIntervalSeconds == b.StatusReportIntervalSeconds

@@ -95,6 +95,8 @@ public static class LayoutValidator
             throw new InvalidDataException("LiftSecondsPerLayer 必须大于 0");
         if (parameters.BatteryDrainPerCell < 0 || parameters.ForkBatteryDrain < 0)
             throw new InvalidDataException("耗电参数不能为负");
+        if (!double.IsFinite(parameters.StandbyBatteryDrainPerMinute) || parameters.StandbyBatteryDrainPerMinute < 0)
+            throw new InvalidDataException("StandbyBatteryDrainPerMinute 必须为非负有限数值");
         if (parameters.ChargeRatePerSecond <= 0)
             throw new InvalidDataException("ChargeRatePerSecond 必须大于 0");
         if (parameters.TargetChargeLevel is < 0 or > 100)

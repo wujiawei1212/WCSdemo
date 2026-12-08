@@ -10,7 +10,7 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
     private readonly GridMap _grid;
     private readonly SimulationWorld? _world;
     private readonly double _initialBattery;
-    private TimeSpan _sinceStatusReport;
+    private bool _chargingSuppressedAtStation;
     private bool? _pendingLoadState;
     private string? _pendingHoistId;
     private bool _dirtyStatus;
@@ -205,6 +205,10 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
             InHoist = false;
             HoistId = null;
         }
+
+        // 任务结束后若已不在充电桩上或进入轿厢，解除充电抑制，以便后续返回充电桩可自动恢复充电
+        if (InHoist || !IsAtChargingStation())
+            _chargingSuppressedAtStation = false;
     }
 
     protected override void ApplyBatteryCost(double cost) =>
@@ -223,17 +227,68 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
             events.Add(new DeviceStatusChangedEvent(SnapshotCore()));
     }
 
-    private void TickCharging(TimeSpan delta, List<DeviceEvent> events)
+    /// <summary>
+    /// 主动停止当前充电（或在充电桩上抑制自动充电）：切回 Idle + NotCharging，
+    /// 直至穿梭车离开充电桩或复位前不再自动恢复充电。
+    /// </summary>
+    public bool StopCharging()
     {
-        var atStation = _grid.ChargingStations.Any(s =>
+        var changed = false;
+        ExecuteLocked(() =>
+        {
+            if (InHoist || State is DeviceState.Busy or DeviceState.Fault)
+                return;
+
+            var atStation = IsAtChargingStation();
+            if (State == DeviceState.Charging
+                || (atStation && (!_chargingSuppressedAtStation || ChargingState != ChargingState.NotCharging)))
+            {
+                _chargingSuppressedAtStation = atStation;
+                State = DeviceState.Idle;
+                ChargingState = ChargingState.NotCharging;
+                ResetStatusReportTimerCore();
+                changed = true;
+            }
+        });
+        return changed;
+    }
+
+    private bool IsAtChargingStation() =>
+        _grid.ChargingStations.Any(s =>
             s.Layer == CurrentPosition.Layer
             && s.Row == CurrentPosition.Row
             && s.Column == CurrentPosition.Column);
 
+    private void TickCharging(TimeSpan delta, List<DeviceEvent> events)
+    {
+        var atStation = IsAtChargingStation();
+
         if (!atStation)
         {
-            if (ChargingState != ChargingState.NotCharging)
+            _chargingSuppressedAtStation = false;
+            if (State == DeviceState.Charging || ChargingState != ChargingState.NotCharging)
             {
+                State = DeviceState.Idle;
+                ChargingState = ChargingState.NotCharging;
+                events.Add(new DeviceStatusChangedEvent(SnapshotCore()));
+            }
+
+            // 仅在离桩空闲且未在轿厢内时按 Tick 持续扣减待机耗电
+            if (State == DeviceState.Idle && Parameters.StandbyBatteryDrainPerMinute > 0)
+            {
+                BatteryLevel = BatteryModel.DrainStandby(
+                    BatteryLevel,
+                    Parameters.StandbyBatteryDrainPerMinute,
+                    delta);
+            }
+            return;
+        }
+
+        if (_chargingSuppressedAtStation)
+        {
+            if (State != DeviceState.Idle || ChargingState != ChargingState.NotCharging)
+            {
+                State = DeviceState.Idle;
                 ChargingState = ChargingState.NotCharging;
                 events.Add(new DeviceStatusChangedEvent(SnapshotCore()));
             }
@@ -259,19 +314,12 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
         }
 
         BatteryLevel = BatteryModel.Charge(BatteryLevel, Parameters.ChargeRatePerSecond, delta);
-        _sinceStatusReport += delta;
 
         if (BatteryLevel >= Parameters.TargetChargeLevel)
         {
             BatteryLevel = Parameters.TargetChargeLevel;
             State = DeviceState.Idle;
             ChargingState = ChargingState.FullyCharged;
-            _sinceStatusReport = TimeSpan.Zero;
-            events.Add(new DeviceStatusChangedEvent(SnapshotCore()));
-        }
-        else if (_sinceStatusReport >= TimeSpan.FromSeconds(Parameters.StatusReportIntervalSeconds))
-        {
-            _sinceStatusReport = TimeSpan.Zero;
             events.Add(new DeviceStatusChangedEvent(SnapshotCore()));
         }
     }
@@ -291,7 +339,7 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
         HoistId = null;
         _pendingLoadState = null;
         _pendingHoistId = null;
-        _sinceStatusReport = TimeSpan.Zero;
+        _chargingSuppressedAtStation = false;
         _dirtyStatus = false;
     }
 
@@ -325,6 +373,9 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
             {
                 CurrentPosition = fallbackPosition ?? FindSafeOutsideNeighbor(CurrentPosition) ?? InitialPosition;
             }
+
+            if (!IsAtChargingStation())
+                _chargingSuppressedAtStation = false;
 
             _dirtyStatus = true;
         });

@@ -118,6 +118,9 @@ public sealed class ClientSession : IAsyncDisposable
             case MessageType.SetConveyorState:
                 HandleSetConveyorState(envelope);
                 break;
+            case MessageType.StopCharging:
+                HandleStopCharging(envelope);
+                break;
             case MessageType.Heartbeat:
                 break;
             default:
@@ -239,6 +242,23 @@ public sealed class ClientSession : IAsyncDisposable
 
         Enqueue(Envelope.Create(MessageType.StatusReport, conveyor.DeviceId,
             new StatusReportPayload(conveyor.Snapshot()), envelope.CorrelationId));
+    }
+
+    private void HandleStopCharging(Envelope envelope)
+    {
+        if (!TryResolvePortDevice(envelope, out var device))
+            return;
+
+        if (device is not ShuttleSimulator shuttle)
+        {
+            _logger.LogWarning("设备 {DeviceId} 不是穿梭车，拒绝执行 StopCharging", device!.DeviceId);
+            EnqueueFailure(envelope, "UNSUPPORTED_DEVICE", $"设备 {device.DeviceId} 不是穿梭车，不支持停止充电");
+            return;
+        }
+
+        shuttle.StopCharging();
+        Enqueue(Envelope.Create(MessageType.StatusReport, shuttle.DeviceId,
+            new StatusReportPayload(shuttle.Snapshot()), envelope.CorrelationId));
     }
 
     private bool TryResolvePortDevice(Envelope envelope, out ISimulatedDevice? device)

@@ -19,6 +19,7 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
     private string? _failureCode;
     private Position? _pendingTarget;
     private double _pendingBatteryCost;
+    private TimeSpan _sinceStatusReport;
 
     protected SimulatedDeviceBase(DeviceSpec spec, SimulationParameters parameters, FaultInjector faultInjector)
     {
@@ -96,6 +97,7 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
             _pendingBatteryCost = plan.BatteryCost;
 
             State = DeviceState.Busy;
+            ResetStatusReportTimerCore();
             OnCommandStarted();
             return DeviceCommandResult.Ok;
         }
@@ -108,33 +110,52 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
             var events = new List<DeviceEvent>();
             OnTick(delta, events);
 
-            if (_activeStepId is null)
-                return events;
-
-            _remaining -= delta;
-            if (_remaining > TimeSpan.Zero)
-                return events;
-
-            var stepId = _activeStepId;
-            _activeStepId = null;
-            ApplyBatteryCost(_pendingBatteryCost);
-            // 故障任务只消耗电量，不结算目标位置，避免设备与关联设备（如轿厢内穿梭车）位置矛盾
-            if (!_willFail && _pendingTarget is not null)
-                CurrentPosition = _pendingTarget;
-            OnCommandFinished(events, !_willFail);
-
-            if (_willFail)
+            if (_activeStepId is not null)
             {
-                State = DeviceState.Fault;
-                events.Add(new TaskFailedEvent(DeviceId, stepId, _failureCode!, "模拟故障注入"));
-            }
-            else
-            {
-                State = DeviceState.Idle;
-                events.Add(new TaskCompletedEvent(DeviceId, stepId));
+                _remaining -= delta;
+                if (_remaining <= TimeSpan.Zero)
+                {
+                    var stepId = _activeStepId;
+                    _activeStepId = null;
+                    ApplyBatteryCost(_pendingBatteryCost);
+                    // 故障任务只消耗电量，不结算目标位置，避免设备与关联设备（如轿厢内穿梭车）位置矛盾
+                    if (!_willFail && _pendingTarget is not null)
+                        CurrentPosition = _pendingTarget;
+                    OnCommandFinished(events, !_willFail);
+
+                    if (_willFail)
+                    {
+                        State = DeviceState.Fault;
+                        events.Add(new TaskFailedEvent(DeviceId, stepId, _failureCode!, "模拟故障注入"));
+                    }
+                    else
+                    {
+                        State = DeviceState.Idle;
+                        events.Add(new TaskCompletedEvent(DeviceId, stepId));
+                    }
+
+                    events.Add(new DeviceStatusChangedEvent(SnapshotCore()));
+                }
             }
 
-            events.Add(new DeviceStatusChangedEvent(SnapshotCore()));
+            // 本 tick 已有本设备的事件驱动状态变更时重置周期计时器，避免同一 tick 重复上报；
+            // 否则按 StatusReportIntervalSeconds 统一触发三类设备与全部状态的周期上报。
+            if (events.Any(e => e is DeviceStatusChangedEvent
+                && string.Equals(e.DeviceId, DeviceId, StringComparison.Ordinal)))
+            {
+                ResetStatusReportTimerCore();
+            }
+            else if (Parameters.StatusReportIntervalSeconds > 0 && delta > TimeSpan.Zero)
+            {
+                _sinceStatusReport += delta;
+                var interval = TimeSpan.FromSeconds(Parameters.StatusReportIntervalSeconds);
+                if (_sinceStatusReport >= interval)
+                {
+                    ResetStatusReportTimerCore();
+                    events.Add(new DeviceStatusChangedEvent(SnapshotCore()));
+                }
+            }
+
             return events;
         }
     }
@@ -153,6 +174,7 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
                 return false;
 
             State = DeviceState.Idle;
+            ResetStatusReportTimerCore();
             return true;
         }
     }
@@ -164,6 +186,7 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
             ClearActiveCommandCore();
             State = DeviceState.Idle;
             CurrentPosition = InitialPosition;
+            ResetStatusReportTimerCore();
             OnResetToDefault();
         }
     }
@@ -185,6 +208,9 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
 
     /// <summary>默认复位时在设备锁内执行的子类附加清理逻辑，默认无操作。</summary>
     protected virtual void OnResetToDefault() { }
+
+    /// <summary>在设备锁内重置周期性状态上报计时器（调用方须已持有设备锁）。</summary>
+    protected void ResetStatusReportTimerCore() => _sinceStatusReport = TimeSpan.Zero;
 
     /// <summary>在设备锁内清空当前进行中命令状态（调用方须已持有设备锁）。</summary>
     protected void ClearActiveCommandCore()

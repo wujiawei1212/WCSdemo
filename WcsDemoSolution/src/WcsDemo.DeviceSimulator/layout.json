@@ -46,6 +46,7 @@
     "liftSecondsPerLayer": 4.0,
     "batteryDrainPerCell": 0.2,
     "forkBatteryDrain": 0.5,
+    "standbyBatteryDrainPerMinute": 1.0,
     "chargeRatePerSecond": 0.5,
     "targetChargeLevel": 90,
     "statusReportIntervalSeconds": 5,

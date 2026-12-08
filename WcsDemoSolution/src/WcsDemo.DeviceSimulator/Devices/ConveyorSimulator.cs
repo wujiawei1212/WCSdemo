@@ -87,6 +87,7 @@ public sealed class ConveyorSimulator : SimulatedDeviceBase
             ClearActiveCommandCore();
             State = state;
             _pendingLoadState = null;
+            ResetStatusReportTimerCore();
             lock (_cargoGate)
             {
                 _isLoaded = isLoaded;

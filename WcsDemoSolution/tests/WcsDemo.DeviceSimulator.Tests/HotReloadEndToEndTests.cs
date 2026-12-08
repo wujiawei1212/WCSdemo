@@ -140,7 +140,26 @@ public class HotReloadEndToEndTests : IAsyncLifetime
         }
     }
 
-    private static string LayoutJson(int version, int port, double initialBattery) => $$"""
+    [Fact]
+    public async Task StandbyBatteryDrainChanged_HotReloadsWithoutVersionBump()
+    {
+        var initialShuttle = _host!.Services.GetRequiredService<DeviceRegistry>().Find("SHUTTLE-01");
+        Assert.NotNull(initialShuttle);
+
+        // 仅修改 standbyBatteryDrainPerMinute（版本号保持 1 不变），应触发热重载
+        await RewriteLayoutAsync(LayoutJson(version: 1, port: _initialPort, initialBattery: 80, standbyBatteryDrainPerMinute: 2.5));
+
+        await WaitUntilAsync(
+            () => _logs.Contains("已热重载"),
+            ReloadTimeout,
+            "修改 standbyBatteryDrainPerMinute 后未触发热重载");
+
+        var reloadedShuttle = _host.Services.GetRequiredService<DeviceRegistry>().Find("SHUTTLE-01");
+        Assert.NotNull(reloadedShuttle);
+        Assert.NotSame(initialShuttle, reloadedShuttle);
+    }
+
+    private static string LayoutJson(int version, int port, double initialBattery, double standbyBatteryDrainPerMinute = 1.0) => $$"""
         {
           "version": {{version}},
           "warehouse": { "rows": 1, "columns": 10, "layers": 5 },
@@ -151,6 +170,7 @@ public class HotReloadEndToEndTests : IAsyncLifetime
           "simulation": {
             "travelSecondsPerCell": 0.05,
             "forkSecondsPerOperation": 0.05,
+            "standbyBatteryDrainPerMinute": {{standbyBatteryDrainPerMinute}},
             "faultInjection": { "randomFailureRate": 0 }
           }
         }

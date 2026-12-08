@@ -16,3 +16,6 @@ public sealed record ResetDevicePayload();
 
 /// <summary>手动覆写输送线状态与载货标志报文。</summary>
 public sealed record SetConveyorStatePayload(DeviceState State, bool IsLoaded);
+
+/// <summary>主动停止穿梭车充电报文。</summary>
+public sealed record StopChargingPayload();

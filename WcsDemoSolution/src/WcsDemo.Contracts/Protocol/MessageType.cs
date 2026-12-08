@@ -32,4 +32,7 @@ public enum MessageType
 
     /// <summary>手动覆写输送线状态与载货标志。</summary>
     SetConveyorState,
+
+    /// <summary>主动停止穿梭车充电。</summary>
+    StopCharging,
 }

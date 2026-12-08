@@ -313,6 +313,77 @@ public class DeviceResetAndConveyorOverrideTests
         await server.StopAsync();
     }
 
+    [Fact]
+    public async Task TcpSession_HandlesStopCharging_ForShuttleAndRejectsNonShuttle()
+    {
+        var (_, shuttle, _, conveyor) = CreateWorld(initialBattery: 50);
+
+        // 先将穿梭车移动到充电桩 (1, 2) 并进入 Charging 态
+        Assert.True(shuttle.HandleCommand("to-charger", "MoveTo", JsonSerializer.SerializeToElement(new { row = 1, column = 2 })).Accepted);
+        shuttle.Tick(TimeSpan.FromSeconds(5));
+        Assert.Equal(new Position(1, 2, 1), shuttle.CurrentPosition);
+        shuttle.Tick(TimeSpan.FromSeconds(1));
+        Assert.Equal(DeviceState.Charging, shuttle.State);
+
+        var shuttlePort = GetFreePort();
+        var conveyorPort = GetFreePort(shuttlePort);
+
+        var registry = new DeviceRegistry();
+        registry.Replace(new Dictionary<string, DeviceBinding>
+        {
+            [shuttle.DeviceId] = new(shuttle, shuttlePort),
+            [conveyor.DeviceId] = new(conveyor, conveyorPort),
+        });
+
+        await using var server = new DeviceTcpServer(
+            NullLogger<DeviceTcpServer>.Instance,
+            registry,
+            Options.Create(new SimulatorOptions { ListenAddress = "127.0.0.1" }));
+
+        await server.StartAsync([shuttlePort, conveyorPort]);
+
+        using var shuttleClient = new TcpClient();
+        await shuttleClient.ConnectAsync(IPAddress.Loopback, shuttlePort);
+        await using var shuttleStream = shuttleClient.GetStream();
+        await ReadUntilAsync(shuttleStream, MessageType.StatusReport, TimeSpan.FromSeconds(5));
+
+        // 1. 向穿梭车发送 StopCharging：立即收到 Idle + NotCharging 的 StatusReport
+        await SendAsync(shuttleStream, Envelope.Create(
+            MessageType.StopCharging, shuttle.DeviceId, new StopChargingPayload(), correlationId: "stop-charge-1"));
+
+        var stopReport = await ReadUntilAsync(
+            shuttleStream,
+            MessageType.StatusReport,
+            TimeSpan.FromSeconds(5),
+            e => e.CorrelationId == "stop-charge-1");
+        var stoppedStatus = stopReport.Payload.Deserialize<StatusReportPayload>(ProtocolJson.Options)!.Status;
+        Assert.Equal(DeviceState.Idle, stoppedStatus.State);
+        Assert.Equal(ChargingState.NotCharging, stoppedStatus.ChargingState);
+
+        // 后续 Tick 不会恢复充电
+        shuttle.Tick(TimeSpan.FromSeconds(5));
+        Assert.Equal(DeviceState.Idle, shuttle.State);
+        Assert.Equal(ChargingState.NotCharging, shuttle.ChargingState);
+
+        // 2. 向输送线发送 StopCharging：返回 TaskFailed(UNSUPPORTED_DEVICE)
+        using var conveyorClient = new TcpClient();
+        await conveyorClient.ConnectAsync(IPAddress.Loopback, conveyorPort);
+        await using var conveyorStream = conveyorClient.GetStream();
+        await ReadUntilAsync(conveyorStream, MessageType.StatusReport, TimeSpan.FromSeconds(5));
+
+        await SendAsync(conveyorStream, Envelope.Create(
+            MessageType.StopCharging, conveyor.DeviceId, new StopChargingPayload(), correlationId: "stop-charge-conv-1"));
+
+        var failed = await ReadUntilAsync(
+            conveyorStream,
+            MessageType.TaskFailed,
+            TimeSpan.FromSeconds(5),
+            e => e.CorrelationId == "stop-charge-conv-1");
+        Assert.Equal("UNSUPPORTED_DEVICE", failed.Payload.GetProperty("errorCode").GetString());
+
+        await server.StopAsync();
+    }
+
     private static int GetFreePort(int? excludePort = null)
     {
         while (true)

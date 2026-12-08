@@ -133,4 +133,28 @@ public class MessageSerializationTests
         Assert.Throws<JsonException>(() =>
             JsonSerializer.Deserialize<SetConveyorStatePayload>(intEnumJson, ProtocolJson.Options));
     }
+
+    [Fact]
+    public void StopChargingPayload_RoundTrips()
+    {
+        var envelope = Envelope.Create(
+            MessageType.StopCharging,
+            "SHUTTLE-01",
+            new StopChargingPayload(),
+            correlationId: "stop-charge-1");
+
+        var json = JsonSerializer.Serialize(envelope, ProtocolJson.Options);
+        Assert.Contains("\"messageType\":\"StopCharging\"", json);
+
+        var frame = LengthPrefixCodec.Encode(envelope);
+        Assert.True(LengthPrefixCodec.TryDecode(frame, out var decoded, out var consumed));
+        Assert.Equal(frame.Length, consumed);
+        Assert.NotNull(decoded);
+
+        var payload = decoded!.Payload.Deserialize<StopChargingPayload>(ProtocolJson.Options);
+        Assert.Equal(MessageType.StopCharging, decoded.MessageType);
+        Assert.Equal("SHUTTLE-01", decoded.DeviceId);
+        Assert.Equal("stop-charge-1", decoded.CorrelationId);
+        Assert.NotNull(payload);
+    }
 }

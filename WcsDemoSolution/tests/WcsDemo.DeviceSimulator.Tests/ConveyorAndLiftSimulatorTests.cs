@@ -22,8 +22,10 @@ public class ConveyorAndLiftSimulatorTests
         conveyor.HandleCommand("step-1", "Transfer",
             JsonSerializer.SerializeToElement(new { from = 1, to = 5 }));
 
-        // 4 段 × 1.5s = 6s
-        Assert.Empty(conveyor.Tick(TimeSpan.FromSeconds(5.9)));
+        // 4 段 × 1.5s = 6s（5.9s 超过默认 5s 周期上报间隔，应上报一次状态但任务尚未完成）
+        var midEvents = conveyor.Tick(TimeSpan.FromSeconds(5.9));
+        Assert.DoesNotContain(midEvents, e => e is TaskCompletedEvent or TaskFailedEvent);
+        Assert.Contains(midEvents, e => e is DeviceStatusChangedEvent { Status.State: DeviceState.Busy });
         Assert.Contains(conveyor.Tick(TimeSpan.FromSeconds(0.1)), e => e is TaskCompletedEvent);
     }
 
@@ -63,8 +65,10 @@ public class ConveyorAndLiftSimulatorTests
 
         lift.HandleCommand("step-1", "MoveTo", JsonSerializer.SerializeToElement(new { layer = 3 }));
 
-        // 2 层 × 4s = 8s
-        Assert.Empty(lift.Tick(TimeSpan.FromSeconds(7.9)));
+        // 2 层 × 4s = 8s（7.9s 超过默认 5s 周期上报间隔，应上报一次状态但任务尚未完成）
+        var midEvents = lift.Tick(TimeSpan.FromSeconds(7.9));
+        Assert.DoesNotContain(midEvents, e => e is TaskCompletedEvent or TaskFailedEvent);
+        Assert.Contains(midEvents, e => e is DeviceStatusChangedEvent { Status.State: DeviceState.Busy });
         Assert.Contains(lift.Tick(TimeSpan.FromSeconds(0.1)), e => e is TaskCompletedEvent);
         Assert.Equal(3, lift.CurrentPosition.Layer);
     }
@@ -107,5 +111,35 @@ public class ConveyorAndLiftSimulatorTests
 
         Assert.False(result.Accepted);
         Assert.Equal("INVALID_LAYER", result.ErrorCode);
+    }
+
+    [Fact]
+    public void IdleConveyor_EmitsPeriodicStatusReport_EveryStatusReportIntervalSeconds()
+    {
+        var conveyor = new ConveyorSimulator(
+            new DeviceSpec("CONVEYOR-01", DeviceType.Conveyor, 5201),
+            new SimulationParameters { StatusReportIntervalSeconds = 5 }, NoFaults());
+
+        Assert.Empty(conveyor.Tick(TimeSpan.FromSeconds(4.9)));
+        var first = conveyor.Tick(TimeSpan.FromSeconds(0.1));
+        Assert.Single(first.OfType<DeviceStatusChangedEvent>());
+        Assert.Empty(conveyor.Tick(TimeSpan.FromSeconds(4.9)));
+        var second = conveyor.Tick(TimeSpan.FromSeconds(0.1));
+        Assert.Single(second.OfType<DeviceStatusChangedEvent>());
+    }
+
+    [Fact]
+    public void IdleLift_EmitsPeriodicStatusReport_EveryStatusReportIntervalSeconds()
+    {
+        var lift = new LiftSimulator(
+            new DeviceSpec("LIFT-01", DeviceType.Lift, 5301),
+            new SimulationParameters { StatusReportIntervalSeconds = 5 }, NoFaults());
+
+        Assert.Empty(lift.Tick(TimeSpan.FromSeconds(4.9)));
+        var first = lift.Tick(TimeSpan.FromSeconds(0.1));
+        Assert.Single(first.OfType<DeviceStatusChangedEvent>());
+        Assert.Empty(lift.Tick(TimeSpan.FromSeconds(4.9)));
+        var second = lift.Tick(TimeSpan.FromSeconds(0.1));
+        Assert.Single(second.OfType<DeviceStatusChangedEvent>());
     }
 }

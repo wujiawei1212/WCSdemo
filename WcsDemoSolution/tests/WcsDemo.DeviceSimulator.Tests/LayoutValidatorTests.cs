@@ -80,4 +80,45 @@ public class LayoutValidatorTests
         Assert.Contains("非井道口邻格", ex.Message);
         Assert.Contains("L1-R1-C1", ex.Message);
     }
+
+    [Fact]
+    public void Validate_StandbyBatteryDrainPerMinute_AcceptsZeroAndPositive()
+    {
+        var layoutZero = new SimulatorLayout(
+            1,
+            new WarehouseSpec(1, 3, 1),
+            [new DeviceSpec("SHUTTLE-01", DeviceType.Shuttle, 5101, Row: 1, Column: 1, Layer: 1)],
+            Array.Empty<ChargingStationSpec>())
+        {
+            Simulation = new SimulationParameters { StandbyBatteryDrainPerMinute = 0 },
+        };
+
+        Assert.NotNull(LayoutValidator.Validate(layoutZero));
+
+        var layoutPositive = layoutZero with
+        {
+            Simulation = new SimulationParameters { StandbyBatteryDrainPerMinute = 2.5 },
+        };
+
+        Assert.NotNull(LayoutValidator.Validate(layoutPositive));
+    }
+
+    [Theory]
+    [InlineData(-0.1)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public void Validate_InvalidStandbyBatteryDrainPerMinute_ThrowsInvalidDataException(double invalidRate)
+    {
+        var layout = new SimulatorLayout(
+            1,
+            new WarehouseSpec(1, 3, 1),
+            [new DeviceSpec("SHUTTLE-01", DeviceType.Shuttle, 5101, Row: 1, Column: 1, Layer: 1)],
+            Array.Empty<ChargingStationSpec>())
+        {
+            Simulation = new SimulationParameters { StandbyBatteryDrainPerMinute = invalidRate },
+        };
+
+        Assert.Throws<InvalidDataException>(() => LayoutValidator.Validate(layout));
+    }
 }
