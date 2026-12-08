@@ -23,9 +23,13 @@
 
 修改任何代码前先读该文档，遵循其中的项目结构与依赖方向（Domain/Contracts 零依赖，依赖只指向内侧）。
 
-## 当前阶段（2026年12月07日）
+## 当前阶段（2026年12月08日）
 
-阶段 1–10 及阶段 10.5、10.6 修复已**全部完成并合并至 `main`**，离线全量 **805 个测试全绿**（后端 628 + 前端 177，另含 5 个真实 MySQL 8 集成测试在本地 Docker / CI 环境下通过，总计 **810 个用例全绿**，0 失败，0 跳过）。
+阶段 1–11（含阶段 10.5、10.6 修复）已**全部开发与验证完成**，全量 **869 个测试全绿**（后端 Contracts 33 + Domain 169 + Infrastructure 51〔含真实 MySQL 8 集成与回填测试〕+ Wms 116 + Wcs 129 + WebApi 40 + DeviceSimulator 151 = **689 通过**；前端 Vitest 31 文件 = **180 通过**；0 失败，0 跳过；EF Core 无未生成迁移差异）。
+阶段 11 交付（穿梭车待机耗电、三类设备统一 5s 周期上报修复、闲时补电与可打断充电三级选车、库存北京时间批次与出库 FIFO，含第 4 个 EF 迁移 `AddStandbyDrainIdleChargingAndContainerBatch`）：
+- **待机耗电与 5s 周期上报修复**：`SimulationSetting` / 模拟器 / 前端新增 `StandbyBatteryDrainPerMinute`（默认 `1.0%/min`，仅空闲非充电桩非轿厢内扣减，接入 `SimulationEquals` 热重载）；将周期性 `StatusReport` 计时器统一上提至 `SimulatedDeviceBase.Tick` 覆盖三类设备与全状态并同 tick 去重，前端 `useDeviceStore` 对故障与低电量告警改为状态跃迁触发防刷屏。
+- **闲时补电（跨层等出梯安全打断）与充电中可打断三级选车**：`ChargingPolicy` 新增 `ChargeInterruptibleThreshold`（默认 `50%`）、`IdleChargeTriggerThreshold`（默认 `70%`）、`IdleChargeDelayMinutes`（默认 `10 min`，允许 `0`）并强制严格序 `0 <= Critical <= Low < Interruptible < IdleTrigger <= Target <= 100`；`TransferTaskType` 新增 `IdleCharge`、`TransferTaskStatus` 新增 `Cancelled` 与 `TransferTask.Cancel()`；协议与模拟器新增 `MessageType.StopCharging` 控制帧；`TransferTaskOrchestrator` 落地 Tier 0（纯空闲）> Tier 1（闲时补电途中）> Tier 2（充电中 `> ChargeInterruptibleThreshold`）三级选车；`WcsEngine` 追踪 `_shuttleIdleSince` 与安全抢占状态机（已进入提升机跨层提交阶段时严格等待 `ExitHoist` 完成并同步 `_stateStore` 后再取消，且 `ProcessHoistTransferStageAsync` 兼容 `Charging` 态防跨层卡死）。
+- **库存批次与出库 FIFO 策略**：`Container` 新增 UTC `InboundAt` 与按北京时间（UTC+8 固定偏移）切日的 `BatchNo`（`yyyyMMdd`，移库/清障/恢复保持不变），迁移附带幂等 MySQL 历史容器回填 SQL；在库容器接口与前端支持 `batchNo` 筛选（兼容 `20261208` / `2026-12-08`）与展示；新增 `IOutboundAllocationStrategy` / `FifoOutboundAllocationStrategy` 按 `InboundAt` 升序实现先进先出出库分配。
 阶段 10.6 修复交付（跨层空闲充电桩选择、充满离桩防堵桩连通性评估与改道失败上限生效，零数据库迁移）：
 - **跨层空闲可达充电桩选择**：`WcsGridTopology` 新增 `GetAllChargingStations()` 与 `GetCellsOnLayer(int layer)`；`BatteryChargeScheduler` 注入 `RoutePlanner` 与 `HoistScheduler`，在同层无可用充电桩时按「同层优先 → 跨层空闲可达」自动选桩（校验同层到达空闲提升机及目标层从井道等候格可达目标桩，并过滤物理占位阻挡）。
 - **充满离桩防堵桩连通性评估**：新增 `ChargingStandbyEvaluator`，对离桩候选待命格校验「从充电桩可达」及「停驻后不阻断本层充电桩与提升机等候格连通性（硬底线 + 三级偏好）」，由 `BatteryChargeScheduler.SelectAvailableStandbyCoord` 接入。

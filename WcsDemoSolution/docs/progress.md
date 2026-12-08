@@ -20,10 +20,15 @@
 | 10 | 人工介入恢复、提升机防坠机与三类任务异步节拍、冲突改道根治与建模器 JSON 导入导出（零数据库迁移） | ✅ 完成（2026年12月02日，main `3cc521f`，离线 783 全绿 + 4 MySQL 集成测试 = 787） |
 | 10.5 | 提升机跨层独占占用（先占后走、出梯释放）、开始状态选车与路径冲突超时原子切梯（零数据库迁移） | ✅ 完成（2026年12月03日，main `6941731`，离线 791 全绿 + 4 MySQL 集成测试 = 795） |
 | 10.6 | 跨层空闲充电桩选择、充满离桩防堵桩连通性评估与改道失败上限生效（零数据库迁移） | ✅ 完成（2026年12月07日，main `eb7634e`，离线 805 全绿 + 5 MySQL 集成测试 = 810） |
+| 11 | 穿梭车待机耗电、统一 5s 周期上报修复、闲时补电与可打断充电三级选车、库存批次与出库 FIFO（第 4 个 EF 迁移） | ✅ 完成（2026年12月08日，分支 `feat/shuttle-battery-status-fifo`，全量 **869 用例全绿**〔后端 689 + 前端 180〕） |
 
-## 当前状态（2026年12月07日）
+## 当前状态（2026年12月08日）
 
-- 分支：`main`（阶段 10.6 已合并，`eb7634e`）
+- 分支：`feat/shuttle-battery-status-fifo`（阶段 11 全量实现、复审与整分支终审通过，待选择合并/PR 方式）
+- **阶段 11 已完成**（2026年12月08日，后端 `dotnet build` 0 警告 0 错误，后端 Contracts 33 + Domain 169 + Infrastructure 51〔含真实 MySQL 8 集成与回填测试〕+ Wms 116 + Wcs 129〔含真实 TCP E2E〕+ WebApi 40 + DeviceSimulator 151 = **689 通过**；EF Core `has-pending-model-changes --no-build` 通过；前端 `typecheck`/`lint`/`build` 0 错误、Vitest 31 文件 = **180 通过**；总计 **869 个用例全绿**，0 失败，0 跳过），交付要点：
+  - **待机耗电与三类设备 5s 周期上报修复**：`SimulationSetting` / `SimulationParameters` / `layout.json` / WebApi / 前端新增 `StandbyBatteryDrainPerMinute`（默认 `1.0%/min`，仅空闲非充电桩非轿厢内扣减，`SimulationEquals` 纳入热重载比较）；将周期性 `StatusReport` 计时器统一上提至 `SimulatedDeviceBase.Tick` 覆盖穿梭车/输送线/提升机全状态并与同 tick 事件推送去重；`useDeviceStore` 改为状态跃迁触发故障与低电量告警防止 5s 周期刷屏。
+  - **闲时补电（跨层等出梯）与充电中可打断三级选车**：`ChargingPolicy` 新增 `ChargeInterruptibleThreshold`（`50%`）、`IdleChargeTriggerThreshold`（`70%`）、`IdleChargeDelayMinutes`（`10 min`，允许 `0`）并强制 `0 <= Critical <= Low < Interruptible < IdleTrigger <= Target <= 100`；`TransferTaskType.IdleCharge` 与 `TransferTaskStatus.Cancelled` / `TransferTask.Cancel()` 复用既有 `varchar(32)` 列；协议与模拟器新增 `MessageType.StopCharging` 控制帧及离桩前续充抑制；`BatteryChargeScheduler` 两轮评估确保低电量与离桩优先于闲时补电（优先级 `10`）；`TransferTaskOrchestrator` 落地 Tier 0（纯空闲）> Tier 1（闲时补电途中，含单提升机 `InHoist` 延后评分）> Tier 2（充电中 `> ChargeInterruptibleThreshold`）三级选车；`WcsEngine` 维护 `_shuttleIdleSince`、安全抢占状态机（跨层已进入提升机提交阶段必须等待 `ExitHoist` 完成并待 `_stateStore` 刷新非忙离梯后再取消，避免 `TaskCompleted` 先于 `StatusReport` 抵达的并发锁竞争；立即取消延迟至 `BuildStagesForNewTask` 成功后；校验 `SendStopChargingAsync` 返回值；`ProcessHoistTransferStageAsync` 兼容 `Charging` 态防跨层接单卡死）。
+  - **库存北京时间批次与出库 FIFO 策略**：`Container` 新增 UTC `InboundAt` 与按北京时间（固定 `+08:00` 偏移）切日的 `BatchNo`（`yyyyMMdd`，移库/清障/恢复保留原值）；单次原子迁移 `20261208034111_AddStandbyDrainIdleChargingAndContainerBatch` 合并全部 6 列与 2 索引并附带幂等 MySQL 历史容器回填 SQL；`InventoryService` / `InventoryController` / `InventoryView.vue` / `LiveMonitorView.vue` 支持批次展示与筛选（兼容 `20261208` / `2026-12-08`）；新增 `IOutboundAllocationStrategy` / `FifoOutboundAllocationStrategy` 按 `InboundAt` 升序优先出库早入库库位。
 - **阶段 10.6 修复已完成**（2026年12月07日，后端 `dotnet build` 0 警告 0 错误，后端 Contracts 32 + Domain 156 + Infrastructure 50〔含 45 离线 + 5 真实 MySQL 集成测试〕+ Wms 109 + Wcs 112 + WebApi 38 + DeviceSimulator 136 = **633 通过**；前端 `npm run typecheck` 0 错误、Vitest 31 文件 = **177 通过**；总计 **805 离线全绿 / 810 全量通过**，0 失败，0 跳过，零数据库迁移），交付要点：
   - **跨层空闲可达充电桩选择**：`WcsGridTopology` 新增 `GetAllChargingStations()` 与 `GetCellsOnLayer(int layer)`；`BatteryChargeScheduler` 注入 `RoutePlanner` 与 `HoistScheduler`，在同层无可用充电桩时按「同层优先 → 跨层空闲可达」自动选桩，校验同层到达空闲提升机且目标层从井道等候格可达目标桩，并过滤物理占位阻挡。
   - **充满离桩防堵桩连通性评估**：新增独立无状态评估器 `ChargingStandbyEvaluator`，对离桩候选待命格校验「从充电桩可达」及「停驻后不阻断本层充电桩与提升机等候格/其余待命格连通（硬底线 + 三级偏好）」，由 `BatteryChargeScheduler.SelectAvailableStandbyCoord` 接入。
@@ -51,6 +56,7 @@
 - 阶段 10 计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-02-wcs-wms-phase-10-recovery-hoist-reroute-portability.md`（已完成）
 - 阶段 10.5 计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-03-hoist-exclusive-occupancy-and-dispatch-fix.md`（已完成）
 - 阶段 10.6 计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-07-charging-standby-and-reroute-limit-fix.md`（已完成）
+- 阶段 11 计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-08-shuttle-battery-status-and-inventory-fifo.md`（已完成）
 
 ## 待办 / 已延后的技术债（演进备忘）
 
@@ -184,6 +190,12 @@
 2. **空间预约零幽灵格与稳定等待计时**：`RegisterPhysicalCell` 在锁内原子清除同车残留旧 `Physical` 格且在已拥有时保留 `Direction`/`TaskId`；冲突等待前必须 `ReleaseUnusedWindow`；`RecordWaitingAsync` 变更冲突键时不重置 `ResourceWaitSince`，并采用两级避障改道（全量占用 → 物理占位）+ 原路畅通快检 + 目标格物理被占保护。
 3. **提升机防坠机与三类任务异步节拍**：模拟器与 WCS 双层禁止普通 `MoveTo`/`Fetch`/`Store` 进出或借道 `HoistAccess`，`EnterHoist`/`ExitHoist` 统一为外侧非 `HoistAccess` 邻格 1 格进出；`LiftSimulator.IsLoaded` 语义明确为独立载货 `HasCargo`（零协议破坏）；WCS 以 `InFlightSteps` 支持穿梭车驶向外侧等候格与提升机 `EmptyMove` 空箱升降并行，并在外侧格物理被占或提升机受阻超时后切换同梯外侧格/重选空闲提升机，出梯备选格同步校验到下阶段目标的同层可达性。
 4. **人工介入恢复的权限红线与跨端口异步一致性**：设备复位、输送线站台状态覆写、库位信息/状态手动编辑三大写接口统一强制 `[Authorize(Policy = AuthPolicies.OperatorOrAbove)]`（`Viewer` 返回 403）并写入 `OperationLogs` 审计与 `ManualAdjust` 流水（零 EF 迁移）；提升机复位解绑已连接穿梭车时，模拟器经 `ShuttleSimulator._dirtyStatus + OnTick` 保持一机一端口隔离，WCS 同步置该穿梭车 `HasReported = false` 且不在 `HoistAccess` 登记物理格，直至实报外侧坐标到达后再恢复派单。
+
+## 关键裁决记录（阶段 11）
+
+1. **库存批次按北京时间（UTC+8）切日**：`Container.InboundAt` 仍以 UTC `DateTime` 存储，默认 `BatchNo` 按固定 `TimeSpan.FromHours(8)` 生成 `yyyyMMdd`（与 MySQL 迁移回填 `DATE_FORMAT(DATE_ADD(InboundAt, INTERVAL 8 HOUR), '%Y%m%d')` 跨环境一致），查询筛选经 `Container.NormalizeBatchNo` 同时兼容 `20261208` 与 `2026-12-08`。
+2. **闲时补电空闲时长允许配置 `0`**：`ChargingPolicy.IdleChargeDelayMinutes` 默认 `10` 分钟，校验 `>= 0`（`0` 表示空闲后即可触发，方便演示与联调）。
+3. **无污染抢占与真实 TCP 乱序防护**：被打断的 `IdleCharge` 置为 `TransferTaskStatus.Cancelled`（`PREEMPTED_BY_TASK`）并复用 `NotifyTaskCompletedAsync` 通知，不触发故障告警与自动充电抑制；`CanCancelIdleChargeNow` 同步校验 `_stateStore`（`!InHoist && State != Busy`），根治 `TaskCompleted` 先于 `StatusReport` 抵达导致的物理格/轿厢锁竞态。
 
 ## 新会话启动清单
 
