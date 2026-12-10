@@ -366,3 +366,6 @@ MigrationBackup/
 # Docker Compose 本地敏感环境变量（仅提交模板）
 .env
 !.env.example
+
+# 设备模拟器本地调试运行态快照目录
+WcsDemoSolution/src/WcsDemo.DeviceSimulator/state/

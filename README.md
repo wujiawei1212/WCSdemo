@@ -176,6 +176,7 @@ docker compose up -d
 ```
 
 - 首次启动时，`api` 容器会在 `mysql` 健康检查通过后自动执行 EF Core 数据库迁移，并幂等初始化默认角色与管理员账号；`simulator` 随后自动从 `api` 拉取布局并开启监听。
+- `simulator` 容器默认将设备运行态（位置、电量、载货、轿厢绑定、充电与故障状态）原子持久化到命名卷 `simulator_state`（`/app/state/simulator-state.json`），执行 `docker compose restart simulator` 或 `docker compose down && docker compose up -d` 后自动恢复。
 - 浏览器访问：**`http://localhost:8080`**（可通过 `.env` 中的 `WEB_PORT` 修改端口）。
 - 健康检查地址：**`http://localhost:8080/health`**。
 - 默认管理员账号：**`admin`** / **`Admin@123`**（角色：`Admin`）。
@@ -196,7 +197,10 @@ docker compose stop simulator
 # 观察大屏设备离线后，重新拉起模拟器验证自动恢复连接与状态重建
 docker compose start simulator
 
-# 停止并清理全部容器与持久化数据卷（彻底重置为空库）
+# 重启模拟器（或执行 docker compose down && docker compose up -d 重建容器），设备运行态将从 simulator_state 卷自动恢复
+docker compose restart simulator
+
+# 停止并清理全部容器与持久化数据卷（同步清理 mysql_data 与 simulator_state 卷，将数据库与全部设备状态彻底重置为初始默认状态）
 docker compose down -v
 ```
 

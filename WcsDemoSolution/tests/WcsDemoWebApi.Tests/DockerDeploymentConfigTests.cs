@@ -75,8 +75,22 @@ public sealed class DockerDeploymentConfigTests
         Assert.Contains("Simulator__Layout__Type: \"Api\"", compose);
         Assert.Contains("Simulator__Layout__EndpointUrl: \"http://api:8080/api/v1/layouts/simulator\"", compose);
         Assert.Contains("Simulator__Layout__ApiKey:", compose);
+        Assert.Contains("Simulator__StatePersistence__Enabled: \"true\"", compose);
+        Assert.Contains("Simulator__StatePersistence__FilePath: \"/app/state/simulator-state.json\"", compose);
+        Assert.Contains("simulator_state:/app/state", compose);
+        Assert.Contains("simulator_state:", compose);
         Assert.Contains("${WEB_PORT:-8080}:80", compose);
         Assert.DoesNotContain(RuntimeSecurityValidator.DefaultPlaceholderSigningKey, compose);
+    }
+
+    [Fact]
+    public void SimulatorDockerfile_PreparesWritableStateDirectoryForNonRootUser()
+    {
+        var dockerfile = File.ReadAllText(Path.Combine(FindRepoRoot(), "WcsDemoSolution/docker/simulator.Dockerfile"));
+
+        Assert.Contains("mkdir -p /app/state && chown -R ${APP_UID}:${APP_UID} /app/state", dockerfile);
+        Assert.Contains("ENV Simulator__StatePersistence__Enabled=true", dockerfile);
+        Assert.Contains("ENV Simulator__StatePersistence__FilePath=/app/state/simulator-state.json", dockerfile);
     }
 
     [Fact]

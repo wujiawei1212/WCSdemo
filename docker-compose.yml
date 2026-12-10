@@ -61,6 +61,10 @@ services:
       Simulator__Layout__Type: "Api"
       Simulator__Layout__EndpointUrl: "http://api:8080/api/v1/layouts/simulator"
       Simulator__Layout__ApiKey: "${SIMULATOR_API_KEY:-wcsdemo-simulator-key-2026}"
+      Simulator__StatePersistence__Enabled: "true"
+      Simulator__StatePersistence__FilePath: "/app/state/simulator-state.json"
+    volumes:
+      - simulator_state:/app/state
     depends_on:
       api:
         condition: service_healthy
@@ -83,6 +87,7 @@ services:
 volumes:
   mysql_data:
   api_logs:
+  simulator_state:
 
 networks:
   wcs_net:
