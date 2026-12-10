@@ -23,9 +23,10 @@
 
 修改任何代码前先读该文档，遵循其中的项目结构与依赖方向（Domain/Contracts 零依赖，依赖只指向内侧）。
 
-## 当前阶段（2026年12月08日）
+## 当前阶段（2026年12月10日）
 
-阶段 1–11（含阶段 10.5、10.6 修复及全系统统一北京时间改造）已**全部完成并合并至 `main`**，全量 **875 个测试全绿**（后端 Contracts 33 + Domain 172 + Infrastructure 51〔含真实 MySQL 8 集成与回填测试〕+ Wms 116 + Wcs 129 + WebApi 43 + DeviceSimulator 151 = **695 通过**；前端 Vitest 31 文件 = **180 通过**；0 失败，0 跳过；EF Core 无未生成迁移差异）。
+阶段 1–11（含阶段 10.5、10.6 修复、全系统统一北京时间改造与设备模拟器 Docker 运行态持久化）已**全部完成并合并至 `main`**，全量 **891 个测试全绿**（后端 Contracts 33 + Domain 172 + Infrastructure 51〔含真实 MySQL 8 集成与回填测试〕+ Wms 116 + Wcs 129 + WebApi 44 + DeviceSimulator 166 = **711 通过**；前端 Vitest 31 文件 = **180 通过**；0 失败，0 跳过；EF Core 无未生成迁移差异）。
+- **设备模拟器 Docker 运行态持久化（2026年12月10日，零数据库迁移）**：保持 `WcsDemo.DeviceSimulator` 仅依赖 `WcsDemo.Contracts` 的架构隔离，新增 `Persistence` 命名空间（`SimulatorStateSnapshot` Schema v1、`DeviceRuntimeSnapshot`、排除仿真参数的 SHA-256 `LayoutFingerprintCalculator`、`ISimulatorStateStore` / `JsonFileSimulatorStateStore` 原子 `.tmp` 刷盘替换与坏文件降级）；三类设备实现运行态采集与 `DeviceFactory.Create` 两阶段安全恢复（Pass 1 恢复提升机/输送线并锁定布局平面坐标 → Pass 2 恢复穿梭车并重建 `SimulationWorld` 轿厢绑定，`Busy -> Idle` 规范化防重启卡死、保留 `Fault` 与 `ChargingSuppressedAtStation`、越界/冲突/井道格安全降级）；`SimulatorHostedService` 集成启动校验版本+指纹恢复、离散变化当拍即存、纯电量按 `SaveIntervalSeconds`（默认 2s）节流、仅仿真参数热重载保留内存设备状态、布局换版覆写、端口冲突回滚保态与 `StopAsync` 静默终刷（代码与 `appsettings.json` 默认关闭确保测试隔离）；`simulator.Dockerfile` 在 `USER ${APP_UID}` 前创建并赋权 `/app/state`，`docker-compose.yml` 挂载命名卷 `simulator_state:/app/state` 默认开启持久化（`docker compose restart`/`down && up` 保态，`down -v` 随 `mysql_data` 同步重置）。
 - **全系统统一中国北京时间（UTC+8）**：新增零依赖 `BeijingTime` 工具（固定 `+08:00` 偏移），全部业务实体（库存流水、容器入库时间、入/出/移库单、搬运任务/步骤/事件、操作日志、布局版本、设备状态快照、用户及自动单号/任务号）均按北京时间记录；`WcsDemoWebApi` 为 REST 与 SignalR 注册 `BeijingDateTimeJsonConverter` / `BeijingDateTimeOffsetJsonConverter` 统一输出 `+08:00` ISO-8601（JWT `exp`/`nbf` 仍按 RFC 7519 保持 UTC 签发）；前端 `formatDateTime` / `formatBeijingDateTimeChinese` / `isBeijingToday` 强制按 UTC+8 格式化，彻底消除 MySQL `datetime(6)` 读取丢时区引发的 8 小时偏差。
 阶段 11 交付（穿梭车待机耗电、三类设备统一 5s 周期上报修复、闲时补电与可打断充电三级选车、库存北京时间批次与出库 FIFO，含第 4 个 EF 迁移 `AddStandbyDrainIdleChargingAndContainerBatch`）：
 - **待机耗电与 5s 周期上报修复**：`SimulationSetting` / 模拟器 / 前端新增 `StandbyBatteryDrainPerMinute`（默认 `1.0%/min`，仅空闲非充电桩非轿厢内扣减，接入 `SimulationEquals` 热重载）；将周期性 `StatusReport` 计时器统一上提至 `SimulatedDeviceBase.Tick` 覆盖三类设备与全状态并同 tick 去重，前端 `useDeviceStore` 对故障与低电量告警改为状态跃迁触发防刷屏。
