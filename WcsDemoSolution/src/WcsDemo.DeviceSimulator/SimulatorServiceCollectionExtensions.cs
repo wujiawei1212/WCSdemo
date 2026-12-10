@@ -1,10 +1,12 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using WcsDemo.DeviceSimulator.Devices;
 using WcsDemo.DeviceSimulator.Layout;
 using WcsDemo.DeviceSimulator.Networking;
+using WcsDemo.DeviceSimulator.Persistence;
 
 namespace WcsDemo.DeviceSimulator;
 
@@ -42,6 +44,17 @@ public static class SimulatorServiceCollectionExtensions
         services.AddSingleton<DeviceRegistry>();
         services.AddSingleton<IDeviceRegistry>(sp => sp.GetRequiredService<DeviceRegistry>());
         services.AddSingleton<DeviceTcpServer>();
+        services.AddSingleton<ISimulatorStateStore>(sp =>
+        {
+            var options = sp.GetRequiredService<IOptions<SimulatorOptions>>().Value;
+            if (!options.StatePersistence.Enabled)
+                return NullSimulatorStateStore.Instance;
+
+            var env = sp.GetRequiredService<IHostEnvironment>();
+            var path = ResolveStateFilePath(options.StatePersistence.FilePath, env.ContentRootPath);
+            var logger = sp.GetRequiredService<ILogger<JsonFileSimulatorStateStore>>();
+            return new JsonFileSimulatorStateStore(path, logger);
+        });
         services.AddHostedService<SimulatorHostedService>();
 
         return services;
@@ -61,5 +74,16 @@ public static class SimulatorServiceCollectionExtensions
 
         var basePath = Path.GetFullPath(filePath, baseDirectory);
         return File.Exists(basePath) ? basePath : contentPath;
+    }
+
+    /// <summary>解析持久化状态文件路径：绝对路径原样使用，相对路径以内容根为基准。</summary>
+    public static string ResolveStateFilePath(string filePath, string contentRootPath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath))
+            throw new InvalidOperationException("已启用设备状态持久化，但未配置 StatePersistence.FilePath");
+
+        return Path.IsPathRooted(filePath)
+            ? Path.GetFullPath(filePath)
+            : Path.GetFullPath(filePath, contentRootPath);
     }
 }

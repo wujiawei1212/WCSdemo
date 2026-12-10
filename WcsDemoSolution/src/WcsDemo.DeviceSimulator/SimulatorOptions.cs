@@ -18,6 +18,9 @@ public sealed class SimulatorOptions
     public string ListenAddress { get; set; } = "127.0.0.1";
 
     public LayoutSourceOptions Layout { get; set; } = new();
+
+    /// <summary>设备运行态持久化配置（默认关闭，Docker 部署开启）。</summary>
+    public StatePersistenceOptions StatePersistence { get; set; } = new();
 }
 
 /// <summary>布局来源配置。</summary>
@@ -34,4 +37,17 @@ public sealed class LayoutSourceOptions
 
     /// <summary>访问 WebApi 模拟器接口的密钥（对应 X-Simulator-Key 请求头，可空）。</summary>
     public string? ApiKey { get; set; }
+}
+
+/// <summary>设备运行态本地文件持久化配置。</summary>
+public sealed class StatePersistenceOptions
+{
+    /// <summary>是否启用设备运行态持久化（默认 false 以保持本地/测试无副作用，Docker 默认开启）。</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>状态快照 JSON 文件路径（相对路径以内容根为基准）。</summary>
+    public string FilePath { get; set; } = "state/simulator-state.json";
+
+    /// <summary>纯电量等连续变化的定时落盘间隔（秒），最小 1 秒。</summary>
+    public int SaveIntervalSeconds { get; set; } = 2;
 }
