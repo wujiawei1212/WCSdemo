@@ -95,13 +95,24 @@ public sealed class LiftSimulator : SimulatedDeviceBase
     {
         ExecuteLocked(() =>
         {
-            var layer = snapshot.Position.Layer;
-            if (layer < 1 || layer > grid.Layers)
+            int layer;
+            if (snapshot.Position is null)
             {
                 logger?.LogWarning(
-                    "提升机 {DeviceId} 持久化层位 {Layer} 越界（有效范围 1..{MaxLayer}），已回退至初始层 {InitialLayer}",
-                    DeviceId, layer, grid.Layers, InitialPosition.Layer);
+                    "提升机 {DeviceId} 持久化坐标缺失，已回退至初始层 {InitialLayer}",
+                    DeviceId, InitialPosition.Layer);
                 layer = InitialPosition.Layer;
+            }
+            else
+            {
+                layer = snapshot.Position.Layer;
+                if (layer < 1 || layer > grid.Layers)
+                {
+                    logger?.LogWarning(
+                        "提升机 {DeviceId} 持久化层位 {Layer} 越界（有效范围 1..{MaxLayer}），已回退至初始层 {InitialLayer}",
+                        DeviceId, layer, grid.Layers, InitialPosition.Layer);
+                    layer = InitialPosition.Layer;
+                }
             }
 
             var state = snapshot.State == DeviceState.Fault ? DeviceState.Fault : DeviceState.Idle;

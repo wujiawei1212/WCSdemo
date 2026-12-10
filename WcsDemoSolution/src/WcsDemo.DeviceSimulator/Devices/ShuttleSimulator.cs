@@ -438,13 +438,13 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
                     logger?.LogWarning(
                         "穿梭车 {DeviceId} 持久化轿厢绑定 {HoistId} 无效或冲突，已安全降级为厢外状态",
                         DeviceId, snapshot.HoistId);
-                    position = ResolveSafeOutsidePosition(snapshot.Position);
+                    position = ResolveSafeOutsidePosition(snapshot.Position, logger);
                 }
             }
             else
             {
-                position = ResolveSafeOutsidePosition(snapshot.Position);
-                if (position != snapshot.Position)
+                position = ResolveSafeOutsidePosition(snapshot.Position, logger);
+                if (snapshot.Position is not null && position != snapshot.Position)
                 {
                     logger?.LogWarning(
                         "穿梭车 {DeviceId} 持久化坐标 {RawPosition} 越界或位于井道格，已安全回退至 {SafePosition}",
@@ -494,8 +494,16 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
         });
     }
 
-    private Position ResolveSafeOutsidePosition(Position candidate)
+    private Position ResolveSafeOutsidePosition(Position? candidate, ILogger? logger)
     {
+        if (candidate is null)
+        {
+            logger?.LogWarning(
+                "穿梭车 {DeviceId} 持久化坐标缺失，已安全回退至初始位置 {InitialPosition}",
+                DeviceId, InitialPosition);
+            return InitialPosition;
+        }
+
         if (!_grid.Contains(candidate.Layer, candidate.Row, candidate.Column))
             return InitialPosition;
 

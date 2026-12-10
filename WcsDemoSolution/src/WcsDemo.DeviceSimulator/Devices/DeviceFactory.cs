@@ -46,7 +46,15 @@ public static class DeviceFactory
     {
         var snapshotById = new Dictionary<string, DeviceRuntimeSnapshot>(StringComparer.Ordinal);
         foreach (var item in restoredDevices)
+        {
+            if (item is null || string.IsNullOrWhiteSpace(item.DeviceId))
+            {
+                logger?.LogWarning("忽略缺少设备编号或为空的持久化设备快照条目");
+                continue;
+            }
+
             snapshotById[item.DeviceId] = item;
+        }
 
         // Pass 1：先恢复提升机与输送线，确保穿梭车恢复轿厢绑定时提升机层位与载货状态已就绪
         foreach (var binding in bindings.Values)

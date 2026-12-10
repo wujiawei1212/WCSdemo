@@ -118,7 +118,7 @@ public sealed class DeviceStateRestorationTests
             new DeviceRuntimeSnapshot(
                 DeviceId: "SHUTTLE-02",
                 DeviceType: DeviceType.Shuttle,
-                State: DeviceState.Charging, // 非充电桩格不允许保持 Charging
+                State: DeviceState.Charging, // 退回邻格 (1,3,1) 恰为充电桩且电量钳位至 100，将收敛为 Idle + FullyCharged
                 Position: new Position(1, 4, 1), // 非轿厢却落在 HoistAccess -> 应退至非井道邻格 (1,3,1)
                 BatteryLevel: 150.0, // 超界电量 -> 钳位 100
                 ChargingState: ChargingState.Charging,
@@ -145,6 +145,89 @@ public sealed class DeviceStateRestorationTests
         Assert.False(layout.GridMap!.IsHoistAccess(
             shuttle2.CurrentPosition.Layer, shuttle2.CurrentPosition.Row, shuttle2.CurrentPosition.Column));
         Assert.Equal(DeviceState.Idle, shuttle2.State);
+        Assert.Equal(ChargingState.FullyCharged, shuttle2.ChargingState);
+    }
+
+    [Fact]
+    public void CreateWithRestoredDevices_OffChargingStationDowngradesChargingAndClearsSuppression()
+    {
+        var layout = CreateMultiLayerLayout();
+        var faultInjector = new FaultInjector();
+
+        IReadOnlyList<DeviceRuntimeSnapshot> snapshots =
+        [
+            new DeviceRuntimeSnapshot(
+                DeviceId: "SHUTTLE-01",
+                DeviceType: DeviceType.Shuttle,
+                State: DeviceState.Charging,
+                Position: new Position(1, 2, 1), // 位于 Aisle（非充电桩格）
+                BatteryLevel: 50.0,
+                ChargingState: ChargingState.Charging,
+                ChargingSuppressedAtStation: true),
+        ];
+
+        var bindings = DeviceFactory.Create(layout, faultInjector, snapshots);
+        var shuttle = Assert.IsType<ShuttleSimulator>(bindings["SHUTTLE-01"].Device);
+
+        Assert.Equal(new Position(1, 2, 1), shuttle.CurrentPosition);
+        Assert.Equal(50.0, shuttle.BatteryLevel);
+        Assert.Equal(DeviceState.Idle, shuttle.State);
+        Assert.Equal(ChargingState.NotCharging, shuttle.ChargingState);
+        Assert.False(shuttle.CaptureRuntimeState().ChargingSuppressedAtStation);
+    }
+
+    [Fact]
+    public void CreateWithRestoredDevices_IgnoresNullOrEmptyIdEntriesAndFallsBackWhenPositionIsNull()
+    {
+        var layout = CreateMultiLayerLayout();
+        var faultInjector = new FaultInjector();
+
+        IReadOnlyList<DeviceRuntimeSnapshot> snapshots =
+        [
+            null!,
+            new DeviceRuntimeSnapshot(
+                DeviceId: string.Empty,
+                DeviceType: DeviceType.Shuttle,
+                State: DeviceState.Idle,
+                Position: new Position(1, 3, 1)),
+            new DeviceRuntimeSnapshot(
+                DeviceId: "   ",
+                DeviceType: DeviceType.Lift,
+                State: DeviceState.Idle,
+                Position: new Position(1, 4, 2)),
+            new DeviceRuntimeSnapshot(
+                DeviceId: "LIFT-01",
+                DeviceType: DeviceType.Lift,
+                State: DeviceState.Idle,
+                Position: null!,
+                HasCargo: true),
+            new DeviceRuntimeSnapshot(
+                DeviceId: "SHUTTLE-01",
+                DeviceType: DeviceType.Shuttle,
+                State: DeviceState.Idle,
+                Position: null!,
+                BatteryLevel: 65.0),
+            new DeviceRuntimeSnapshot(
+                DeviceId: "CONVEYOR-01",
+                DeviceType: DeviceType.Conveyor,
+                State: DeviceState.Fault,
+                Position: null!,
+                IsLoaded: true),
+        ];
+
+        var bindings = DeviceFactory.Create(layout, faultInjector, snapshots);
+
+        var lift = Assert.IsType<LiftSimulator>(bindings["LIFT-01"].Device);
+        var shuttle1 = Assert.IsType<ShuttleSimulator>(bindings["SHUTTLE-01"].Device);
+        var conveyor = Assert.IsType<ConveyorSimulator>(bindings["CONVEYOR-01"].Device);
+
+        Assert.Equal(new Position(1, 4, 1), lift.CurrentPosition);
+        Assert.True(lift.HasCargo);
+        Assert.Equal(new Position(1, 2, 1), shuttle1.CurrentPosition);
+        Assert.Equal(65.0, shuttle1.BatteryLevel);
+        Assert.Equal(new Position(1, 1, 1), conveyor.CurrentPosition);
+        Assert.True(conveyor.IsLoaded);
+        Assert.Equal(DeviceState.Fault, conveyor.State);
     }
 
     [Fact]
