@@ -1,6 +1,8 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using WcsDemo.Contracts.Devices;
 using WcsDemo.DeviceSimulator.Layout;
+using WcsDemo.DeviceSimulator.Persistence;
 
 namespace WcsDemo.DeviceSimulator.Devices;
 
@@ -134,4 +136,22 @@ public sealed class ConveyorSimulator : SimulatedDeviceBase
 
     protected override DeviceStatus SnapshotCore() =>
         new(DeviceId, DeviceType, State, CurrentPosition, IsLoaded: IsLoaded);
+
+    internal void RestoreRuntimeState(DeviceRuntimeSnapshot snapshot, ILogger? logger = null)
+    {
+        ExecuteLocked(() =>
+        {
+            var state = snapshot.State == DeviceState.Fault ? DeviceState.Fault : DeviceState.Idle;
+            RestoreBaseStateCore(state, InitialPosition);
+            _pendingLoadState = null;
+            lock (_cargoGate)
+            {
+                _isLoaded = snapshot.IsLoaded;
+                _dirtyStatus = false;
+            }
+        });
+    }
+
+    protected override DeviceRuntimeSnapshot CaptureRuntimeStateCore() =>
+        new(DeviceId, DeviceType, NormalizePersistedState(State), CurrentPosition, IsLoaded: IsLoaded);
 }

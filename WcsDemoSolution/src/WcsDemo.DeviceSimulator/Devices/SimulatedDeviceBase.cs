@@ -1,6 +1,7 @@
 using System.Text.Json;
 using WcsDemo.Contracts.Devices;
 using WcsDemo.DeviceSimulator.Layout;
+using WcsDemo.DeviceSimulator.Persistence;
 
 namespace WcsDemo.DeviceSimulator.Devices;
 
@@ -166,6 +167,12 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
             return SnapshotCore();
     }
 
+    public DeviceRuntimeSnapshot CaptureRuntimeState()
+    {
+        lock (_gate)
+            return CaptureRuntimeStateCore();
+    }
+
     public bool ClearFault()
     {
         lock (_gate)
@@ -238,6 +245,22 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
             CurrentPosition = position;
     }
 
+    /// <summary>将暂态 Busy 规范化为 Idle，避免进程重启后因无活动步骤而永久卡死。</summary>
+    protected static DeviceState NormalizePersistedState(DeviceState state) =>
+        state == DeviceState.Busy ? DeviceState.Idle : state;
+
+    /// <summary>在设备锁内恢复基类状态与坐标（调用方须已持有设备锁）。</summary>
+    protected void RestoreBaseStateCore(DeviceState state, Position position)
+    {
+        ClearActiveCommandCore();
+        State = NormalizePersistedState(state);
+        CurrentPosition = position;
+        ResetStatusReportTimerCore();
+    }
+
     protected virtual DeviceStatus SnapshotCore() =>
         new(DeviceId, DeviceType, State, CurrentPosition);
+
+    protected virtual DeviceRuntimeSnapshot CaptureRuntimeStateCore() =>
+        new(DeviceId, DeviceType, NormalizePersistedState(State), CurrentPosition);
 }

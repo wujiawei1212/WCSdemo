@@ -1,5 +1,6 @@
 using System.Text.Json;
 using WcsDemo.Contracts.Devices;
+using WcsDemo.DeviceSimulator.Persistence;
 
 namespace WcsDemo.DeviceSimulator.Devices;
 
@@ -25,4 +26,7 @@ public interface ISimulatedDevice
     void ResetToDefault();
 
     DeviceStatus Snapshot();
+
+    /// <summary>采集用于本地持久化的设备运行态快照（Busy 统一规范化为 Idle）。</summary>
+    DeviceRuntimeSnapshot CaptureRuntimeState();
 }

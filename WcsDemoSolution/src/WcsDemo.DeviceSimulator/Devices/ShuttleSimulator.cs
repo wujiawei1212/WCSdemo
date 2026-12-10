@@ -1,6 +1,8 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using WcsDemo.Contracts.Devices;
 using WcsDemo.DeviceSimulator.Layout;
+using WcsDemo.DeviceSimulator.Persistence;
 
 namespace WcsDemo.DeviceSimulator.Devices;
 
@@ -402,6 +404,119 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
     protected override DeviceStatus SnapshotCore() =>
         new(DeviceId, DeviceType, State, CurrentPosition, BatteryLevel, ChargingState,
             IsLoaded, InHoist, HoistId);
+
+    internal void RestoreRuntimeState(DeviceRuntimeSnapshot snapshot, ILogger? logger = null)
+    {
+        ExecuteLocked(() =>
+        {
+            var rawState = NormalizePersistedState(snapshot.State);
+            var battery = snapshot.BatteryLevel is double level && double.IsFinite(level)
+                ? Math.Clamp(level, 0, 100)
+                : _initialBattery;
+
+            Position position;
+            var inHoist = false;
+            string? hoistId = null;
+
+            if (snapshot.InHoist)
+            {
+                var lift = !string.IsNullOrWhiteSpace(snapshot.HoistId)
+                    ? _world?.FindLift(snapshot.HoistId)
+                    : null;
+
+                if (lift is not null
+                    && !lift.HasCargo
+                    && _world!.FindLoadedShuttle(lift.DeviceId) is null)
+                {
+                    position = lift.CurrentPosition;
+                    inHoist = true;
+                    hoistId = lift.DeviceId;
+                    _world.Bind(hoistId, this);
+                }
+                else
+                {
+                    logger?.LogWarning(
+                        "穿梭车 {DeviceId} 持久化轿厢绑定 {HoistId} 无效或冲突，已安全降级为厢外状态",
+                        DeviceId, snapshot.HoistId);
+                    position = ResolveSafeOutsidePosition(snapshot.Position);
+                }
+            }
+            else
+            {
+                position = ResolveSafeOutsidePosition(snapshot.Position);
+                if (position != snapshot.Position)
+                {
+                    logger?.LogWarning(
+                        "穿梭车 {DeviceId} 持久化坐标 {RawPosition} 越界或位于井道格，已安全回退至 {SafePosition}",
+                        DeviceId, snapshot.Position, position);
+                }
+            }
+
+            var targetState = rawState == DeviceState.Fault ? DeviceState.Fault : DeviceState.Idle;
+            RestoreBaseStateCore(targetState, position);
+            BatteryLevel = battery;
+            IsLoaded = snapshot.IsLoaded;
+            InHoist = inHoist;
+            HoistId = hoistId;
+            _pendingLoadState = null;
+            _pendingHoistId = null;
+            _dirtyStatus = false;
+
+            if (InHoist || State == DeviceState.Fault || !IsAtChargingStation())
+            {
+                ChargingState = ChargingState.NotCharging;
+                _chargingSuppressedAtStation = false;
+            }
+            else if (snapshot.ChargingSuppressedAtStation)
+            {
+                State = DeviceState.Idle;
+                ChargingState = ChargingState.NotCharging;
+                _chargingSuppressedAtStation = true;
+            }
+            else if (BatteryLevel >= Parameters.TargetChargeLevel)
+            {
+                State = DeviceState.Idle;
+                ChargingState = ChargingState.FullyCharged;
+                _chargingSuppressedAtStation = false;
+            }
+            else if (rawState == DeviceState.Charging || snapshot.ChargingState == ChargingState.Charging)
+            {
+                State = DeviceState.Charging;
+                ChargingState = ChargingState.Charging;
+                _chargingSuppressedAtStation = false;
+            }
+            else
+            {
+                State = DeviceState.Idle;
+                ChargingState = ChargingState.NotCharging;
+                _chargingSuppressedAtStation = false;
+            }
+        });
+    }
+
+    private Position ResolveSafeOutsidePosition(Position candidate)
+    {
+        if (!_grid.Contains(candidate.Layer, candidate.Row, candidate.Column))
+            return InitialPosition;
+
+        if (_grid.IsHoistAccess(candidate.Layer, candidate.Row, candidate.Column))
+            return FindSafeOutsideNeighbor(candidate) ?? InitialPosition;
+
+        return candidate;
+    }
+
+    protected override DeviceRuntimeSnapshot CaptureRuntimeStateCore() =>
+        new(
+            DeviceId,
+            DeviceType,
+            NormalizePersistedState(State),
+            CurrentPosition,
+            BatteryLevel,
+            ChargingState,
+            IsLoaded,
+            InHoist,
+            HoistId,
+            _chargingSuppressedAtStation);
 
     private static bool IsCommand(string command, string expected) =>
         string.Equals(command, expected, StringComparison.OrdinalIgnoreCase);

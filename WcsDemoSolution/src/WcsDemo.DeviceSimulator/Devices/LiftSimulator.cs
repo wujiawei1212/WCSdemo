@@ -1,6 +1,8 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using WcsDemo.Contracts.Devices;
 using WcsDemo.DeviceSimulator.Layout;
+using WcsDemo.DeviceSimulator.Persistence;
 
 namespace WcsDemo.DeviceSimulator.Devices;
 
@@ -88,4 +90,27 @@ public sealed class LiftSimulator : SimulatedDeviceBase
     protected override DeviceStatus SnapshotCore() =>
         new(DeviceId, DeviceType, State, CurrentPosition, null, ChargingState.NotCharging,
             IsLoaded: HasCargo);
+
+    internal void RestoreRuntimeState(DeviceRuntimeSnapshot snapshot, GridMap grid, ILogger? logger = null)
+    {
+        ExecuteLocked(() =>
+        {
+            var layer = snapshot.Position.Layer;
+            if (layer < 1 || layer > grid.Layers)
+            {
+                logger?.LogWarning(
+                    "提升机 {DeviceId} 持久化层位 {Layer} 越界（有效范围 1..{MaxLayer}），已回退至初始层 {InitialLayer}",
+                    DeviceId, layer, grid.Layers, InitialPosition.Layer);
+                layer = InitialPosition.Layer;
+            }
+
+            var state = snapshot.State == DeviceState.Fault ? DeviceState.Fault : DeviceState.Idle;
+            RestoreBaseStateCore(state, new Position(InitialPosition.Row, InitialPosition.Column, layer));
+            lock (_gate)
+                _hasCargo = snapshot.HasCargo;
+        });
+    }
+
+    protected override DeviceRuntimeSnapshot CaptureRuntimeStateCore() =>
+        new(DeviceId, DeviceType, NormalizePersistedState(State), CurrentPosition, HasCargo: HasCargo);
 }
