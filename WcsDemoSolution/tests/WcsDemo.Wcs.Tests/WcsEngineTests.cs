@@ -5703,4 +5703,316 @@ public sealed class WcsEngineTests
 
         await engine.StopAsync(CancellationToken.None);
     }
+
+    [Fact]
+    public async Task InboundTask_StaysQueuedWhileLoadedShuttleIsOnSourceConveyor_StartsAfterShuttleLeaves()
+    {
+        var dbName = $"wcs-loaded-shuttle-conv-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedLayoutAsync(sp, twoShuttles: true);
+
+        long inboundTaskId;
+        using (var scope = sp.CreateScope())
+        {
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var inbound = scope.ServiceProvider.GetRequiredService<IInboundService>();
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var item = await items.CreateAsync("SKU-LC-1", "防撞测试物料", "1x1");
+            var order = await inbound.CreateAsync("IN-LC-1", [new OrderLineInput(item.Id, 5)]);
+            await inbound.ReceiveAsync(order.OrderNo);
+            inboundTaskId = (await tasks.ListAllAsync(type: TransferTaskType.Inbound)).Single().Id;
+        }
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        // SHUTTLE-01 载货停在源输送线格 (3,1,1)，SHUTTLE-02 空载空闲可接单，CONVEYOR-01 空闲无货
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1), IsLoaded: false));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(3, 1, 1), 85, IsLoaded: true));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(1, 2, 1), 85, IsLoaded: false));
+        fake.PostWakeup("blocked-by-loaded-shuttle");
+        await Task.Delay(120);
+
+        // 入库任务必须保持 Queued，且不得向 CONVEYOR-01 下发 Transfer
+        Assert.Empty(fake.SentTasks);
+        using (var checkScope = sp.CreateScope())
+        {
+            var task = await checkScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>().GetByIdAsync(inboundTaskId);
+            Assert.Equal(TransferTaskStatus.Queued, task!.Status);
+        }
+
+        // 即使载货穿梭车进入 Fault 或 Offline，仍物理停留在 (3,1,1)，同样不得启动入库
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Fault, new Position(3, 1, 1), 85, IsLoaded: true));
+        fake.PostWakeup("blocked-by-faulted-loaded-shuttle");
+        await Task.Delay(80);
+        Assert.Empty(fake.SentTasks);
+
+        fake.PushDisconnected("SHUTTLE-01", "TEST_OFFLINE");
+        fake.PostWakeup("blocked-by-offline-loaded-shuttle");
+        await Task.Delay(80);
+        Assert.Empty(fake.SentTasks);
+
+        // 载货穿梭车恢复并驶离输送线格至 (2,1,1) 后，入库任务应自动启动并下发 CONVEYOR-01 Transfer
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 84, IsLoaded: true));
+        fake.PostWakeup("loaded-shuttle-left");
+
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && fake.SentTasks.Count == 0)
+            await Task.Delay(20);
+
+        var firstCmd = Assert.Single(fake.SentTasks);
+        Assert.Equal("CONVEYOR-01", firstCmd.DeviceId);
+        Assert.Equal(DeviceCommands.Transfer, firstCmd.Command);
+
+        await engine.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task InboundTask_StartsNormallyWhenEmptyShuttleIsOnSourceConveyor()
+    {
+        var dbName = $"wcs-empty-shuttle-conv-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedLayoutAsync(sp, twoShuttles: false);
+
+        using (var scope = sp.CreateScope())
+        {
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var inbound = scope.ServiceProvider.GetRequiredService<IInboundService>();
+            var item = await items.CreateAsync("SKU-EC-1", "空车放行物料", "1x1");
+            var order = await inbound.CreateAsync("IN-EC-1", [new OrderLineInput(item.Id, 5)]);
+            await inbound.ReceiveAsync(order.OrderNo);
+        }
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        // 空载穿梭车停在源输送线格 (3,1,1)，不应阻塞入库启动
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1), IsLoaded: false));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(3, 1, 1), 85, IsLoaded: false));
+        fake.PostWakeup("empty-shuttle-ok");
+
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && fake.SentTasks.Count == 0)
+            await Task.Delay(20);
+
+        Assert.Contains(fake.SentTasks, s => s.DeviceId == "CONVEYOR-01" && s.Command == DeviceCommands.Transfer);
+        await engine.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task SecondInboundTask_WaitsUntilFirstLoadedShuttleLeavesConveyorCellAfterFetch()
+    {
+        var dbName = $"wcs-two-inbound-leave-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedLayoutAsync(sp, twoShuttles: true);
+
+        using (var scope = sp.CreateScope())
+        {
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var inbound = scope.ServiceProvider.GetRequiredService<IInboundService>();
+            var item1 = await items.CreateAsync("SKU-TL-1", "物料1", "1x1");
+            var item2 = await items.CreateAsync("SKU-TL-2", "物料2", "1x1");
+            var order = await inbound.CreateAsync("IN-TL-2", [new OrderLineInput(item1.Id, 5), new OrderLineInput(item2.Id, 5)]);
+            await inbound.ReceiveAsync(order.OrderNo);
+        }
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(1, 2, 1), 85));
+        fake.PostWakeup("start");
+
+        // 1. 驱动首单完成 Conveyor.Transfer -> Shuttle MoveTo(3,1,1) -> Fetch，但不执行首车离开 (3,1,1) 的 MoveTo
+        var handled = 0;
+        var fetchDone = false;
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && !fetchDone)
+        {
+            while (handled < fake.SentTasks.Count)
+            {
+                var (devId, corr, cmd, args) = fake.SentTasks[handled++];
+                fake.PushAccepted(devId, corr);
+                if (devId == "CONVEYOR-01")
+                {
+                    fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1), IsLoaded: true));
+                    fake.PushCompleted(devId, corr);
+                    continue;
+                }
+
+                var json = System.Text.Json.JsonSerializer.SerializeToElement(args);
+                var row = json.TryGetProperty("row", out var r) ? r.GetInt32() : 3;
+                var col = json.TryGetProperty("column", out var c) ? c.GetInt32() : 1;
+                if (cmd == DeviceCommands.Fetch)
+                {
+                    fetchDone = true;
+                    fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1), IsLoaded: false));
+                    fake.PushStatus(new DeviceStatus(devId, DeviceType.Shuttle, DeviceState.Idle, new Position(3, 1, 1), 84, IsLoaded: true));
+                    fake.PushCompleted(devId, corr);
+                    break;
+                }
+
+                fake.PushStatus(new DeviceStatus(devId, DeviceType.Shuttle, DeviceState.Idle, new Position(row, col, 1), 84, IsLoaded: false));
+                fake.PushCompleted(devId, corr);
+            }
+            await Task.Delay(20);
+        }
+
+        Assert.True(fetchDone);
+        // 等待首车收到离开 (3,1,1) 的第一步 MoveTo，但尚未完成（首车仍在 (3,1,1) 载货）
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && handled >= fake.SentTasks.Count)
+            await Task.Delay(20);
+
+        await Task.Delay(120);
+        // 首车仍载货停在 (3,1,1) 期间，CONVEYOR-01 绝不可下发第二条入库输送
+        Assert.Equal(1, fake.SentTasks.Count(s => s.DeviceId == "CONVEYOR-01" && s.Command == DeviceCommands.Transfer));
+
+        // 2. 完成首车离开 (3,1,1) 的第一步 MoveTo，上报新坐标离开输送线格
+        var leaveStep = fake.SentTasks[handled++];
+        Assert.Equal(DeviceCommands.MoveTo, leaveStep.Command);
+        var leaveJson = System.Text.Json.JsonSerializer.SerializeToElement(leaveStep.Args);
+        var nextRow = leaveJson.GetProperty("row").GetInt32();
+        var nextCol = leaveJson.GetProperty("column").GetInt32();
+        Assert.NotEqual((3, 1), (nextRow, nextCol));
+        fake.PushAccepted(leaveStep.DeviceId, leaveStep.CorrelationId);
+        fake.PushStatus(new DeviceStatus(leaveStep.DeviceId, DeviceType.Shuttle, DeviceState.Idle, new Position(nextRow, nextCol, 1), 83, IsLoaded: true));
+        fake.PushCompleted(leaveStep.DeviceId, leaveStep.CorrelationId);
+
+        // 3. 首车载货离开后，第二笔入库立即启动并下发第二条 CONVEYOR-01 Transfer
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && fake.SentTasks.Count(s => s.DeviceId == "CONVEYOR-01" && s.Command == DeviceCommands.Transfer) < 2)
+            await Task.Delay(20);
+
+        Assert.Equal(2, fake.SentTasks.Count(s => s.DeviceId == "CONVEYOR-01" && s.Command == DeviceCommands.Transfer));
+        await engine.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task ExecutingInboundStage_WaitsWithoutAcquiringConveyorPortLockWhenLoadedShuttleIsOnConveyor()
+    {
+        var dbName = $"wcs-exec-inbound-wait-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedLayoutAsync(sp, twoShuttles: true);
+
+        long taskId;
+        string taskNo;
+        using (var scope = sp.CreateScope())
+        {
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var inbound = scope.ServiceProvider.GetRequiredService<IInboundService>();
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var uow = scope.ServiceProvider.GetRequiredService<WcsDemo.Domain.Common.IUnitOfWork>();
+            var item = await items.CreateAsync("SKU-EW-1", "执行态等待物料", "1x1");
+            var order = await inbound.CreateAsync("IN-EW-1", [new OrderLineInput(item.Id, 5)]);
+            await inbound.ReceiveAsync(order.OrderNo);
+            var task = (await tasks.ListAllAsync(type: TransferTaskType.Inbound)).Single();
+            task.Start();
+            await uow.SaveChangesAsync();
+            taskId = task.Id;
+            taskNo = task.TaskNo;
+        }
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        var reservations = sp.GetRequiredService<WcsDemo.Wcs.Routing.SpaceReservationManager>();
+        await engine.StartAsync(CancellationToken.None);
+
+        // 先让引擎初始化拓扑并上报设备状态，SHUTTLE-01 载货停在输送线格 (3,1,1)
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1), IsLoaded: false));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(3, 1, 1), 85, IsLoaded: true));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(1, 2, 1), 85, IsLoaded: false));
+        fake.PostWakeup("init-executing-inbound");
+        await Task.Delay(150);
+
+        // 执行态恢复的入库任务首阶段为 ConveyorTransferStage(IsInbound=true)：
+        // 必须等待载货车离开，不得下发 Transfer，且不得提前占用 ConveyorPort 锁（防止死锁）
+        Assert.Empty(fake.SentTasks);
+        Assert.False(reservations.IsConveyorPortOccupied("CONVEYOR-01"));
+        Assert.Contains(notifier.WaitingEvents, w => w.TaskId == taskId && w.TaskNo == taskNo);
+
+        // 载货车驶离 (3,1,1) 后，入库阶段立即自动推进并下发 Transfer
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 84, IsLoaded: true));
+        fake.PostWakeup("unblock-executing-inbound");
+
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && fake.SentTasks.Count == 0)
+            await Task.Delay(20);
+
+        Assert.Contains(fake.SentTasks, s => s.DeviceId == "CONVEYOR-01" && s.Command == DeviceCommands.Transfer);
+        await engine.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task InboundTask_StaysQueuedWhenLoadedShuttleHoldsConveyorCellWindowReservation()
+    {
+        var dbName = $"wcs-window-loaded-conv-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedLayoutAsync(sp, twoShuttles: true);
+
+        using (var scope = sp.CreateScope())
+        {
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var inbound = scope.ServiceProvider.GetRequiredService<IInboundService>();
+            var item = await items.CreateAsync("SKU-WL-1", "窗口防撞物料", "1x1");
+            var order = await inbound.CreateAsync("IN-WL-1", [new OrderLineInput(item.Id, 5)]);
+            await inbound.ReceiveAsync(order.OrderNo);
+        }
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        var reservations = sp.GetRequiredService<WcsDemo.Wcs.Routing.SpaceReservationManager>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+        Assert.True(engine.GetHealthSnapshot().IsInitialized);
+
+        // SHUTTLE-01 载货位于相邻格 (2,1,1)，但已持有进入输送线格 (3,1,1) 的前瞻窗口预约
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1), IsLoaded: false));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-02", DeviceType.Lift, DeviceState.Idle, new Position(1, 4, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85, IsLoaded: true));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(1, 2, 1), 85, IsLoaded: false));
+        Assert.True(reservations.TryAcquireMoveWindow(
+            "SHUTTLE-01", 999, [new WcsDemo.Wcs.Topology.GridCoord(1, 2, 1), new WcsDemo.Wcs.Topology.GridCoord(1, 3, 1)], windowAhead: 2, out _));
+
+        fake.PostWakeup("blocked-by-loaded-window");
+        await Task.Delay(120);
+        Assert.Empty(fake.SentTasks);
+
+        // 释放窗口预约后，入库任务立即启动
+        reservations.ReleaseUnusedWindow("SHUTTLE-01", new WcsDemo.Wcs.Topology.GridCoord(1, 2, 1));
+        fake.PostWakeup("window-released");
+
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && fake.SentTasks.Count == 0)
+            await Task.Delay(20);
+
+        Assert.Contains(fake.SentTasks, s => s.DeviceId == "CONVEYOR-01" && s.Command == DeviceCommands.Transfer);
+        await engine.StopAsync(CancellationToken.None);
+    }
 }

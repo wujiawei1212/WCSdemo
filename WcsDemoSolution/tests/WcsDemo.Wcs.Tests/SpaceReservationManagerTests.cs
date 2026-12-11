@@ -268,4 +268,27 @@ public sealed class SpaceReservationManagerTests
         Assert.Equal(ReservationKind.Physical, entry.Kind);
         Assert.Equal(StepDirection.None, entry.Direction);
     }
+
+    [Fact]
+    public void TryGetCellHolder_ReturnsHolderForPhysicalAndWindowAndFalseAfterRelease()
+    {
+        var mgr = new SpaceReservationManager(new TestTimeProvider());
+        var start = new GridCoord(1, 2, 1);
+        var next = new GridCoord(1, 3, 1);
+
+        Assert.False(mgr.TryGetCellHolder(next, out var noneHolder));
+        Assert.Null(noneHolder);
+
+        Assert.True(mgr.TryAcquireMoveWindow("SHUTTLE-01", 10, [start, next], windowAhead: 2, out _));
+
+        Assert.True(mgr.TryGetCellHolder(start, out var physicalHolder));
+        Assert.Equal("SHUTTLE-01", physicalHolder);
+
+        Assert.True(mgr.TryGetCellHolder(next, out var windowHolder));
+        Assert.Equal("SHUTTLE-01", windowHolder);
+
+        mgr.ReleaseUnusedWindow("SHUTTLE-01", start);
+        Assert.False(mgr.TryGetCellHolder(next, out var releasedHolder));
+        Assert.Null(releasedHolder);
+    }
 }

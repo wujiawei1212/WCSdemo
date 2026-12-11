@@ -682,6 +682,23 @@ public sealed class SpaceReservationManager
         }
     }
 
+    /// <summary>查询当前占用或前瞻预约指定格坐标的设备编号（无占用返回 false）。</summary>
+    public bool TryGetCellHolder(GridCoord coord, out string? deviceId)
+    {
+        var key = ReservationResourceKey.Cell(coord);
+        lock (_gate)
+        {
+            if (_reservations.TryGetValue(key, out var entry))
+            {
+                deviceId = entry.DeviceId;
+                return true;
+            }
+
+            deviceId = null;
+            return false;
+        }
+    }
+
     public bool IsHoistCabinFree(string hoistId, string? allowedDeviceId = null)
     {
         var cabinKey = ReservationResourceKey.HoistCabin(hoistId);

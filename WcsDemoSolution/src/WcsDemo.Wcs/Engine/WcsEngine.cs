@@ -977,6 +977,19 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                     return;
                 }
 
+                if (conveyor.IsInbound
+                    && _topology is not null
+                    && HasLoadedShuttleAtConveyor(_topology, conveyor.ConveyorId, out var blockingShuttleId))
+                {
+                    await RecordWaitingAsync(
+                        ctx,
+                        conveyor.ConveyorId,
+                        $"LoadedShuttleAtConveyor({conveyor.ConveyorId}:{blockingShuttleId})",
+                        now,
+                        ct);
+                    return;
+                }
+
                 if (!_reservations.TryAcquireConveyorPort(
                     conveyor.ConveyorId, conveyor.ConveyorId, ctx.TaskId, out var portConflict))
                 {
@@ -2245,6 +2258,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                             || !convState.IsConnected
                             || convState.State is DeviceRunState.Fault or DeviceRunState.Offline or DeviceRunState.Busy
                             || convState.IsLoaded
+                            || HasLoadedShuttleAtConveyor(topology, inboundSourceConveyorId, out _)
                             || _activeTasks.Values.Any(c =>
                                 c.HasInFlightForDevice(inboundSourceConveyorId)
                                 || string.Equals(c.HeldConveyorId, inboundSourceConveyorId, StringComparison.OrdinalIgnoreCase));
@@ -2371,6 +2385,13 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 if (stages is null)
                 {
                     await MarkTaskFailedDirectAsync(scope.ServiceProvider, task, "NO_ROUTE", ct, shuttleId);
+                    continue;
+                }
+
+                if (stages.Count > 0
+                    && stages[0] is ConveyorTransferStage { IsInbound: true } firstInboundConveyor
+                    && HasLoadedShuttleAtConveyor(topology, firstInboundConveyor.ConveyorId, out _))
+                {
                     continue;
                 }
 
@@ -3562,6 +3583,72 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
 
         await uow.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// 判断指定输送线格上是否存在正在停留或正驶入的载货穿梭车：
+    /// 1) 任意载货且非轿厢内穿梭车当前位置位于该输送线格（覆盖 Idle / Busy / Fault / Offline）；
+    /// 2) 活跃任务穿梭车位于该输送线格且即将/正在执行载货阶段（覆盖 Fetch 完成报文先于 StatusReport 的竞态窗口），
+    ///    或其载货移动会话的当前格/下一格即为该输送线格；
+    /// 3) 该输送线格的 Cell 预约（Physical 或前瞻 Window）由载货穿梭车持有。
+    /// </summary>
+    private bool HasLoadedShuttleAtConveyor(
+        WcsGridTopology topology,
+        string conveyorId,
+        out string? blockingShuttleId)
+    {
+        blockingShuttleId = null;
+        if (!topology.TryGetConveyorCoord(conveyorId, out var conveyorCoord))
+            return false;
+
+        foreach (var shuttle in topology.GetShuttles())
+        {
+            var st = _stateStore.TryGet(shuttle.DeviceId);
+            if (st is { Kind: DeviceKind.Shuttle, IsLoaded: true, InHoist: false }
+                && st.Position == conveyorCoord)
+            {
+                blockingShuttleId = st.DeviceId;
+                return true;
+            }
+        }
+
+        foreach (var ctx in _activeTasks.Values)
+        {
+            var st = _stateStore.TryGet(ctx.AssignedShuttleId);
+            if (st is { Kind: DeviceKind.Shuttle, InHoist: false } && st.Position == conveyorCoord)
+            {
+                var nextStage = ctx.CurrentStage
+                    ?? (ctx.StageQueue.TryPeek(out var queuedStage) ? queuedStage : null);
+                var isLoadedStage = nextStage is ShuttleMoveStage { IsLoaded: true }
+                    or HoistTransferStage { IsLoaded: true }
+                    or ShuttleForkStage { IsFetch: false };
+                if (isLoadedStage)
+                {
+                    blockingShuttleId = ctx.AssignedShuttleId;
+                    return true;
+                }
+            }
+
+            if (ctx.ActiveMoveSession is { IsLoaded: true, RemainingPath.Count: >= 2 } session
+                && (session.RemainingPath[0] == conveyorCoord || session.RemainingPath[1] == conveyorCoord))
+            {
+                blockingShuttleId = ctx.AssignedShuttleId;
+                return true;
+            }
+        }
+
+        if (_reservations.TryGetCellHolder(conveyorCoord, out var holderId)
+            && !string.IsNullOrWhiteSpace(holderId))
+        {
+            var holderState = _stateStore.TryGet(holderId);
+            if (holderState is { Kind: DeviceKind.Shuttle, IsLoaded: true, InHoist: false })
+            {
+                blockingShuttleId = holderState.DeviceId;
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static string? ResolveMostRecentShuttleId(WcsGridTopology topology, IReadOnlyList<TaskStep> steps)
