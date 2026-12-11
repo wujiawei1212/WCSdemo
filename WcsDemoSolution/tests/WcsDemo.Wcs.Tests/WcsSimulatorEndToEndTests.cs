@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
@@ -431,6 +432,25 @@ public sealed class WcsSimulatorEndToEndTests
                 new LayoutDeviceDraft("LIFT-01", DeviceKind.Lift, ports[2], 1, 1, 1, null),
                 new LayoutDeviceDraft("LIFT-02", DeviceKind.Lift, ports[3], 1, 4, 1, null),
             ]);
+    }
+
+    private static LayoutDraft CreateTwoShuttleDraft(double shuttleBattery = 90)
+    {
+        var baseDraft = CreateStandardDraft(shuttleBattery: shuttleBattery);
+        int extraPort;
+        do
+        {
+            extraPort = AllocateDistinctPorts(1)[0];
+        } while (baseDraft.Devices.Any(d => d.Port == extraPort));
+
+        return baseDraft with
+        {
+            Devices =
+            [
+                .. baseDraft.Devices,
+                new LayoutDeviceDraft("SHUTTLE-02", DeviceKind.Shuttle, extraPort, 3, 4, 1, shuttleBattery),
+            ],
+        };
     }
 
     private static LayoutDraft CreateBlindAlleyDraft()
@@ -1212,16 +1232,7 @@ public sealed class WcsSimulatorEndToEndTests
     [Fact]
     public async Task RealTcp_TwoShuttlesSequentialInboundOnSharedConveyor_WaitsForLoadedShuttleToLeaveWithoutCollision()
     {
-        var baseDraft = CreateStandardDraft(shuttleBattery: 90);
-        var extraPort = AllocateDistinctPorts(1)[0];
-        var twoShuttleDraft = baseDraft with
-        {
-            Devices =
-            [
-                .. baseDraft.Devices,
-                new LayoutDeviceDraft("SHUTTLE-02", DeviceKind.Shuttle, extraPort, 3, 4, 1, 90),
-            ],
-        };
+        var twoShuttleDraft = CreateTwoShuttleDraft(shuttleBattery: 90);
 
         await using var harness = await E2EHarness.StartAsync(
             twoShuttleDraft,
@@ -1263,6 +1274,119 @@ public sealed class WcsSimulatorEndToEndTests
                 var taskSteps = await steps.ListByTaskAsync(t.Id);
                 Assert.DoesNotContain(taskSteps, s => s.Status == TaskStepStatus.Failed);
             }
+        }
+    }
+
+    [Fact]
+    public async Task RealTcp_LoadedShuttleParkedOnConveyor_BlocksInboundUntilShuttleLeaves()
+    {
+        var twoShuttleDraft = CreateTwoShuttleDraft(shuttleBattery: 90);
+
+        await using var harness = await E2EHarness.StartAsync(
+            twoShuttleDraft,
+            travelSecondsPerCell: 0.04);
+
+        var shuttle1 = harness.Registry.Find("SHUTTLE-01")!;
+        var stateStore = harness.Services.GetRequiredService<WcsDemo.Wcs.State.DeviceStateStore>();
+
+        // 1. 让 SHUTTLE-01 在 (2,1,1) 模拟载货后停靠到输送线格 CONVEYOR-01 (3,1,1)，并等待真实 TCP StatusReport 同步至 WCS
+        var fetchResult = shuttle1.HandleCommand(
+            "e2e-parked-fetch",
+            DeviceCommands.Fetch,
+            JsonSerializer.SerializeToElement(new { row = 2, column = 1, layer = 1 }));
+        Assert.True(fetchResult.Accepted, fetchResult.Message);
+
+        await harness.WaitUntilAsync(_ =>
+        {
+            var st = stateStore.TryGet("SHUTTLE-01");
+            return Task.FromResult(st is { IsLoaded: true, State: DeviceRunState.Idle });
+        }, timeout: TimeSpan.FromSeconds(10));
+
+        var parkResult = shuttle1.HandleCommand(
+            "e2e-parked-moveto",
+            DeviceCommands.MoveTo,
+            JsonSerializer.SerializeToElement(new { row = 3, column = 1, layer = 1 }));
+        Assert.True(parkResult.Accepted, parkResult.Message);
+
+        await harness.WaitUntilAsync(_ =>
+        {
+            var st = stateStore.TryGet("SHUTTLE-01");
+            return Task.FromResult(
+                st is { IsLoaded: true, State: DeviceRunState.Idle }
+                && st.Position == new WcsDemo.Wcs.Topology.GridCoord(1, 3, 1));
+        }, timeout: TimeSpan.FromSeconds(10));
+
+        // 2. 预占 R2-C01-L01 (2,1,1)（避免入库单分配到 SHUTTLE-01 即将返回停靠的格位），再下发入库单：
+        // 即使 SHUTTLE-02 与 CONVEYOR-01 均空闲，仍必须因载货车停在输送线格而保持排队零步骤
+        using (var scope = harness.Services.CreateScope())
+        {
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+            var containers = scope.ServiceProvider.GetRequiredService<IContainerRepository>();
+            var inbound = scope.ServiceProvider.GetRequiredService<IInboundService>();
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+
+            var item = await items.CreateAsync("SKU-E2E-PARKED-1", "载货占位阻塞物料", "1x1");
+            var loc21 = (await locations.GetByCodeAsync("R2-C01-L01"))!;
+            loc21.Occupy();
+            await containers.AddAsync(new Container("CTN-E2E-PARKED-SRC", item.Id, 1, loc21.Id));
+            await db.SaveChangesAsync();
+
+            await inbound.CreateAsync("IN-E2E-PARKED-1", [new OrderLineInput(item.Id, 5)]);
+            await inbound.ReceiveAsync("IN-E2E-PARKED-1", "e2e");
+        }
+
+        harness.Engine.NotifyWakeup("parked-loaded-shuttle");
+        await Task.Delay(300);
+
+        using (var scope = harness.Services.CreateScope())
+        {
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var steps = scope.ServiceProvider.GetRequiredService<ITaskStepRepository>();
+            var inboundTask = (await tasks.ListAllAsync(type: TransferTaskType.Inbound)).Single();
+            Assert.Equal(TransferTaskStatus.Queued, inboundTask.Status);
+            var taskSteps = await steps.ListByTaskAsync(inboundTask.Id);
+            Assert.Empty(taskSteps);
+        }
+
+        // 3. 载货 SHUTTLE-01 驶离输送线格返回 (2,1,1)：入库任务应立即由 SHUTTLE-02 接管并零故障完成
+        var leaveResult = shuttle1.HandleCommand(
+            "e2e-parked-leave",
+            DeviceCommands.MoveTo,
+            JsonSerializer.SerializeToElement(new { row = 2, column = 1, layer = 1 }));
+        Assert.True(leaveResult.Accepted, leaveResult.Message);
+
+        await harness.WaitUntilAsync(async sp =>
+        {
+            var inbound = sp.GetRequiredService<IInboundService>();
+            var order = await inbound.GetByNoAsync("IN-E2E-PARKED-1");
+            return order?.Status == InboundOrderStatus.Completed;
+        },
+        timeout: TimeSpan.FromSeconds(20),
+        describeOnTimeout: async sp =>
+        {
+            var tasks = sp.GetRequiredService<ITransferTaskRepository>();
+            var steps = sp.GetRequiredService<ITaskStepRepository>();
+            var ctrl = sp.GetRequiredService<IWcsControlService>();
+            var allTasks = await tasks.ListAllAsync();
+            var s1 = stateStore.TryGet("SHUTTLE-01");
+            var s2 = stateStore.TryGet("SHUTTLE-02");
+            var c1 = stateStore.TryGet("CONVEYOR-01");
+            var res = string.Join(",", ctrl.ListReservations().Select(r => $"{r.ResourceKey}(t{r.TaskId})"));
+            var stepList = allTasks.Count > 0 ? await steps.ListByTaskAsync(allTasks[0].Id) : [];
+            var stepDesc = string.Join(";", stepList.Select(s => $"{s.DeviceId}:{s.Command}={s.Status}({s.ErrorCode})"));
+            return $"S1=({s1?.State},{s1?.Position},loaded={s1?.IsLoaded}), S2=({s2?.State},{s2?.Position},loaded={s2?.IsLoaded}), C1=({c1?.State},loaded={c1?.IsLoaded}), Tasks={string.Join(",", allTasks.Select(t => $"{t.TaskNo}:{t.Status}(err={t.ErrorCode})"))}, Steps=[{stepDesc}], Res=[{res}]";
+        });
+
+        using (var verifyScope = harness.Services.CreateScope())
+        {
+            var tasks = verifyScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var steps = verifyScope.ServiceProvider.GetRequiredService<ITaskStepRepository>();
+            var inboundTask = (await tasks.ListAllAsync(type: TransferTaskType.Inbound)).Single();
+            Assert.Equal(TransferTaskStatus.Completed, inboundTask.Status);
+            var taskSteps = await steps.ListByTaskAsync(inboundTask.Id);
+            Assert.DoesNotContain(taskSteps, s => s.Status == TaskStepStatus.Failed);
+            Assert.Contains(taskSteps, s => s.DeviceId == "SHUTTLE-02");
         }
     }
 }
