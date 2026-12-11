@@ -1208,4 +1208,61 @@ public sealed class WcsSimulatorEndToEndTests
                 return Task.FromResult($"before=({updatedAtBefore:O},{batteryBefore}), now=({st?.UpdatedAt:O},{st?.BatteryLevel})");
             });
     }
+
+    [Fact]
+    public async Task RealTcp_TwoShuttlesSequentialInboundOnSharedConveyor_WaitsForLoadedShuttleToLeaveWithoutCollision()
+    {
+        var baseDraft = CreateStandardDraft(shuttleBattery: 90);
+        var extraPort = AllocateDistinctPorts(1)[0];
+        var twoShuttleDraft = baseDraft with
+        {
+            Devices =
+            [
+                .. baseDraft.Devices,
+                new LayoutDeviceDraft("SHUTTLE-02", DeviceKind.Shuttle, extraPort, 3, 4, 1, 90),
+            ],
+        };
+
+        await using var harness = await E2EHarness.StartAsync(
+            twoShuttleDraft,
+            travelSecondsPerCell: 0.08);
+
+        using (var scope = harness.Services.CreateScope())
+        {
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var inbound = scope.ServiceProvider.GetRequiredService<IInboundService>();
+            var item1 = await items.CreateAsync("SKU-E2E-COLL-1", "连续入库物料1", "1x1");
+            var item2 = await items.CreateAsync("SKU-E2E-COLL-2", "连续入库物料2", "1x1");
+            var order = await inbound.CreateAsync("IN-E2E-COLL-2",
+            [
+                new OrderLineInput(item1.Id, 5),
+                new OrderLineInput(item2.Id, 5),
+            ]);
+            await inbound.ReceiveAsync(order.OrderNo, "e2e");
+        }
+
+        harness.Engine.NotifyWakeup("two-inbound-collision-guard");
+
+        await harness.WaitUntilAsync(async sp =>
+        {
+            var inbound = sp.GetRequiredService<IInboundService>();
+            var order = await inbound.GetByNoAsync("IN-E2E-COLL-2");
+            return order?.Status == InboundOrderStatus.Completed;
+        }, timeout: TimeSpan.FromSeconds(20));
+
+        using (var verifyScope = harness.Services.CreateScope())
+        {
+            var tasks = verifyScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var steps = verifyScope.ServiceProvider.GetRequiredService<ITaskStepRepository>();
+            var allTasks = await tasks.ListAllAsync(type: TransferTaskType.Inbound);
+            Assert.Equal(2, allTasks.Count);
+            Assert.All(allTasks, t => Assert.Equal(TransferTaskStatus.Completed, t.Status));
+
+            foreach (var t in allTasks)
+            {
+                var taskSteps = await steps.ListByTaskAsync(t.Id);
+                Assert.DoesNotContain(taskSteps, s => s.Status == TaskStepStatus.Failed);
+            }
+        }
+    }
 }
