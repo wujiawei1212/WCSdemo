@@ -279,4 +279,109 @@ public class ConveyorHandoffTests
         Assert.True(shuttle.IsLoaded);
         Assert.False(conveyor.IsLoaded);
     }
+
+    [Fact]
+    public void InboundTransfer_RejectedWhenLoadedShuttleIsOnConveyor_AndSucceedsAfterShuttleLeaves()
+    {
+        var (_, conveyor, shuttle) = CreateWorld();
+
+        // 1. 穿梭车先在普通库位 (1,2,1) 取货，再载货移动到输送线格 (2,1,1) 停留
+        Assert.True(shuttle.HandleCommand("s-fetch-loc", DeviceCommands.Fetch,
+            JsonSerializer.SerializeToElement(new { row = 1, column = 2 })).Accepted);
+        Assert.Contains(shuttle.Tick(TimeSpan.FromSeconds(5)), e => e is TaskCompletedEvent);
+
+        Assert.True(shuttle.HandleCommand("s-move-to-conv", DeviceCommands.MoveTo,
+            JsonSerializer.SerializeToElement(new { row = 2, column = 1 })).Accepted);
+        Assert.Contains(shuttle.Tick(TimeSpan.FromSeconds(5)), e => e is TaskCompletedEvent);
+        Assert.True(shuttle.IsLoaded);
+        Assert.Equal(ConveyorPos, shuttle.CurrentPosition);
+        Assert.False(conveyor.IsLoaded);
+
+        // 2. 载货穿梭车停在输送线格上时，入库输送必须被物理防撞互锁拒绝
+        var rejected = conveyor.HandleCommand("c-in-blocked", DeviceCommands.Transfer,
+            JsonSerializer.SerializeToElement(new { from = 1, to = 3 }));
+        Assert.False(rejected.Accepted);
+        Assert.Equal("CONVEYOR_BLOCKED_BY_LOADED_SHUTTLE", rejected.ErrorCode);
+        Assert.Equal(DeviceState.Idle, conveyor.State);
+        Assert.False(conveyor.IsLoaded);
+
+        // 3. 载货穿梭车离开输送线格至 (2,2,1) 后，入库输送恢复受理并成功
+        Assert.True(shuttle.HandleCommand("s-leave-conv", DeviceCommands.MoveTo,
+            JsonSerializer.SerializeToElement(new { row = 2, column = 2 })).Accepted);
+        Assert.Contains(shuttle.Tick(TimeSpan.FromSeconds(5)), e => e is TaskCompletedEvent);
+        Assert.Equal(new Position(2, 2, 1), shuttle.CurrentPosition);
+
+        var accepted = conveyor.HandleCommand("c-in-ok", DeviceCommands.Transfer,
+            JsonSerializer.SerializeToElement(new { from = 1, to = 3 }));
+        Assert.True(accepted.Accepted);
+        Assert.Contains(conveyor.Tick(TimeSpan.FromSeconds(5)), e => e is TaskCompletedEvent);
+        Assert.True(conveyor.IsLoaded);
+    }
+
+    [Fact]
+    public void InboundTransfer_AllowedWhenEmptyShuttleIsOnConveyor()
+    {
+        var (_, conveyor, shuttle) = CreateWorld();
+
+        // 空载穿梭车移动到输送线格 (2,1,1) 停留
+        Assert.True(shuttle.HandleCommand("s-empty-to-conv", DeviceCommands.MoveTo,
+            JsonSerializer.SerializeToElement(new { row = 2, column = 1 })).Accepted);
+        Assert.Contains(shuttle.Tick(TimeSpan.FromSeconds(5)), e => e is TaskCompletedEvent);
+        Assert.False(shuttle.IsLoaded);
+        Assert.Equal(ConveyorPos, shuttle.CurrentPosition);
+
+        // 空载穿梭车不触发撞货拦截，入库输送应正常受理
+        var result = conveyor.HandleCommand("c-in-with-empty", DeviceCommands.Transfer,
+            JsonSerializer.SerializeToElement(new { from = 1, to = 3 }));
+        Assert.True(result.Accepted);
+        Assert.Contains(conveyor.Tick(TimeSpan.FromSeconds(5)), e => e is TaskCompletedEvent);
+        Assert.True(conveyor.IsLoaded);
+    }
+
+    [Fact]
+    public void InboundTransfer_RejectedRightAfterShuttleFetchBeforeShuttleMovesOffConveyor()
+    {
+        var (_, conveyor, shuttle) = CreateWorld();
+
+        // 第一笔入库输送并由穿梭车在输送线格完成 Fetch
+        Assert.True(conveyor.HandleCommand("c-in-1", DeviceCommands.Transfer,
+            JsonSerializer.SerializeToElement(new { from = 1, to = 3 })).Accepted);
+        Assert.Contains(conveyor.Tick(TimeSpan.FromSeconds(5)), e => e is TaskCompletedEvent);
+
+        Assert.True(shuttle.HandleCommand("s-fetch-1", DeviceCommands.Fetch,
+            JsonSerializer.SerializeToElement(new { row = 2, column = 1 })).Accepted);
+        Assert.Contains(shuttle.Tick(TimeSpan.FromSeconds(5)), e => e is TaskCompletedEvent);
+        Assert.True(shuttle.IsLoaded);
+        Assert.Equal(ConveyorPos, shuttle.CurrentPosition);
+        Assert.False(conveyor.IsLoaded);
+
+        // 此时输送线虽已空载，但刚取货的载货穿梭车尚未离开输送线格，第二笔入库必须被拒绝
+        var secondInbound = conveyor.HandleCommand("c-in-2-blocked", DeviceCommands.Transfer,
+            JsonSerializer.SerializeToElement(new { from = 1, to = 3 }));
+        Assert.False(secondInbound.Accepted);
+        Assert.Equal("CONVEYOR_BLOCKED_BY_LOADED_SHUTTLE", secondInbound.ErrorCode);
+    }
+
+    [Fact]
+    public void OutboundTransfer_NotBlockedByShuttleOnConveyor()
+    {
+        var (_, conveyor, shuttle) = CreateWorld();
+
+        // 穿梭车取货后在输送线格放货，随后停留在该格（已空载），输送线出库输送应正常执行
+        Assert.True(shuttle.HandleCommand("s-fetch", DeviceCommands.Fetch,
+            JsonSerializer.SerializeToElement(new { row = 1, column = 2 })).Accepted);
+        Assert.Contains(shuttle.Tick(TimeSpan.FromSeconds(5)), e => e is TaskCompletedEvent);
+
+        Assert.True(shuttle.HandleCommand("s-store", DeviceCommands.Store,
+            JsonSerializer.SerializeToElement(new { row = 2, column = 1 })).Accepted);
+        Assert.Contains(shuttle.Tick(TimeSpan.FromSeconds(5)), e => e is TaskCompletedEvent);
+        Assert.False(shuttle.IsLoaded);
+        Assert.True(conveyor.IsLoaded);
+
+        var outbound = conveyor.HandleCommand("c-out", DeviceCommands.Transfer,
+            JsonSerializer.SerializeToElement(new { from = 3, to = 1 }));
+        Assert.True(outbound.Accepted);
+        Assert.Contains(conveyor.Tick(TimeSpan.FromSeconds(5)), e => e is TaskCompletedEvent);
+        Assert.False(conveyor.IsLoaded);
+    }
 }

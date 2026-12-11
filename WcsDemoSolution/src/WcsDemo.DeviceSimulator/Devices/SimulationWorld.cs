@@ -9,6 +9,7 @@ public sealed class SimulationWorld(GridMap grid)
     private readonly object _gate = new();
     private readonly Dictionary<string, LiftSimulator> _lifts = new(StringComparer.Ordinal);
     private readonly Dictionary<Position, ConveyorSimulator> _conveyorsByPosition = new();
+    private readonly Dictionary<string, ShuttleSimulator> _shuttles = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ShuttleSimulator> _loaded = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ShuttleSimulator> _reserved = new(StringComparer.Ordinal);
 
@@ -25,6 +26,9 @@ public sealed class SimulationWorld(GridMap grid)
                     break;
                 case ConveyorSimulator conveyor:
                     _conveyorsByPosition[conveyor.CurrentPosition] = conveyor;
+                    break;
+                case ShuttleSimulator shuttle:
+                    _shuttles[shuttle.DeviceId] = shuttle;
                     break;
             }
         }
@@ -47,6 +51,23 @@ public sealed class SimulationWorld(GridMap grid)
     {
         lock (_gate)
             return _conveyorsByPosition.GetValueOrDefault(position);
+    }
+
+    /// <summary>查询是否存在载货且非轿厢内的穿梭车停留在指定坐标（先释放世界锁再采样，避免锁序反转）。</summary>
+    public ShuttleSimulator? FindLoadedShuttleAt(Position position)
+    {
+        ShuttleSimulator[] shuttles;
+        lock (_gate)
+            shuttles = _shuttles.Values.ToArray();
+
+        foreach (var shuttle in shuttles)
+        {
+            var status = shuttle.Snapshot();
+            if (status.IsLoaded && !status.InHoist && status.Position == position)
+                return shuttle;
+        }
+
+        return null;
     }
 
     public ShuttleSimulator? FindLoadedShuttle(string hoistId)

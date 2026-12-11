@@ -51,6 +51,10 @@ public sealed class ConveyorSimulator : SimulatedDeviceBase
             var loaded = IsLoaded;
             if (isInbound && loaded)
                 throw new CommandRejectedException("CONVEYOR_OCCUPIED", "输送线已有货物，不能重复入库输送");
+            if (isInbound && _world.FindLoadedShuttleAt(CurrentPosition) is { } blockingShuttle)
+                throw new CommandRejectedException(
+                    "CONVEYOR_BLOCKED_BY_LOADED_SHUTTLE",
+                    $"输送线格上有载货穿梭车 {blockingShuttle.DeviceId} 停留，禁止执行入库输送");
             if (isOutbound && !loaded)
                 throw new CommandRejectedException("CONVEYOR_EMPTY", "输送线无货，不能执行出库输送");
         }
