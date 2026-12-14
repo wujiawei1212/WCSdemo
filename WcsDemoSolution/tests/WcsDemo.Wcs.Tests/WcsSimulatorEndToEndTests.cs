@@ -1189,8 +1189,18 @@ public sealed class WcsSimulatorEndToEndTests
             async sp =>
             {
                 var outbound = sp.GetRequiredService<IOutboundService>();
+                var tasks = sp.GetRequiredService<ITransferTaskRepository>();
                 var order = await outbound.GetByNoAsync("OUT-INT-CHG-1");
-                return order?.Status == OutboundOrderStatus.Completed;
+                if (order?.Status != OutboundOrderStatus.Completed)
+                    return false;
+
+                var leaveDone = (await tasks.ListAllAsync(type: TransferTaskType.LeaveConveyor))
+                    .Any(t => t.Status == TransferTaskStatus.Completed);
+                var st = stateStore.TryGet("SHUTTLE-01");
+                return leaveDone
+                    && st is { State: DeviceRunState.Idle, ChargingState: DeviceChargingState.NotCharging }
+                    && st.Position is WcsDemo.Wcs.Topology.GridCoord pos
+                    && pos != new WcsDemo.Wcs.Topology.GridCoord(1, 3, 1);
             },
             timeout: TimeSpan.FromSeconds(15),
             describeOnTimeout: async sp =>
@@ -1198,7 +1208,7 @@ public sealed class WcsSimulatorEndToEndTests
                 var st = stateStore.TryGet("SHUTTLE-01");
                 var tasks = sp.GetRequiredService<ITransferTaskRepository>();
                 var all = await tasks.ListAllAsync();
-                return $"SHUTTLE-01 state={st?.State}, bat={st?.BatteryLevel}, pos={st?.Position}; tasks={string.Join(",", all.Select(t => $"{t.TaskNo}:{t.Status}"))}";
+                return $"SHUTTLE-01 state={st?.State}, bat={st?.BatteryLevel}, pos={st?.Position}; tasks={string.Join(",", all.Select(t => $"{t.TaskNo}:{t.Type}={t.Status}"))}";
             });
 
         var afterOutbound = stateStore.TryGet("SHUTTLE-01");
@@ -1206,6 +1216,7 @@ public sealed class WcsSimulatorEndToEndTests
         Assert.Equal(DeviceRunState.Idle, afterOutbound!.State);
         Assert.Equal(DeviceChargingState.NotCharging, afterOutbound.ChargingState);
         Assert.NotEqual(new WcsDemo.Wcs.Topology.GridCoord(1, 1, 3), afterOutbound.Position);
+        Assert.NotEqual(new WcsDemo.Wcs.Topology.GridCoord(1, 3, 1), afterOutbound.Position);
         Assert.True(afterOutbound.BatteryLevel < 90, $"期望中途打断充电而非充至 90%，实际电量 {afterOutbound.BatteryLevel}");
 
         // 3. 验证离桩空闲时周期性 StatusReport 刷新 DeviceStateStore.UpdatedAt 且待机耗电持续降低电量
@@ -1388,5 +1399,97 @@ public sealed class WcsSimulatorEndToEndTests
             Assert.DoesNotContain(taskSteps, s => s.Status == TaskStepStatus.Failed);
             Assert.Contains(taskSteps, s => s.DeviceId == "SHUTTLE-02");
         }
+    }
+
+    [Fact]
+    public async Task RealTcp_OutboundCompleted_ShuttleLeavesConveyorAndKeepsConveyorReachable()
+    {
+        await using var harness = await E2EHarness.StartAsync(
+            CreateStandardDraft(shuttleBattery: 90),
+            travelSecondsPerCell: 0.04);
+
+        var stateStore = harness.Services.GetRequiredService<WcsDemo.Wcs.State.DeviceStateStore>();
+        long itemId;
+
+        using (var scope = harness.Services.CreateScope())
+        {
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+            var containers = scope.ServiceProvider.GetRequiredService<IContainerRepository>();
+            var outbound = scope.ServiceProvider.GetRequiredService<IOutboundService>();
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+
+            var item = await items.CreateAsync("SKU-E2E-LCV", "出库离输送线物料", "标准箱");
+            itemId = item.Id;
+            var srcLoc = (await locations.GetByCodeAsync("R2-C01-L01"))!;
+            srcLoc.Occupy();
+            await containers.AddAsync(new Container("CTN-E2E-LCV-1", item.Id, 5, srcLoc.Id));
+            await db.SaveChangesAsync();
+
+            await outbound.CreateAsync("OUT-E2E-LCV-1", [new OrderLineInput(item.Id, 5)]);
+            await outbound.AllocateAsync("OUT-E2E-LCV-1", "e2e");
+            await outbound.StartPickingAsync("OUT-E2E-LCV-1", "e2e");
+        }
+        harness.Engine.NotifyWakeup("e2e-outbound-leave-conveyor");
+
+        // 1. 等待出库完成且 SHUTTLE-01 自动执行 LeaveConveyor 驶离 CONVEYOR-01 (1,3,1)
+        await harness.WaitUntilAsync(
+            async sp =>
+            {
+                var outbound = sp.GetRequiredService<IOutboundService>();
+                var tasks = sp.GetRequiredService<ITransferTaskRepository>();
+                var order = await outbound.GetByNoAsync("OUT-E2E-LCV-1");
+                if (order?.Status != OutboundOrderStatus.Completed)
+                    return false;
+
+                var leaveDone = (await tasks.ListAllAsync(type: TransferTaskType.LeaveConveyor))
+                    .Any(t => t.Status == TransferTaskStatus.Completed);
+                var st = stateStore.TryGet("SHUTTLE-01");
+                return leaveDone
+                    && st is { State: DeviceRunState.Idle, IsLoaded: false }
+                    && st.Position is WcsDemo.Wcs.Topology.GridCoord pos
+                    && pos != new WcsDemo.Wcs.Topology.GridCoord(1, 3, 1);
+            },
+            timeout: TimeSpan.FromSeconds(15),
+            describeOnTimeout: async sp =>
+            {
+                var st = stateStore.TryGet("SHUTTLE-01");
+                var tasks = sp.GetRequiredService<ITransferTaskRepository>();
+                var all = await tasks.ListAllAsync();
+                return $"SHUTTLE-01=({st?.State},{st?.Position},loaded={st?.IsLoaded}); Tasks=[{string.Join(",", all.Select(t => $"{t.TaskNo}:{t.Type}={t.Status}"))}]";
+            });
+
+        using (var midScope = harness.Services.CreateScope())
+        {
+            var tasks = midScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var leaveTask = Assert.Single(await tasks.ListAllAsync(type: TransferTaskType.LeaveConveyor));
+            Assert.Equal(TransferTaskStatus.Completed, leaveTask.Status);
+            Assert.StartsWith("LCV-", leaveTask.TaskNo);
+            Assert.Equal(65, leaveTask.Priority);
+            Assert.Equal("CONVEYOR-01", leaveTask.SourceCode);
+            Assert.Equal("SHUTTLE-01", leaveTask.OrderNo);
+        }
+
+        var shuttleAfterLeave = stateStore.TryGet("SHUTTLE-01");
+        Assert.NotNull(shuttleAfterLeave);
+        Assert.NotEqual(new WcsDemo.Wcs.Topology.GridCoord(1, 3, 1), shuttleAfterLeave!.Position);
+
+        // 2. 紧接着发起第二笔入库任务，无需任何人工干预直接完成闭环
+        using (var scope = harness.Services.CreateScope())
+        {
+            var inbound = scope.ServiceProvider.GetRequiredService<IInboundService>();
+            await inbound.CreateAsync("IN-E2E-AFTER-LCV", [new OrderLineInput(itemId, 6)]);
+            await inbound.ReceiveAsync("IN-E2E-AFTER-LCV", "e2e");
+        }
+        harness.Engine.NotifyWakeup("e2e-inbound-after-leave-conveyor");
+
+        await harness.WaitUntilAsync(
+            async sp =>
+            {
+                var inbound = sp.GetRequiredService<IInboundService>();
+                var order = await inbound.GetByNoAsync("IN-E2E-AFTER-LCV");
+                return order?.Status == InboundOrderStatus.Completed;
+            },
+            timeout: TimeSpan.FromSeconds(15));
     }
 }

@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using WcsDemo.Contracts.Devices;
 using WcsDemo.Domain.Layout;
 using WcsDemo.Domain.Layout.Repositories;
@@ -6545,6 +6546,676 @@ public sealed class WcsEngineTests
             Assert.Equal(LocationStatus.Occupied, (await locations.GetByCodeAsync("R2-C02-L01"))!.Status);
         }
 
+        await engine.StopAsync(CancellationToken.None);
+    }
+
+    private sealed class RecordingLoggerProvider : ILoggerProvider
+    {
+        public ConcurrentQueue<(LogLevel Level, string Message)> Entries { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => new RecordingLogger(Entries);
+
+        public void Dispose() { }
+
+        private sealed class RecordingLogger(ConcurrentQueue<(LogLevel Level, string Message)> entries) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => true;
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                entries.Enqueue((logLevel, formatter(state, exception)));
+            }
+        }
+    }
+
+    /// <summary>
+    /// 构造含输送线瓶颈门口（割点 (1,2)）与充电桩瓶颈门口（割点 (1,3)）的 2x4 单层布局：
+    /// (1,1) Conveyor -> (1,2) Aisle(割点) -> (1,3) Aisle(割点) -> (1,4) ChargingStation
+    ///                   |
+    /// (2,1) Location -- (2,2) Aisle(库位割点) -- (2,3) Aisle -- (2,4) Buffer(安全叶待命格)
+    /// </summary>
+    private static async Task SeedBottleneckConveyorLayoutAsync(
+        IServiceProvider sp,
+        bool autoConfirmOutboundPickup = true,
+        double shuttle1Battery = 85)
+    {
+        using var scope = sp.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+        var layouts = scope.ServiceProvider.GetRequiredService<ILayoutRepository>();
+        var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+        var policies = scope.ServiceProvider.GetRequiredService<IChargingPolicyRepository>();
+        var settings = scope.ServiceProvider.GetRequiredService<ISimulationSettingRepository>();
+
+        var warehouse = new Warehouse("输送线瓶颈离场单测仓", 2, 4, 1);
+        await layouts.AddWarehouseAsync(warehouse);
+        await db.SaveChangesAsync();
+        var version = new LayoutVersion(warehouse.Id, 1, "{}");
+        await layouts.AddVersionAsync(version);
+        await db.SaveChangesAsync();
+        warehouse.SetCurrentVersion(1);
+
+        var cells = new List<GridCell>
+        {
+            new(version.Id, 1, 1, 1, GridCellKind.Conveyor, GridDirection.East),
+            new(version.Id, 1, 1, 2, GridCellKind.Aisle, GridDirection.West | GridDirection.East | GridDirection.South),
+            new(version.Id, 1, 1, 3, GridCellKind.Aisle, GridDirection.West | GridDirection.East),
+            new(version.Id, 1, 1, 4, GridCellKind.ChargingStation, GridDirection.West),
+            new(version.Id, 1, 2, 1, GridCellKind.Location, GridDirection.East),
+            new(version.Id, 1, 2, 2, GridCellKind.Aisle, GridDirection.North | GridDirection.West | GridDirection.East),
+            new(version.Id, 1, 2, 3, GridCellKind.Aisle, GridDirection.West | GridDirection.East),
+            new(version.Id, 1, 2, 4, GridCellKind.Buffer, GridDirection.West),
+        };
+        await layouts.AddGridCellsAsync(cells);
+        await locations.AddRangeAsync([new Location("R2-C01-L01", 2, 1, 1)]);
+        await layouts.AddChargingStationsAsync([new ChargingStation(version.Id, "CHG-L01", 1, 1, 4)]);
+        await layouts.AddBufferPositionsAsync([new BufferPosition(version.Id, "BUF-SAFE", 1, 2, 4, 1)]);
+        await layouts.AddDeviceInstancesAsync(
+        [
+            new DeviceInstance(version.Id, "SHUTTLE-01", DeviceKind.Shuttle, 5501, 2, 3, 1, shuttle1Battery),
+            new DeviceInstance(version.Id, "CONVEYOR-01", DeviceKind.Conveyor, 5502, 1, 1, 1),
+        ]);
+        await policies.AddAsync(new ChargingPolicy());
+        await settings.AddAsync(new SimulationSetting(
+            waitTimeoutSeconds: 60,
+            rerouteLimit: 1,
+            autoConfirmOutboundPickup: autoConfirmOutboundPickup));
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// 构造仅有一个安全待命格 (2,3) Buffer 的 2x3 双车单层布局：
+    /// (1,1) Conveyor -> (1,2) Aisle(割点) -> (1,3) ChargingStation
+    ///                   |
+    /// (2,1) Location -- (2,2) Aisle(割点) -- (2,3) Buffer(唯一安全待命格)
+    /// </summary>
+    private static async Task SeedSingleSafeStandbyLayoutAsync(IServiceProvider sp)
+    {
+        using var scope = sp.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+        var layouts = scope.ServiceProvider.GetRequiredService<ILayoutRepository>();
+        var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+        var policies = scope.ServiceProvider.GetRequiredService<IChargingPolicyRepository>();
+        var settings = scope.ServiceProvider.GetRequiredService<ISimulationSettingRepository>();
+
+        var warehouse = new Warehouse("唯一安全待命格单测仓", 2, 3, 1);
+        await layouts.AddWarehouseAsync(warehouse);
+        await db.SaveChangesAsync();
+        var version = new LayoutVersion(warehouse.Id, 1, "{}");
+        await layouts.AddVersionAsync(version);
+        await db.SaveChangesAsync();
+        warehouse.SetCurrentVersion(1);
+
+        var cells = new List<GridCell>
+        {
+            new(version.Id, 1, 1, 1, GridCellKind.Conveyor, GridDirection.East),
+            new(version.Id, 1, 1, 2, GridCellKind.Aisle, GridDirection.West | GridDirection.East | GridDirection.South),
+            new(version.Id, 1, 1, 3, GridCellKind.ChargingStation, GridDirection.West),
+            new(version.Id, 1, 2, 1, GridCellKind.Location, GridDirection.East),
+            new(version.Id, 1, 2, 2, GridCellKind.Aisle, GridDirection.North | GridDirection.West | GridDirection.East),
+            new(version.Id, 1, 2, 3, GridCellKind.Buffer, GridDirection.West),
+        };
+        await layouts.AddGridCellsAsync(cells);
+        await locations.AddRangeAsync([new Location("R2-C01-L01", 2, 1, 1)]);
+        await layouts.AddChargingStationsAsync([new ChargingStation(version.Id, "CHG-L01", 1, 1, 3)]);
+        await layouts.AddBufferPositionsAsync([new BufferPosition(version.Id, "BUF-ONLY", 1, 2, 3, 1)]);
+        await layouts.AddDeviceInstancesAsync(
+        [
+            new DeviceInstance(version.Id, "SHUTTLE-01", DeviceKind.Shuttle, 5511, 2, 2, 1, 85),
+            new DeviceInstance(version.Id, "SHUTTLE-02", DeviceKind.Shuttle, 5512, 2, 3, 1, 85),
+            new DeviceInstance(version.Id, "CONVEYOR-01", DeviceKind.Conveyor, 5513, 1, 1, 1),
+        ]);
+        await policies.AddAsync(new ChargingPolicy());
+        await settings.AddAsync(new SimulationSetting(waitTimeoutSeconds: 60, rerouteLimit: 1, autoConfirmOutboundPickup: true));
+        await db.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task OutboundAutoConfirm_CompletedOnConveyor_GeneratesLeaveConveyorTaskAndMovesToSafeStandby()
+    {
+        var dbName = $"wcs-lcv-auto-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedBottleneckConveyorLayoutAsync(sp, autoConfirmOutboundPickup: true);
+
+        long outboundTaskId;
+        using (var scope = sp.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+            var containers = scope.ServiceProvider.GetRequiredService<IContainerRepository>();
+            var outbound = scope.ServiceProvider.GetRequiredService<IOutboundService>();
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+
+            var item = await items.CreateAsync("SKU-LCV-AUTO", "自动确认离输送线物料", "1x1");
+            var loc = (await locations.GetByCodeAsync("R2-C01-L01"))!;
+            loc.Occupy();
+            await containers.AddAsync(new Container("CTN-LCV-AUTO", item.Id, 5, loc.Id));
+            await db.SaveChangesAsync();
+
+            await outbound.CreateAsync("OUT-LCV-AUTO", [new OrderLineInput(item.Id, 5)]);
+            await outbound.AllocateAsync("OUT-LCV-AUTO", "test");
+            await outbound.StartPickingAsync("OUT-LCV-AUTO", "test");
+            outboundTaskId = (await tasks.ListAllAsync(type: TransferTaskType.Outbound)).Single().Id;
+        }
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+        Assert.True(engine.GetHealthSnapshot().IsInitialized);
+
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 3, 1), 85));
+        fake.PostWakeup("start-outbound-auto");
+
+        var shuttlePos = new Dictionary<string, (int Row, int Col, int Layer, bool Loaded)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["SHUTTLE-01"] = (2, 3, 1, false),
+        };
+        var handled = 0;
+
+        // 1. 驱动出库任务完成，并继续驱动自动生成的 LeaveConveyor 任务完成
+        var deadline = DateTime.UtcNow.AddSeconds(6);
+        while (DateTime.UtcNow < deadline)
+        {
+            DrivePendingShuttleCommands(fake, ref handled, shuttlePos);
+            if (notifier.CompletedEvents.Any(e => e.TaskId == outboundTaskId)
+                && notifier.CompletedEvents.Any(e => e.TaskType == TransferTaskType.LeaveConveyor))
+            {
+                break;
+            }
+            await Task.Delay(20);
+        }
+
+        Assert.Contains(notifier.CompletedEvents, e => e.TaskId == outboundTaskId);
+        Assert.Contains(notifier.CompletedEvents, e => e.TaskType == TransferTaskType.LeaveConveyor);
+
+        using (var verifyScope = sp.CreateScope())
+        {
+            var tasks = verifyScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var leaveTasks = await tasks.ListAllAsync(type: TransferTaskType.LeaveConveyor);
+            var leave = Assert.Single(leaveTasks);
+            Assert.Equal(TransferTaskStatus.Completed, leave.Status);
+            Assert.StartsWith("LCV-", leave.TaskNo);
+            Assert.Equal(65, leave.Priority);
+            Assert.Equal("CONVEYOR-01", leave.SourceCode);
+            Assert.Equal("SHUTTLE-01", leave.OrderNo);
+            // 必须避开输送线 (1,1)、输送线门口割点 (1,2)、充电桩门口割点 (1,3) 与库位割点 (2,2)，停靠在安全缓冲格 (2,4)
+            Assert.Equal("R2-C04-L01", leave.TargetCode);
+        }
+
+        var finalPos = shuttlePos["SHUTTLE-01"];
+        Assert.Equal((2, 4, 1, false), finalPos);
+        await engine.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task OutboundManualConfirm_WaitingPickup_StillLeavesConveyorToSafeStandby()
+    {
+        var dbName = $"wcs-lcv-manual-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedBottleneckConveyorLayoutAsync(sp, autoConfirmOutboundPickup: false);
+
+        long outboundTaskId;
+        using (var scope = sp.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+            var containers = scope.ServiceProvider.GetRequiredService<IContainerRepository>();
+            var outbound = scope.ServiceProvider.GetRequiredService<IOutboundService>();
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+
+            var item = await items.CreateAsync("SKU-LCV-MAN", "手动确认离输送线物料", "1x1");
+            var loc = (await locations.GetByCodeAsync("R2-C01-L01"))!;
+            loc.Occupy();
+            await containers.AddAsync(new Container("CTN-LCV-MAN", item.Id, 5, loc.Id));
+            await db.SaveChangesAsync();
+
+            await outbound.CreateAsync("OUT-LCV-MAN", [new OrderLineInput(item.Id, 5)]);
+            await outbound.AllocateAsync("OUT-LCV-MAN", "test");
+            await outbound.StartPickingAsync("OUT-LCV-MAN", "test");
+            outboundTaskId = (await tasks.ListAllAsync(type: TransferTaskType.Outbound)).Single().Id;
+        }
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+        Assert.True(engine.GetHealthSnapshot().IsInitialized);
+
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 3, 1), 85));
+        fake.PostWakeup("start-outbound-manual");
+
+        var shuttlePos = new Dictionary<string, (int Row, int Col, int Layer, bool Loaded)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["SHUTTLE-01"] = (2, 3, 1, false),
+        };
+        var handled = 0;
+
+        var deadline = DateTime.UtcNow.AddSeconds(6);
+        while (DateTime.UtcNow < deadline)
+        {
+            while (handled < fake.SentTasks.Count)
+            {
+                var (devId, corr, cmd, args) = fake.SentTasks[handled++];
+                fake.PushAccepted(devId, corr);
+
+                if (shuttlePos.TryGetValue(devId, out var cur))
+                {
+                    if (cmd == DeviceCommands.MoveTo)
+                    {
+                        var json = System.Text.Json.JsonSerializer.SerializeToElement(args);
+                        var row = json.TryGetProperty("row", out var r) ? r.GetInt32() : cur.Row;
+                        var col = json.TryGetProperty("column", out var c) ? c.GetInt32() : cur.Col;
+                        var layer = json.TryGetProperty("layer", out var l) ? l.GetInt32() : cur.Layer;
+                        cur = (row, col, layer, cur.Loaded);
+                    }
+                    else if (cmd == DeviceCommands.Fetch)
+                    {
+                        cur = (cur.Row, cur.Col, cur.Layer, true);
+                    }
+                    else if (cmd == DeviceCommands.Store)
+                    {
+                        cur = (cur.Row, cur.Col, cur.Layer, false);
+                    }
+
+                    shuttlePos[devId] = cur;
+                    fake.PushStatus(new DeviceStatus(
+                        devId, DeviceType.Shuttle, DeviceState.Idle,
+                        new Position(cur.Row, cur.Col, cur.Layer), 84, IsLoaded: cur.Loaded));
+                }
+                else if (devId == "CONVEYOR-01" && cmd == DeviceCommands.Transfer)
+                {
+                    // 模拟手动确认场景下输送线上已放货等待人工搬离
+                    fake.PushStatus(new DeviceStatus(
+                        "CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle,
+                        new Position(1, 1, 1), IsLoaded: true));
+                }
+
+                fake.PushCompleted(devId, corr);
+            }
+
+            if (notifier.CompletedEvents.Any(e => e.TaskType == TransferTaskType.LeaveConveyor))
+                break;
+            await Task.Delay(20);
+        }
+
+        Assert.Contains(notifier.CompletedEvents, e => e.TaskType == TransferTaskType.LeaveConveyor);
+
+        using (var verifyScope = sp.CreateScope())
+        {
+            var tasks = verifyScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var control = verifyScope.ServiceProvider.GetRequiredService<IWcsControlService>();
+
+            // 出库任务仍处于 WaitingPickup 且 ConveyorPort 锁保持占有
+            var outTask = (await tasks.GetByIdAsync(outboundTaskId))!;
+            Assert.Equal(TransferTaskStatus.WaitingPickup, outTask.Status);
+            Assert.Contains(control.ListReservations(),
+                r => r.ResourceKey == "ConveyorPort(CONVEYOR-01)" && r.TaskId == outboundTaskId);
+
+            // 穿梭车已不受 ConveyorPort 锁阻挡完成 LeaveConveyor 并停靠在安全待命格 (2,4)
+            var leave = Assert.Single(await tasks.ListAllAsync(type: TransferTaskType.LeaveConveyor));
+            Assert.Equal(TransferTaskStatus.Completed, leave.Status);
+            Assert.Equal("R2-C04-L01", leave.TargetCode);
+        }
+
+        Assert.Equal((2, 4, 1, false), shuttlePos["SHUTTLE-01"]);
+        await engine.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task OutboundCompleted_WithQueuedRestoreOrLowBattery_PrefersBusinessOrChargeOverLeaveConveyor()
+    {
+        // === 情况 A：出库完成后触发同层 Restore 排队任务 -> 直接接单 Restore，不生成多余 LeaveConveyor ===
+        {
+            var dbName = $"wcs-lcv-pref-restore-{Guid.NewGuid():N}";
+            var time = new TestTimeProvider();
+            var fake = new FakeDeviceClientManager(time);
+            var notifier = new RecordingNotifier();
+            await using var sp = BuildProvider(dbName, time, fake, notifier);
+            await SeedBottleneckConveyorLayoutAsync(sp, autoConfirmOutboundPickup: true);
+
+            long outboundTaskId;
+            using (var scope = sp.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+                var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+                var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+                var containers = scope.ServiceProvider.GetRequiredService<IContainerRepository>();
+                var outbound = scope.ServiceProvider.GetRequiredService<IOutboundService>();
+                var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+                var layouts = scope.ServiceProvider.GetRequiredService<ILayoutRepository>();
+
+                var warehouse = (await layouts.GetDefaultWarehouseAsync())!;
+                var version = (await layouts.GetCurrentVersionAsync(warehouse.Id))!;
+                var bufSafe = (await layouts.ListBufferPositionsAsync(version.Id)).Single();
+
+                var item = await items.CreateAsync("SKU-PREF-RST", "优先恢复物料", "1x1");
+                var loc21 = (await locations.GetByCodeAsync("R2-C01-L01"))!;
+                loc21.Occupy();
+                var outCtn = new Container("CTN-PREF-OUT", item.Id, 5, loc21.Id);
+                await containers.AddAsync(outCtn);
+
+                // 额外挂一个同层库位作为暂存货物的原库位，并与本出库任务绑定，使出库完成回调自动生成 Restore
+                var origLoc = new Location("R2-C03-L01", 2, 3, 1);
+                origLoc.Occupy();
+                await locations.AddRangeAsync([origLoc]);
+                await db.SaveChangesAsync();
+
+                var stagedCtn = new Container("CTN-PREF-STG", item.Id, 3, origLoc.Id);
+                await containers.AddAsync(stagedCtn);
+                await db.SaveChangesAsync();
+
+                await outbound.CreateAsync("OUT-PREF-RST", [new OrderLineInput(item.Id, 5)]);
+                await outbound.AllocateAsync("OUT-PREF-RST", "test");
+                await outbound.StartPickingAsync("OUT-PREF-RST", "test");
+                outboundTaskId = (await tasks.ListAllAsync(type: TransferTaskType.Outbound)).Single().Id;
+
+                stagedCtn.StageTo(bufSafe.Id, origLoc.Id, outboundTaskId);
+                origLoc.Release();
+                await db.SaveChangesAsync();
+            }
+
+            var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+            await engine.StartAsync(CancellationToken.None);
+
+            var initDeadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+                await Task.Delay(10);
+            Assert.True(engine.GetHealthSnapshot().IsInitialized);
+
+            fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+            fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 2, 1), 85));
+            fake.PostWakeup("start-pref-restore");
+
+            var shuttlePos = new Dictionary<string, (int Row, int Col, int Layer, bool Loaded)>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["SHUTTLE-01"] = (2, 2, 1, false),
+            };
+            var handled = 0;
+
+            var deadline = DateTime.UtcNow.AddSeconds(6);
+            while (DateTime.UtcNow < deadline)
+            {
+                DrivePendingShuttleCommands(fake, ref handled, shuttlePos);
+                if (notifier.CompletedEvents.Any(e => e.TaskId == outboundTaskId)
+                    && notifier.CompletedEvents.Any(e => e.TaskType == TransferTaskType.Restore))
+                {
+                    break;
+                }
+                await Task.Delay(20);
+            }
+
+            Assert.Contains(notifier.CompletedEvents, e => e.TaskId == outboundTaskId);
+            Assert.Contains(notifier.CompletedEvents, e => e.TaskType == TransferTaskType.Restore);
+
+            using (var verifyScope = sp.CreateScope())
+            {
+                var tasks = verifyScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+                Assert.Single(await tasks.ListAllAsync(type: TransferTaskType.Restore));
+                Assert.Empty(await tasks.ListAllAsync(type: TransferTaskType.LeaveConveyor));
+            }
+
+            await engine.StopAsync(CancellationToken.None);
+        }
+
+        // === 情况 B：出库完成瞬间电量低于 LowBatteryThreshold -> 优先生成 Charge，不生成多余 LeaveConveyor ===
+        {
+            var dbName = $"wcs-lcv-pref-charge-{Guid.NewGuid():N}";
+            var time = new TestTimeProvider();
+            var fake = new FakeDeviceClientManager(time);
+            var notifier = new RecordingNotifier();
+            await using var sp = BuildProvider(dbName, time, fake, notifier);
+            await SeedBottleneckConveyorLayoutAsync(sp, autoConfirmOutboundPickup: true, shuttle1Battery: 40);
+
+            long outboundTaskId;
+            using (var scope = sp.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+                var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+                var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+                var containers = scope.ServiceProvider.GetRequiredService<IContainerRepository>();
+                var outbound = scope.ServiceProvider.GetRequiredService<IOutboundService>();
+                var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+
+                var item = await items.CreateAsync("SKU-PREF-CHG", "优先充电物料", "1x1");
+                var loc21 = (await locations.GetByCodeAsync("R2-C01-L01"))!;
+                loc21.Occupy();
+                await containers.AddAsync(new Container("CTN-PREF-CHG", item.Id, 5, loc21.Id));
+                await db.SaveChangesAsync();
+
+                await outbound.CreateAsync("OUT-PREF-CHG", [new OrderLineInput(item.Id, 5)]);
+                await outbound.AllocateAsync("OUT-PREF-CHG", "test");
+                await outbound.StartPickingAsync("OUT-PREF-CHG", "test");
+                outboundTaskId = (await tasks.ListAllAsync(type: TransferTaskType.Outbound)).Single().Id;
+            }
+
+            var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+            await engine.StartAsync(CancellationToken.None);
+
+            var initDeadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+                await Task.Delay(10);
+            Assert.True(engine.GetHealthSnapshot().IsInitialized);
+
+            fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+            fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 3, 1), 40));
+            fake.PostWakeup("start-pref-charge");
+
+            var shuttlePos = new Dictionary<string, (int Row, int Col, int Layer, bool Loaded)>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["SHUTTLE-01"] = (2, 3, 1, false),
+            };
+            var handled = 0;
+
+            var deadline = DateTime.UtcNow.AddSeconds(6);
+            while (DateTime.UtcNow < deadline)
+            {
+                while (handled < fake.SentTasks.Count)
+                {
+                    var (devId, corr, cmd, args) = fake.SentTasks[handled++];
+                    fake.PushAccepted(devId, corr);
+
+                    if (shuttlePos.TryGetValue(devId, out var cur))
+                    {
+                        double reportedBattery = 40;
+                        if (cmd == DeviceCommands.MoveTo)
+                        {
+                            var json = System.Text.Json.JsonSerializer.SerializeToElement(args);
+                            var row = json.TryGetProperty("row", out var r) ? r.GetInt32() : cur.Row;
+                            var col = json.TryGetProperty("column", out var c) ? c.GetInt32() : cur.Col;
+                            var layer = json.TryGetProperty("layer", out var l) ? l.GetInt32() : cur.Layer;
+                            cur = (row, col, layer, cur.Loaded);
+                        }
+                        else if (cmd == DeviceCommands.Fetch)
+                        {
+                            cur = (cur.Row, cur.Col, cur.Layer, true);
+                        }
+                        else if (cmd == DeviceCommands.Store)
+                        {
+                            cur = (cur.Row, cur.Col, cur.Layer, false);
+                            // 放货到输送线瞬间电量跌破 LowBatteryThreshold (20%)
+                            reportedBattery = 15;
+                        }
+
+                        shuttlePos[devId] = cur;
+                        fake.PushStatus(new DeviceStatus(
+                            devId, DeviceType.Shuttle, DeviceState.Idle,
+                            new Position(cur.Row, cur.Col, cur.Layer), reportedBattery, IsLoaded: cur.Loaded));
+                    }
+
+                    fake.PushCompleted(devId, corr);
+                }
+
+                using (var checkScope = sp.CreateScope())
+                {
+                    var tasks = checkScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+                    var chargeTasks = await tasks.ListAllAsync(type: TransferTaskType.Charge);
+                    if (notifier.CompletedEvents.Any(e => e.TaskId == outboundTaskId) && chargeTasks.Count > 0)
+                        break;
+                }
+                await Task.Delay(20);
+            }
+
+            await Task.Delay(100);
+            using (var verifyScope = sp.CreateScope())
+            {
+                var tasks = verifyScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+                Assert.Single(await tasks.ListAllAsync(type: TransferTaskType.Charge));
+                Assert.Empty(await tasks.ListAllAsync(type: TransferTaskType.LeaveConveyor));
+            }
+
+            await engine.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task OutboundCompleted_NoSafeStandbyAvailable_DoesNotFailOutboundAndRetriesWhenFreed()
+    {
+        var dbName = $"wcs-lcv-retry-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        var loggerProvider = new RecordingLoggerProvider();
+
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Wcs:Enabled"] = "true",
+            ["Wcs:ScheduleIntervalMs"] = "20",
+            ["Wcs:StepTimeoutSeconds"] = "30",
+            ["Wcs:SnapshotFlushIntervalSeconds"] = "5",
+            ["Wcs:ReservationWindowAhead"] = "2",
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddLogging(b => b.AddProvider(loggerProvider));
+        services.AddWcsInfrastructure("server=localhost;database=unused;user=u;password=p");
+        services.RemoveAll<DbContextOptions<WcsDbContext>>();
+        services.RemoveAll<DbContextOptions>();
+        services.RemoveAll<IDbContextOptionsConfiguration<WcsDbContext>>();
+        services.RemoveAll<WcsDbContext>();
+        services.AddDbContext<WcsDbContext>(o => o.UseInMemoryDatabase(dbName));
+        services.AddWcsWms();
+        services.AddWcsEngine(config);
+        services.Replace(ServiceDescriptor.Singleton<TimeProvider>(time));
+        services.Replace(ServiceDescriptor.Singleton<IDeviceClientManager>(fake));
+        services.Replace(ServiceDescriptor.Singleton<IWcsMonitorNotifier>(notifier));
+        await using var sp = services.BuildServiceProvider();
+
+        await SeedSingleSafeStandbyLayoutAsync(sp);
+
+        long outboundTaskId;
+        using (var scope = sp.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+            var containers = scope.ServiceProvider.GetRequiredService<IContainerRepository>();
+            var outbound = scope.ServiceProvider.GetRequiredService<IOutboundService>();
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+
+            var item = await items.CreateAsync("SKU-LCV-RETRY", "无安全待命格重试物料", "1x1");
+            var loc = (await locations.GetByCodeAsync("R2-C01-L01"))!;
+            loc.Occupy();
+            await containers.AddAsync(new Container("CTN-LCV-RETRY", item.Id, 5, loc.Id));
+            await db.SaveChangesAsync();
+
+            await outbound.CreateAsync("OUT-LCV-RETRY", [new OrderLineInput(item.Id, 5)]);
+            await outbound.AllocateAsync("OUT-LCV-RETRY", "test");
+            await outbound.StartPickingAsync("OUT-LCV-RETRY", "test");
+            outboundTaskId = (await tasks.ListAllAsync(type: TransferTaskType.Outbound)).Single().Id;
+        }
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+        Assert.True(engine.GetHealthSnapshot().IsInitialized);
+
+        // SHUTTLE-02 占据唯一安全待命格 (2,3) Buffer
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 2, 1), 85));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 3, 1), 85));
+        fake.PostWakeup("start-outbound-blocked-standby");
+
+        var shuttlePos = new Dictionary<string, (int Row, int Col, int Layer, bool Loaded)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["SHUTTLE-01"] = (2, 2, 1, false),
+            ["SHUTTLE-02"] = (2, 3, 1, false),
+        };
+        var handled = 0;
+
+        // 1. 驱动出库完成：不得因无安全待命格而失败
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && notifier.CompletedEvents.All(e => e.TaskId != outboundTaskId))
+        {
+            DrivePendingShuttleCommands(fake, ref handled, shuttlePos);
+            await Task.Delay(20);
+        }
+
+        Assert.Contains(notifier.CompletedEvents, e => e.TaskId == outboundTaskId);
+
+        // 让调度循环多拍运行，确认无安全待命格时不生成 LeaveConveyor 且告警日志去重仅记录 1 次
+        for (var i = 0; i < 4; i++)
+        {
+            fake.PostWakeup($"retry-tick-{i}");
+            await Task.Delay(40);
+        }
+
+        using (var midScope = sp.CreateScope())
+        {
+            var outbound = midScope.ServiceProvider.GetRequiredService<IOutboundService>();
+            var tasks = midScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var order = await outbound.GetByNoAsync("OUT-LCV-RETRY");
+            Assert.Equal(OutboundOrderStatus.Completed, order?.Status);
+            Assert.Empty(await tasks.ListAllAsync(type: TransferTaskType.LeaveConveyor));
+        }
+
+        var unavailableWarnings = loggerProvider.Entries
+            .Where(e => e.Level == LogLevel.Warning && e.Message.Contains("暂无不阻断输送线的安全待命格", StringComparison.Ordinal))
+            .ToList();
+        Assert.Single(unavailableWarnings);
+
+        // 2. SHUTTLE-02 移开到已空置的 (2,1) 释放唯一安全待命格 (2,3) -> 下一拍自动生成并完成 LeaveConveyor
+        shuttlePos["SHUTTLE-02"] = (2, 1, 1, false);
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
+        fake.PostWakeup("standby-freed");
+
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && notifier.CompletedEvents.All(e => e.TaskType != TransferTaskType.LeaveConveyor))
+        {
+            DrivePendingShuttleCommands(fake, ref handled, shuttlePos);
+            await Task.Delay(20);
+        }
+
+        Assert.Contains(notifier.CompletedEvents, e => e.TaskType == TransferTaskType.LeaveConveyor);
+        using (var finalScope = sp.CreateScope())
+        {
+            var tasks = finalScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var leave = Assert.Single(await tasks.ListAllAsync(type: TransferTaskType.LeaveConveyor));
+            Assert.Equal(TransferTaskStatus.Completed, leave.Status);
+            Assert.Equal("R2-C03-L01", leave.TargetCode);
+        }
+
+        Assert.Equal((2, 3, 1, false), shuttlePos["SHUTTLE-01"]);
         await engine.StopAsync(CancellationToken.None);
     }
 }
