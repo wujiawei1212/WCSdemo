@@ -716,6 +716,9 @@ public sealed class RelocationAndCallbackTests
             .OrderBy(t => t.Id)
             .ToList();
         Assert.Equal(2, clearances.Count);
+        Assert.True(clearances[0].Id < clearances[1].Id);
+        Assert.Equal(loc22.Code, clearances[0].SourceCode);
+        Assert.Equal(loc23.Code, clearances[1].SourceCode);
 
         // 由外到里依次完成清障
         await callback.OnTaskCompletedAsync(clearances[0].Id);
@@ -737,6 +740,9 @@ public sealed class RelocationAndCallbackTests
             .OrderBy(t => t.Id)
             .ToList();
         Assert.Equal(2, restores.Count);
+        Assert.True(restores[0].Id < restores[1].Id);
+        Assert.Equal(loc23.Code, restores[0].TargetCode);
+        Assert.Equal(loc22.Code, restores[1].TargetCode);
 
         // 先恢复里层（innerBufId -> loc23）：仅 cInner 回到 InStock，cOuter 仍保持 Staged 在 outerBufId
         await callback.OnTaskCompletedAsync(restores[0].Id);

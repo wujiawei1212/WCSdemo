@@ -176,6 +176,8 @@ public sealed class RelocationService(
                 parentTask.Id);
             await tasks.AddAsync(clrTask, ct);
             createdTasks.Add(clrTask);
+            // 逐条落库确保清障子任务自增 Id 严格按由外到里顺序递增，供 WCS 引擎串行派单门禁依据
+            await unitOfWork.SaveChangesAsync(ct);
         }
 
         parentTask.MarkWaitingForClearance();
@@ -259,6 +261,8 @@ public sealed class RelocationService(
                 await operationLogs.AddAsync(
                     new OperationLog("RestoreBlocked", $"父任务 {parentTask.TaskNo} 恢复容器 {container.Barcode} 受阻：{reason}"),
                     ct);
+                // 逐条落库确保受阻恢复任务也严格按 LIFO 顺序获得自增 Id
+                await unitOfWork.SaveChangesAsync(ct);
                 continue;
             }
 
@@ -284,6 +288,8 @@ public sealed class RelocationService(
             await taskEvents.AddAsync(
                 new TaskEvent(parentTask.Id, TaskEventType.Restore, $"生成恢复任务 {restoreTask.TaskNo}：{buffer.Code} → {origLoc.Code}"),
                 ct);
+            // 逐条落库确保恢复子任务自增 Id 严格按 LIFO（由里到外）顺序递增，供 WCS 引擎串行派单门禁依据
+            await unitOfWork.SaveChangesAsync(ct);
         }
 
         await NotifyRelocationTasksAsync(parentTask.Id, createdRestoreTasks, TransferTaskType.Restore, ct);

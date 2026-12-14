@@ -2227,11 +2227,31 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                         || preemptableIdleChargeTasksByShuttle.ContainsKey(st.DeviceId)));
 
             var claimedInboundConveyors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var siblingsByParent = new Dictionary<long, IReadOnlyList<TransferTask>>();
 
             foreach (var task in queued)
             {
                 if (_activeTasks.ContainsKey(task.Id) || cancelledIdleChargeTaskIds.Contains(task.Id))
                     continue;
+
+                // 同父任务的清障（由外到里）与恢复（由里到外）子任务严格按 Id 串行派单：
+                // 必须等待同类型所有前序子任务全部 Completed 且退出活跃执行表后才允许派发下一子任务
+                if (task.ParentTaskId.HasValue
+                    && task.Type is TransferTaskType.Clearance or TransferTaskType.Restore)
+                {
+                    if (!siblingsByParent.TryGetValue(task.ParentTaskId.Value, out var siblings))
+                    {
+                        siblings = await taskRepo.ListChildrenAsync(task.ParentTaskId.Value, ct);
+                        siblingsByParent[task.ParentTaskId.Value] = siblings;
+                    }
+
+                    var hasIncompletePredecessor = siblings.Any(s =>
+                        s.Type == task.Type
+                        && s.Id < task.Id
+                        && (s.Status != TransferTaskStatus.Completed || _activeTasks.ContainsKey(s.Id)));
+                    if (hasIncompletePredecessor)
+                        continue;
+                }
 
                 var steps = await stepRepo.ListByTaskAsync(task.Id, ct);
                 var nextSegmentIndex = steps.Count > 0 ? steps.Max(s => s.SegmentIndex) + 1 : 0;
@@ -3083,14 +3103,37 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         var locationRepo = sp.GetRequiredService<ILocationRepository>();
         var containerRepo = sp.GetRequiredService<IContainerRepository>();
         var blocked = new HashSet<GridCoord>();
+        var topology = _topology;
+
+        // 豁免尚未启动的 Queued 恢复任务目标空库位（仅因恢复预锁处于 Locked 状态，实际无货），
+        // 避免深巷道里层恢复任务被外层待恢复空库位误拦；Occupied 与 Reserved 库位绝不豁免
+        var pendingRestoreTargets = new HashSet<GridCoord>();
+        if (topology is not null)
+        {
+            var taskRepo = sp.GetRequiredService<ITransferTaskRepository>();
+            var queuedRestores = await taskRepo.ListAllAsync(
+                TransferTaskStatus.Queued, TransferTaskType.Restore, 200, ct);
+            foreach (var qr in queuedRestores)
+            {
+                if (!_activeTasks.ContainsKey(qr.Id)
+                    && topology.TryResolveCode(qr.TargetCode, out var restoreTargetCoord))
+                {
+                    pendingRestoreTargets.Add(restoreTargetCoord);
+                }
+            }
+        }
 
         foreach (var status in new[] { LocationStatus.Occupied, LocationStatus.Reserved, LocationStatus.Locked })
         {
             foreach (var loc in await locationRepo.ListByStatusAsync(status, ct))
-                blocked.Add(new GridCoord(loc.Layer, loc.Row, loc.Column));
+            {
+                var coord = new GridCoord(loc.Layer, loc.Row, loc.Column);
+                if (status == LocationStatus.Locked && pendingRestoreTargets.Contains(coord))
+                    continue;
+                blocked.Add(coord);
+            }
         }
 
-        var topology = _topology;
         if (topology is not null)
         {
             var containers = await containerRepo.ListAllAsync(ct);
