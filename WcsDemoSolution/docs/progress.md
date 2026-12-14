@@ -22,9 +22,14 @@
 | 10.6 | 跨层空闲充电桩选择、充满离桩防堵桩连通性评估与改道失败上限生效（零数据库迁移） | ✅ 完成（2026年12月07日，main `eb7634e`，离线 805 全绿 + 5 MySQL 集成测试 = 810） |
 | 11 | 穿梭车待机耗电、统一 5s 周期上报修复、闲时补电与可打断充电三级选车、库存批次与出库 FIFO（第 4 个 EF 迁移） | ✅ 完成（2026年12月08日，main `5ed8196`，全量 **869 用例全绿**〔后端 689 + 前端 180〕） |
 
-## 当前状态（2026年12月11日）
+## 当前状态（2026年12月14日）
 
-- 分支：`main`（入库输送线格载货穿梭车防撞门禁已合并，`858171f`）
+- 分支：`main`（清障/恢复串行化、缓冲位精确绑定、出库自动驶离输送线与冲突即刻空闲让道改造已合并，`497e61b`）
+- **清障/恢复串行化、缓冲位精确绑定、出库自动驶离输送线与冲突即刻空闲让道改造已完成**（2026年12月14日，零数据库迁移，后端 **759 通过**〔新增 3 个 WMS 单测 + 10 个 `StandbyAndYieldEvaluator` 单测 + 1 个 `SpaceReservationManager` 单测 + 3 个编排器单测 + 16 个 `WcsEngine` 单测 + 3 个真实 TCP E2E 用例〕+ 前端 **182 通过**〔新增 2 个缓冲位 ID 精确绑定与标签单测〕= **941 全绿**）：
+  - **缓冲位精确绑定**：`LayoutBufferDraft` 追加可选 `long? Id = null`，`LayoutService.PublishAsync` / `BuildPublishedView` 填充真实 `BufferPosition.Id`，前端 `toLayoutDraftDto` 剥离 `id`、`LiveMonitorView.vue` 按 `buffer.id === container.stagingBufferId` 精确 1:1 映射暂存徽标，彻底修复多缓冲位依次恢复时的徽标串扰并偿还阶段 7 技术债。
+  - **清障/恢复串行派单**：`InboundService` / `OutboundService` / `RelocationService` 前置标记 `WaitingForClearance` 且事务内逐条保存保证子任务 `Id` 严格递增；`WcsEngine.DispatchQueuedTasksAsync` 强制同父任务同类型（`Clearance`/`Restore`）前序全部 `Completed` 后才出发下一车；`LoadBlockedCargoCellsAsync` 豁免未执行 `Queued` 恢复任务目标空库位防止外层预锁误拦里层恢复。
+  - **出库自动驶离输送线**：新增 `TransferTaskType.LeaveConveyor` 与 `StandbyAndYieldEvaluator.SelectSafeConveyorStandbyCoord`；在自动确认与手动 `WaitingPickup` 两种模式下优先让位排队业务/恢复/低电量任务，否则自动驶离至保证本层全部输送线与充电桩可达的安全待命格；被高优先级任务抢占离格后自动取消陈旧 `LeaveConveyor`（`ALREADY_LEFT_CONVEYOR`）。
+  - **冲突即刻空闲车让道**：新增 `TransferTaskType.Yield`（优先级 `100`）、`SpaceReservationManager.HasWindowReservation` 与 `StandbyAndYieldEvaluator.SelectSafeYieldCoord`；通道、目标格及提升机出梯格刚进入冲突等待时即刻探测同层空闲无载货无任务穿梭车，生成让道任务驶离至不阻断输送线、充电桩与提升机进出路线的同层安全格；冲突等待计时保持正常推进（不重置 `ResourceWaitSince`），目标格保护放行空闲车与让道失败车，异常或非空闲障碍仍按原改道超限失败转人工介入。
 - **入库输送线格载货穿梭车防撞门禁修复已完成**（2026年12月11日，零数据库迁移，后端 **723 通过**〔新增 4 个模拟器防撞互锁单测 + 1 个预约持有者单测 + 5 个 WCS 双门禁单测 + 2 个真实 TCP E2E 用例〕+ 前端 **180 通过** = **903 全绿**）：`SimulationWorld` 登记穿梭车并提供锁安全的 `FindLoadedShuttleAt`，`ConveyorSimulator.TryPlan` 入库方向拦截载货非轿厢穿梭车（`CONVEYOR_BLOCKED_BY_LOADED_SHUTTLE`，放行空载车与出库）；`SpaceReservationManager` 新增 `TryGetCellHolder`；`WcsEngine` 新增 `HasLoadedShuttleAtConveyor` 并在 `DispatchQueuedTasksAsync`（选车前 + 抢占充电/`Start` 前保持 `Queued`）与 `ProcessCurrentStageAsync`（`TryAcquireConveyorPort` 之前拦截等待防死锁）落实双门禁，确保载货穿梭车离开输送线格后自动恢复入库派单。
 - **设备模拟器 Docker 运行态持久化改造已完成**（2026年12月10日，零数据库迁移，后端 **711 通过**〔新增 15 个模拟器持久化/恢复/重启 E2E 用例 + 1 个 Docker 部署契约用例〕+ 前端 **180 通过** = **891 全绿**）：新增 `WcsDemo.DeviceSimulator.Persistence`（Schema v1 快照 DTO、排除仿真参数的 SHA-256 布局结构指纹 `LayoutFingerprintCalculator`、原子 `.tmp` + `Flush(flushToDisk: true)` + `File.Move` 的 `JsonFileSimulatorStateStore` 与空实现 `NullSimulatorStateStore`）；三类设备实现运行态采集与 `DeviceFactory.Create` 两阶段安全恢复（先提升机/输送线锁定平面坐标，后穿梭车重建 `SimulationWorld` 轿厢绑定，`Busy -> Idle` 规范化、`Fault` 与 `ChargingSuppressedAtStation` 保留、缺省字段/越界/井道格/冲突轿厢安全降级）；`SimulatorHostedService` 落地启动校验恢复、离散变化即存、纯电量 2s 节流、仅仿真参数热重载保留设备位置、布局换版重置覆写、端口冲突回滚保态及 `StopAsync` 停机终刷；`simulator.Dockerfile` 与 `docker-compose.yml` 预先为 `${APP_UID}` 建权 `/app/state` 并挂载 `simulator_state` 命名卷默认开启持久化（`docker compose down -v` 同步清卷重置）。
 - **全系统统一中国北京时间（UTC+8）改造已完成**（2026年12月08日，零数据库迁移，后端 **695 通过** + 前端 **180 通过** = **875 全绿**）：新增 `WcsDemo.Domain.Common.BeijingTime`（固定 `+08:00` 偏移，墙钟 `DateTimeKind.Unspecified`），统一替换 Domain / Infrastructure / WMS / WCS / WebApi / Contracts 全部业务落库、单号/任务号与 SignalR 时间戳（WCS 内部计时器与 JWT `exp`/`nbf` 保持原单调/RFC 语义）；WebApi 控制器与 SignalR 注册 `BeijingDateTimeJsonConverter` / `BeijingDateTimeOffsetJsonConverter` 统一输出 `+08:00`；前端 `formatDateTime` / `formatBeijingDateTimeChinese` / `isBeijingToday` / `toBeijingIsoString` 强制按北京时间展示与判定今日，根治 MySQL `datetime(6)` 无时区读取与浏览器本地时区导致的 8 小时偏差。
@@ -62,6 +67,7 @@
 - 阶段 11 计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-08-shuttle-battery-status-and-inventory-fifo.md`（已完成）
 - 设备模拟器状态持久化计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-10-simulator-state-persistence.md`（已完成）
 - 入库输送线载货穿梭车防撞门禁计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-11-inbound-conveyor-loaded-shuttle-guard.md`（已完成）
+- 清障恢复串行化、缓冲位精确绑定、出库驶离输送线与冲突即刻空闲让道计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-14-clearance-ordering-buffer-binding-leave-conveyor-yield.md`（已完成）
 
 ## 待办 / 已延后的技术债（演进备忘）
 
@@ -74,8 +80,8 @@
   - 行版本/乐观锁：单体单调度循环下暂无需 `RowVersion` 列（留待独立 Worker 多实例演进时补充）
   - `ContainerStatus.InTransit`：保持以 `LocationStatus.Reserved` 阻止出库/移库/清障期间重复分配，留作未来在途精细态扩展
   - 同层多行订单共享前置阻挡时主任务间显式等待链、跨段联合缓冲位回溯留作后续增强
-- **阶段 7 延后**：
-  - `LiveMonitorView` 同层多缓冲位展示当前按缓冲位排序取模分配（因 `LayoutBufferDto` 未携带后端数值主键 ID），若需精确按单缓冲位 ID 映射可在后续扩展布局 DTO
+- **阶段 7 延后（已偿还）**：
+  - ~~`LiveMonitorView` 同层多缓冲位展示当前按缓冲位排序取模分配（因 `LayoutBufferDto` 未携带后端数值主键 ID）~~ — 已于 2026年12月14日由 `LayoutBufferDraft.Id` + `LiveMonitorView.vue` 按 ID 精确映射偿还
 - **阶段 8 实测与可选微调**：
   - 本机未安装 Docker CLI，4 个 `MySqlIntegrationTests` 与三服务 Docker 镜像构建由 GitHub Actions CI（`.github/workflows/ci.yml`）在推送后自动实测验证
   - 其余低优先级微调项（`Program.cs` 迁移传入 `ApplicationStopping`、`MySqlIntegrationTests` 细化 `MySqlErrorCode` 断言、CI MySQL 过滤步断言非零通过）记录为可选演进项
