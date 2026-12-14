@@ -235,7 +235,11 @@ public sealed class OutboundService(
 
                 await tasks.AddAsync(task, innerCt);
                 if (plan.ClearanceSteps.Count > 0)
+                {
+                    // 先标记等待清障再落库取 Id，避免并发调度线程在清障子任务落库前提前抢派父任务
+                    task.MarkWaitingForClearance();
                     tasksWithClearance.Add((task, plan.ClearanceSteps));
+                }
             }
 
             await operationLogs.AddAsync(

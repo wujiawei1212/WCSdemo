@@ -64,6 +64,9 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
     }
 
     private const int LeaveConveyorTaskPriority = 65;
+    private const int YieldTaskPriority = 100;
+    private const int MaxYieldTriggersPerTask = 3;
+    private static readonly TimeSpan YieldProbeCooldown = TimeSpan.FromSeconds(1);
 
     private readonly Dictionary<long, TaskExecutionContext> _activeTasks = new();
     private readonly Dictionary<string, DateTimeOffset> _shuttleIdleSince = new(StringComparer.OrdinalIgnoreCase);
@@ -665,6 +668,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 {
                     _reservations.ReleaseHoistTransfer(
                         hoistStage.ShuttleId, hoistStage.HoistId, hoistStage.TargetLayer, hoistStage.TargetExitCoord);
+                    ResetYieldStateForWaitCycle(ctx);
                     ctx.CurrentStage = null;
                 }
                 break;
@@ -707,6 +711,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             var arrivedTarget = session.RemainingPath.Count <= 2;
             _reservations.AdvanceMoveWindow(shuttleId, prev, curr, clearDirection: arrivedTarget);
             session.RemainingPath.RemoveAt(0);
+            ResetYieldStateForWaitCycle(ctx);
             if (session.RemainingPath.Count <= 1)
             {
                 _reservations.ReleaseUnusedWindow(shuttleId, curr);
@@ -1411,6 +1416,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 if (!acquiredTransfer)
                 {
                     await RecordWaitingAsync(ctx, hoist.ShuttleId, transferConflict ?? hoist.HoistId, now, ct);
+                    await TryTriggerImmediateIdleShuttleYieldForHoistExitAsync(ctx, hoist, now, ct);
                     return;
                 }
 
@@ -1427,6 +1433,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 }
 
                 ClearWaiting(ctx);
+                ResetYieldStateForWaitCycle(ctx);
                 ctx.HoistSubState = HoistTransferSubState.MovingLift;
                 await DispatchStepAsync(
                     ctx,
@@ -1454,6 +1461,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 if (!acquiredExit)
                 {
                     await RecordWaitingAsync(ctx, hoist.ShuttleId, conflict ?? hoist.HoistId, now, ct);
+                    await TryTriggerImmediateIdleShuttleYieldForHoistExitAsync(ctx, hoist, now, ct);
                     return;
                 }
 
@@ -1928,6 +1936,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             // 进入等待前立即释放未用前瞻 Window，只保留自身物理占位，防止双车相向互锁
             _reservations.ReleaseUnusedWindow(move.ShuttleId, currentCoord);
             await RecordWaitingAsync(ctx, move.ShuttleId, conflictKey ?? "WindowConflict", now, ct);
+            await TryTriggerImmediateIdleShuttleYieldAsync(ctx, move, currentCoord, now, ct);
             var timeoutOutcome = await TryHandleMoveWaitTimeoutAsync(ctx, move, currentCoord, now, ct);
             if (timeoutOutcome == MoveTimeoutOutcome.HoistSwitched)
                 return true;
@@ -1979,6 +1988,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             {
                 _reservations.ReleaseUnusedWindow(move.ShuttleId, currentCoord);
                 await RecordWaitingAsync(ctx, move.ShuttleId, retryConflict ?? "WindowConflict", now, ct);
+                await TryTriggerImmediateIdleShuttleYieldAsync(ctx, move, currentCoord, now, ct);
                 return false;
             }
         }
@@ -2062,8 +2072,19 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             : int.MaxValue;
         if (otherPhysical.Contains(move.Target) && (targetInWindow || manhattanToTarget <= lookaheadCount))
         {
-            ctx.ResourceWaitSince = now;
-            return MoveTimeoutOutcome.NotHandled;
+            // 若占用目标格的是“可让道的空闲无载货无任务穿梭车”或“本次已让道失败的挡路车”，不得无限重置计时器，
+            // 应允许正常累计改道失败直至达上限失败转人工介入
+            var targetHolderUnblockableByWait = _reservations.TryGetCellHolder(move.Target, out var targetHolderId)
+                && !string.IsNullOrWhiteSpace(targetHolderId)
+                && !string.Equals(targetHolderId, move.ShuttleId, StringComparison.OrdinalIgnoreCase)
+                && (ctx.FailedYieldBlockerIds.Contains(targetHolderId)
+                    || await IsEligibleIdleYieldShuttleAsync(topology, targetHolderId, currentCoord.Layer, ct));
+
+            if (!targetHolderUnblockableByWait)
+            {
+                ctx.ResourceWaitSince = now;
+                return MoveTimeoutOutcome.NotHandled;
+            }
         }
 
         var blockedCargo = await LoadBlockedCargoCellsAsync(ct);
@@ -2178,6 +2199,341 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         // 重置等待起始时间，下个超时周期再试
         ctx.ResourceWaitSince = now;
         return MoveTimeoutOutcome.NotHandled;
+    }
+
+    private static void ResetYieldStateForWaitCycle(TaskExecutionContext ctx)
+    {
+        ctx.ActiveYieldTaskId = null;
+        ctx.ActiveYieldShuttleId = null;
+        ctx.FailedYieldBlockerIds.Clear();
+        ctx.LastYieldProbeAt = null;
+    }
+
+    /// <summary>
+    /// 刚进入冲突等待时立即探测受阻路径首个障碍物：若为同层在线已上报、空闲无载货非轿厢、
+    /// 不持移动窗口且无活跃/排队任务的真实穿梭车，则立即生成高优先级 Yield 让道任务。
+    /// 严禁重置 ctx.ResourceWaitSince，确保异常让道时仍按既有超时与改道上限失败兜底。
+    /// </summary>
+    private async Task TryTriggerImmediateIdleShuttleYieldAsync(
+        TaskExecutionContext ctx,
+        ShuttleMoveStage move,
+        GridCoord currentCoord,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        var topology = _topology;
+        if (topology is null || ctx.TaskType == TransferTaskType.Yield)
+            return;
+
+        if (!await CanProceedYieldProbeAsync(ctx, now, ct))
+            return;
+
+        IReadOnlyList<GridCoord>? intendedPath;
+        HashSet<GridCoord>? loadedBlockedCargo = null;
+        if (ctx.ActiveMoveSession is { RemainingPath.Count: >= 2 } session
+            && session.RemainingPath[0] == currentCoord)
+        {
+            intendedPath = session.RemainingPath;
+        }
+        else
+        {
+            loadedBlockedCargo = await LoadBlockedCargoCellsAsync(ct);
+            var occupiedStations = _reservations.GetOccupiedChargingStationCoords(move.ShuttleId);
+            intendedPath = _routePlanner.FindPath(
+                topology,
+                currentCoord,
+                move.Target,
+                move.IsLoaded,
+                loadedBlockedCargo,
+                occupiedStations,
+                dynamicAvoidCells: null,
+                preferConflictFree: false,
+                allowFallbackOnDynamicBlock: true,
+                allowHoistAccess: false);
+        }
+
+        if (intendedPath is null || intendedPath.Count < 2)
+            return;
+
+        string? blockerId = null;
+        foreach (var pathCell in intendedPath.Skip(1))
+        {
+            if (_reservations.TryGetCellHolder(pathCell, out var holderId)
+                && !string.IsNullOrWhiteSpace(holderId)
+                && !string.Equals(holderId, move.ShuttleId, StringComparison.OrdinalIgnoreCase))
+            {
+                blockerId = holderId;
+                break;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(blockerId))
+            return;
+
+        await TryCreateOrBindYieldForBlockerAsync(
+            ctx,
+            topology,
+            blockedShuttleId: move.ShuttleId,
+            blockedShuttleCoord: currentCoord,
+            blockedTaskTarget: move.Target,
+            blockedTaskIsLoaded: move.IsLoaded,
+            blockedTaskPathCells: intendedPath.ToHashSet(),
+            layer: currentCoord.Layer,
+            blockerId: blockerId,
+            now: now,
+            preloadedBlockedCargo: loadedBlockedCargo,
+            ct: ct);
+    }
+
+    /// <summary>
+    /// 跨层出梯等待（WaitingLiftAcquire / ExitingHoist）受阻时，若目标层外侧出梯格被同层空闲无载货无任务穿梭车占住，
+    /// 立即生成高优先级 Yield 让道任务腾出出梯格（严禁重置 ctx.ResourceWaitSince）。
+    /// </summary>
+    private async Task TryTriggerImmediateIdleShuttleYieldForHoistExitAsync(
+        TaskExecutionContext ctx,
+        HoistTransferStage hoist,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        var topology = _topology;
+        if (topology is null || ctx.TaskType == TransferTaskType.Yield)
+            return;
+
+        if (!await CanProceedYieldProbeAsync(ctx, now, ct))
+            return;
+
+        if (!_reservations.TryGetCellHolder(hoist.TargetExitCoord, out var blockerId)
+            || string.IsNullOrWhiteSpace(blockerId)
+            || string.Equals(blockerId, hoist.ShuttleId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        await TryCreateOrBindYieldForBlockerAsync(
+            ctx,
+            topology,
+            blockedShuttleId: hoist.ShuttleId,
+            blockedShuttleCoord: hoist.TargetExitCoord,
+            blockedTaskTarget: hoist.TargetExitCoord,
+            blockedTaskIsLoaded: hoist.IsLoaded,
+            blockedTaskPathCells: new HashSet<GridCoord> { hoist.TargetExitCoord },
+            layer: hoist.TargetLayer,
+            blockerId: blockerId,
+            now: now,
+            preloadedBlockedCargo: null,
+            ct: ct);
+    }
+
+    private async Task<bool> CanProceedYieldProbeAsync(
+        TaskExecutionContext ctx,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        if (ctx.ActiveYieldTaskId.HasValue)
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var taskRepo = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var activeYieldTask = await taskRepo.GetByIdAsync(ctx.ActiveYieldTaskId.Value, ct);
+            if (activeYieldTask is { Status: TransferTaskStatus.Queued or TransferTaskStatus.Executing })
+                return false;
+
+            if (activeYieldTask is { Status: TransferTaskStatus.Failed or TransferTaskStatus.Cancelled })
+            {
+                if (!string.IsNullOrWhiteSpace(ctx.ActiveYieldShuttleId))
+                    ctx.FailedYieldBlockerIds.Add(ctx.ActiveYieldShuttleId);
+                ctx.ActiveYieldTaskId = null;
+                ctx.ActiveYieldShuttleId = null;
+                return false;
+            }
+
+            // Completed 或记录不存在：清空本轮让道绑定，继续检查后续挡路空闲车
+            ctx.ActiveYieldTaskId = null;
+            ctx.ActiveYieldShuttleId = null;
+        }
+
+        if (ctx.YieldTriggerCount >= MaxYieldTriggersPerTask)
+            return false;
+
+        if (ctx.LastYieldProbeAt.HasValue && now - ctx.LastYieldProbeAt.Value < YieldProbeCooldown)
+            return false;
+
+        return true;
+    }
+
+    private async Task TryCreateOrBindYieldForBlockerAsync(
+        TaskExecutionContext ctx,
+        WcsGridTopology topology,
+        string blockedShuttleId,
+        GridCoord blockedShuttleCoord,
+        GridCoord blockedTaskTarget,
+        bool blockedTaskIsLoaded,
+        IReadOnlySet<GridCoord> blockedTaskPathCells,
+        int layer,
+        string blockerId,
+        DateTimeOffset now,
+        HashSet<GridCoord>? preloadedBlockedCargo,
+        CancellationToken ct)
+    {
+        if (ctx.FailedYieldBlockerIds.Contains(blockerId))
+            return;
+
+        // 优先复用归属同一挡路车的在途/排队 Yield 任务，避免多车同堵时重复生成
+        using (var checkScope = _scopeFactory.CreateScope())
+        {
+            var checkTaskRepo = checkScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var queuedYields = await checkTaskRepo.ListAllAsync(TransferTaskStatus.Queued, TransferTaskType.Yield, 200, ct);
+            var executingYields = await checkTaskRepo.ListAllAsync(TransferTaskStatus.Executing, TransferTaskType.Yield, 200, ct);
+            var existingYield = queuedYields.Concat(executingYields).FirstOrDefault(t =>
+                string.Equals(t.OrderNo, blockerId, StringComparison.OrdinalIgnoreCase));
+            if (existingYield is not null)
+            {
+                ctx.ActiveYieldTaskId = existingYield.Id;
+                ctx.ActiveYieldShuttleId = existingYield.OrderNo ?? blockerId;
+                return;
+            }
+        }
+
+        if (!await IsEligibleIdleYieldShuttleAsync(topology, blockerId, layer, ct))
+            return;
+
+        var blockerState = _stateStore.TryGet(blockerId);
+        if (blockerState?.Position is not GridCoord blockerCoord)
+            return;
+
+        var canonicalBlockerId = blockerState.DeviceId;
+        var blockedCargo = preloadedBlockedCargo ?? await LoadBlockedCargoCellsAsync(ct);
+        var occupiedCellsByOthersOfBlocker = _reservations.GetOccupiedCellsByOthers(canonicalBlockerId);
+        var physicalCellsByOthersOfBlocker = _reservations.GetPhysicalCellsByOthers(canonicalBlockerId);
+        var physicalCellsByOthersOfBlockedShuttle = _reservations.GetPhysicalCellsByOthers(blockedShuttleId);
+        var occupiedStationsByOthers = _reservations.GetOccupiedChargingStationCoords(canonicalBlockerId);
+        var occupiedConveyors = _reservations.GetOccupiedConveyorCoords(topology);
+        var otherShuttlesOnSameLayer = CollectOtherActiveShuttlesOnLayer(topology, layer, canonicalBlockerId);
+
+        var yieldCoord = StandbyAndYieldEvaluator.SelectSafeYieldCoord(
+            topology,
+            _routePlanner,
+            blockerCoord,
+            blockedShuttleCoord,
+            blockedTaskTarget,
+            blockedTaskIsLoaded,
+            blockedTaskPathCells,
+            occupiedCellsByOthersOfBlocker,
+            physicalCellsByOthersOfBlocker,
+            physicalCellsByOthersOfBlockedShuttle,
+            occupiedStationsByOthers,
+            occupiedConveyors,
+            otherShuttlesOnSameLayer,
+            blockedCargo);
+
+        if (!yieldCoord.HasValue)
+        {
+            ctx.LastYieldProbeAt = now;
+            return;
+        }
+
+        var utcNow = BeijingTime.FromDateTimeOffset(now);
+        var taskNo = $"YLD-{utcNow:HHmmss}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
+        var sourceCode = WcsGridTopology.FormatLocationCode(blockerCoord.Row, blockerCoord.Column, blockerCoord.Layer);
+        var targetCode = WcsGridTopology.FormatLocationCode(yieldCoord.Value.Row, yieldCoord.Value.Column, yieldCoord.Value.Layer);
+
+        TransferTask yieldTask;
+        using (var createScope = _scopeFactory.CreateScope())
+        {
+            var taskRepo = createScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var eventRepo = createScope.ServiceProvider.GetRequiredService<ITaskEventRepository>();
+            var uow = createScope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+
+            yieldTask = new TransferTask(
+                taskNo,
+                TransferTaskType.Yield,
+                YieldTaskPriority,
+                sourceCode,
+                targetCode,
+                orderNo: canonicalBlockerId);
+            await taskRepo.AddAsync(yieldTask, ct);
+            await eventRepo.AddAsync(
+                new TaskEvent(
+                    ctx.TaskId,
+                    TaskEventType.Reroute,
+                    $"触发冲突等待，检测到空闲无载货穿梭车 {canonicalBlockerId} 占道，已立即生成让道任务 {taskNo}（{sourceCode} -> {targetCode}）"),
+                ct);
+            await uow.SaveChangesAsync(ct);
+        }
+
+        // 严禁修改或重置 ctx.ResourceWaitSince，确保让道异常时原等待计时器持续正常推进
+        ctx.YieldTriggerCount++;
+        ctx.ActiveYieldTaskId = yieldTask.Id;
+        ctx.ActiveYieldShuttleId = canonicalBlockerId;
+        ctx.LastYieldProbeAt = null;
+        _pendingLeaveConveyorShuttles.Remove(canonicalBlockerId);
+        _clientManager.PostWakeup("YieldTaskCreated");
+
+        _logger.LogInformation(
+            "任务 {TaskNo} 触发冲突等待，检测到空闲无载货穿梭车 {BlockerId} 占道，已立即生成让道任务 {YieldTaskNo}（{SourceCode} -> {TargetCode}）",
+            ctx.TaskNo, canonicalBlockerId, taskNo, sourceCode, targetCode);
+    }
+
+    private async Task<bool> IsEligibleIdleYieldShuttleAsync(
+        WcsGridTopology topology,
+        string blockerId,
+        int layer,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(blockerId))
+            return false;
+
+        var isKnownShuttle = topology.GetShuttles()
+            .Any(s => string.Equals(s.DeviceId, blockerId, StringComparison.OrdinalIgnoreCase));
+        if (!isKnownShuttle)
+            return false;
+
+        var state = _stateStore.TryGet(blockerId);
+        if (state is null
+            || !state.IsConnected
+            || !state.HasReported
+            || state.State != DeviceRunState.Idle
+            || state.IsLoaded
+            || state.InHoist
+            || state.Position is not GridCoord pos
+            || pos.Layer != layer)
+        {
+            return false;
+        }
+
+        if (_activeTasks.Values.Any(c =>
+            string.Equals(c.AssignedShuttleId, blockerId, StringComparison.OrdinalIgnoreCase)
+            || c.HasInFlightForDevice(blockerId)))
+        {
+            return false;
+        }
+
+        if (_reservations.HasWindowReservation(blockerId))
+            return false;
+
+        using var scope = _scopeFactory.CreateScope();
+        var taskRepo = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+        var stepRepo = scope.ServiceProvider.GetRequiredService<ITaskStepRepository>();
+
+        var queuedTasks = await taskRepo.ListAllAsync(TransferTaskStatus.Queued, null, 200, ct);
+        var executingTasks = await taskRepo.ListAllAsync(TransferTaskStatus.Executing, null, 200, ct);
+        foreach (var task in queuedTasks.Concat(executingTasks))
+        {
+            if (IsDeviceAuxiliaryTask(task.Type)
+                && string.Equals(task.OrderNo, blockerId, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var steps = await stepRepo.ListByTaskAsync(task.Id, ct);
+            var recentShuttleId = ResolveMostRecentShuttleId(topology, steps);
+            if (!string.IsNullOrWhiteSpace(recentShuttleId)
+                && string.Equals(recentShuttleId, blockerId, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private async Task DispatchQueuedTasksAsync(DateTimeOffset now, CancellationToken ct)

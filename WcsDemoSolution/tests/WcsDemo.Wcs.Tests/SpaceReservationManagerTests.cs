@@ -291,4 +291,32 @@ public sealed class SpaceReservationManagerTests
         Assert.False(mgr.TryGetCellHolder(next, out var releasedHolder));
         Assert.Null(releasedHolder);
     }
+
+    [Fact]
+    public void HasWindowReservation_DistinguishesPhysicalOnlyFromActiveMoveWindow()
+    {
+        var mgr = new SpaceReservationManager(new TestTimeProvider());
+        var start = new GridCoord(1, 2, 1);
+        var next = new GridCoord(1, 2, 2);
+
+        // 未登记任何预约时返回 false
+        Assert.False(mgr.HasWindowReservation("SHUTTLE-01"));
+        Assert.False(mgr.HasWindowReservation(""));
+
+        // 仅持有 Physical 物理占位时返回 false
+        mgr.RegisterPhysicalCell("SHUTTLE-01", start);
+        Assert.False(mgr.HasWindowReservation("SHUTTLE-01"));
+
+        // 申请移动前瞻窗口（持有 Window 格）后返回 true（忽略大小写）
+        Assert.True(mgr.TryAcquireMoveWindow("SHUTTLE-01", taskId: 60, [start, next], windowAhead: 1, out _));
+        Assert.True(mgr.HasWindowReservation("SHUTTLE-01"));
+        Assert.True(mgr.HasWindowReservation("shuttle-01"));
+        Assert.False(mgr.HasWindowReservation("SHUTTLE-02"));
+
+        // 释放未用窗口后恢复 false（Physical 仍保留）
+        mgr.ReleaseUnusedWindow("SHUTTLE-01", start);
+        Assert.False(mgr.HasWindowReservation("SHUTTLE-01"));
+        Assert.True(mgr.TryGetCellHolder(start, out var holder));
+        Assert.Equal("SHUTTLE-01", holder);
+    }
 }

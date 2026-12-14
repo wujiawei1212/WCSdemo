@@ -1492,4 +1492,284 @@ public sealed class WcsSimulatorEndToEndTests
             },
             timeout: TimeSpan.FromSeconds(15));
     }
+
+    [Fact]
+    public async Task RealTcp_TwoLevelBlindAlleyClearanceAndRestore_ExecutesStrictlySerialized()
+    {
+        var ports = AllocateDistinctPorts(3);
+        var cells = new List<LayoutCellDraft>
+        {
+            // Row 1：上通道 + BUF-1(1,4)
+            new(1, 1, 1, GridCellKind.Aisle, Domain.Layout.GridDirection.East | Domain.Layout.GridDirection.South),
+            new(1, 1, 2, GridCellKind.Aisle, Domain.Layout.GridDirection.West | Domain.Layout.GridDirection.East),
+            new(1, 1, 3, GridCellKind.Aisle, Domain.Layout.GridDirection.West | Domain.Layout.GridDirection.East),
+            new(1, 1, 4, GridCellKind.Buffer, Domain.Layout.GridDirection.West),
+
+            // Row 2：盲巷深库位行（入口 (2,1) -> 外层 (2,2) -> 里层 (2,3) -> 目标深层 (2,4)）
+            new(1, 2, 1, GridCellKind.Aisle, Domain.Layout.GridDirection.North | Domain.Layout.GridDirection.East | Domain.Layout.GridDirection.South),
+            new(1, 2, 2, GridCellKind.Location, Domain.Layout.GridDirection.West | Domain.Layout.GridDirection.East),
+            new(1, 2, 3, GridCellKind.Location, Domain.Layout.GridDirection.West | Domain.Layout.GridDirection.East),
+            new(1, 2, 4, GridCellKind.Location, Domain.Layout.GridDirection.West),
+
+            // Row 3：输送线 CONVEYOR-01(3,1) + 下通道 + BUF-2(3,4)
+            new(1, 3, 1, GridCellKind.Conveyor, Domain.Layout.GridDirection.North | Domain.Layout.GridDirection.East | Domain.Layout.GridDirection.South),
+            new(1, 3, 2, GridCellKind.Aisle, Domain.Layout.GridDirection.West | Domain.Layout.GridDirection.East),
+            new(1, 3, 3, GridCellKind.Aisle, Domain.Layout.GridDirection.West | Domain.Layout.GridDirection.East),
+            new(1, 3, 4, GridCellKind.Buffer, Domain.Layout.GridDirection.West),
+
+            // Row 4：备用安全过道、双车初始停靠区与充电桩 (4,4)
+            new(1, 4, 1, GridCellKind.Aisle, Domain.Layout.GridDirection.North | Domain.Layout.GridDirection.East),
+            new(1, 4, 2, GridCellKind.Aisle, Domain.Layout.GridDirection.West | Domain.Layout.GridDirection.East),
+            new(1, 4, 3, GridCellKind.Aisle, Domain.Layout.GridDirection.West | Domain.Layout.GridDirection.East),
+            new(1, 4, 4, GridCellKind.ChargingStation, Domain.Layout.GridDirection.West),
+        };
+
+        var draft = new LayoutDraft(
+            "E2E双层清障串行仓",
+            4,
+            4,
+            1,
+            cells,
+            [
+                new LayoutDeviceDraft("SHUTTLE-01", DeviceKind.Shuttle, ports[0], 4, 2, 1, 90),
+                new LayoutDeviceDraft("SHUTTLE-02", DeviceKind.Shuttle, ports[1], 4, 3, 1, 90),
+                new LayoutDeviceDraft("CONVEYOR-01", DeviceKind.Conveyor, ports[2], 3, 1, 1, null),
+            ]);
+
+        await using var harness = await E2EHarness.StartAsync(draft, travelSecondsPerCell: 0.04);
+        var stateStore = harness.Services.GetRequiredService<WcsDemo.Wcs.State.DeviceStateStore>();
+
+        using (var scope = harness.Services.CreateScope())
+        {
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+            var containers = scope.ServiceProvider.GetRequiredService<IContainerRepository>();
+            var outbound = scope.ServiceProvider.GetRequiredService<IOutboundService>();
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+
+            var itemBlk = await items.CreateAsync("SKU-E2E-BLK", "深巷道阻挡物料", "标准箱");
+            var itemTgt = await items.CreateAsync("SKU-E2E-TGT", "深巷道目标出库物料", "标准箱");
+
+            var locOuter = (await locations.GetByCodeAsync("R2-C02-L01"))!;
+            var locInner = (await locations.GetByCodeAsync("R2-C03-L01"))!;
+            var locTarget = (await locations.GetByCodeAsync("R2-C04-L01"))!;
+            locOuter.Occupy();
+            locInner.Occupy();
+            locTarget.Occupy();
+
+            await containers.AddAsync(new Container("CTN-E2E-OUTER", itemBlk.Id, 5, locOuter.Id));
+            await containers.AddAsync(new Container("CTN-E2E-INNER", itemBlk.Id, 5, locInner.Id));
+            await containers.AddAsync(new Container("CTN-E2E-TARGET", itemTgt.Id, 5, locTarget.Id));
+            await db.SaveChangesAsync();
+
+            await outbound.CreateAsync("OUT-E2E-DEEP-2", [new OrderLineInput(itemTgt.Id, 5)]);
+            await outbound.AllocateAsync("OUT-E2E-DEEP-2", "e2e");
+            await outbound.StartPickingAsync("OUT-E2E-DEEP-2", "e2e");
+        }
+        harness.Engine.NotifyWakeup("e2e-two-level-clearance");
+
+        // 等待两笔清障 + 出库 + 驶离输送线 + 两笔恢复全部完成
+        await harness.WaitUntilAsync(
+            async sp =>
+            {
+                var outbound = sp.GetRequiredService<IOutboundService>();
+                var tasks = sp.GetRequiredService<ITransferTaskRepository>();
+                var order = await outbound.GetByNoAsync("OUT-E2E-DEEP-2");
+                if (order?.Status != OutboundOrderStatus.Completed)
+                    return false;
+
+                var restores = await tasks.ListAllAsync(type: TransferTaskType.Restore);
+                var leaveDone = (await tasks.ListAllAsync(type: TransferTaskType.LeaveConveyor))
+                    .Any(t => t.Status == TransferTaskStatus.Completed);
+                var s1 = stateStore.TryGet("SHUTTLE-01");
+                var s2 = stateStore.TryGet("SHUTTLE-02");
+                var conveyorCoord = new WcsDemo.Wcs.Topology.GridCoord(1, 3, 1);
+                var noShuttleOnConveyor = s1?.Position != conveyorCoord && s2?.Position != conveyorCoord;
+                return restores.Count == 2
+                    && restores.All(r => r.Status == TransferTaskStatus.Completed)
+                    && leaveDone
+                    && noShuttleOnConveyor;
+            },
+            timeout: TimeSpan.FromSeconds(25),
+            describeOnTimeout: async sp =>
+            {
+                var tasks = sp.GetRequiredService<ITransferTaskRepository>();
+                var all = await tasks.ListAllAsync();
+                var s1 = stateStore.TryGet("SHUTTLE-01");
+                var s2 = stateStore.TryGet("SHUTTLE-02");
+                return $"S1=({s1?.State},{s1?.Position},loaded={s1?.IsLoaded}), S2=({s2?.State},{s2?.Position},loaded={s2?.IsLoaded}), Tasks=[{string.Join(", ", all.Select(t => $"{t.Id}:{t.TaskNo}:{t.Type}={t.Status}(src={t.SourceCode},dst={t.TargetCode},err={t.ErrorCode})"))}]";
+            });
+
+        using (var verifyScope = harness.Services.CreateScope())
+        {
+            var tasks = verifyScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var locations = verifyScope.ServiceProvider.GetRequiredService<ILocationRepository>();
+            var containers = verifyScope.ServiceProvider.GetRequiredService<IContainerRepository>();
+
+            var clearances = (await tasks.ListAllAsync(type: TransferTaskType.Clearance))
+                .OrderBy(t => t.Id)
+                .ToList();
+            Assert.Equal(2, clearances.Count);
+            Assert.All(clearances, c => Assert.Equal(TransferTaskStatus.Completed, c.Status));
+            // 严格由外到里串行：外层 R2-C02 先完成，里层 R2-C03 才开始
+            Assert.Equal("R2-C02-L01", clearances[0].SourceCode);
+            Assert.Equal("R2-C03-L01", clearances[1].SourceCode);
+            Assert.NotNull(clearances[0].FinishedAt);
+            Assert.NotNull(clearances[1].StartedAt);
+            Assert.True(clearances[0].FinishedAt <= clearances[1].StartedAt,
+                $"清障未严格串行：C1.FinishedAt={clearances[0].FinishedAt:O}, C2.StartedAt={clearances[1].StartedAt:O}");
+
+            var outboundTask = Assert.Single(await tasks.ListAllAsync(type: TransferTaskType.Outbound));
+            Assert.Equal(TransferTaskStatus.Completed, outboundTask.Status);
+            Assert.NotNull(clearances[1].FinishedAt);
+            Assert.NotNull(outboundTask.StartedAt);
+            Assert.True(clearances[1].FinishedAt <= outboundTask.StartedAt,
+                $"出库未等待全部清障完成：C2.FinishedAt={clearances[1].FinishedAt:O}, Outbound.StartedAt={outboundTask.StartedAt:O}");
+
+            var leaveTasks = await tasks.ListAllAsync(type: TransferTaskType.LeaveConveyor);
+            Assert.NotEmpty(leaveTasks);
+            Assert.All(leaveTasks, l => Assert.Equal(TransferTaskStatus.Completed, l.Status));
+
+            var restores = (await tasks.ListAllAsync(type: TransferTaskType.Restore))
+                .OrderBy(t => t.Id)
+                .ToList();
+            Assert.Equal(2, restores.Count);
+            Assert.All(restores, r => Assert.Equal(TransferTaskStatus.Completed, r.Status));
+            // 严格由里到外串行：里层 R2-C03 先恢复完成，外层 R2-C02 才开始恢复
+            Assert.Equal("R2-C03-L01", restores[0].TargetCode);
+            Assert.Equal("R2-C02-L01", restores[1].TargetCode);
+            Assert.NotNull(restores[0].FinishedAt);
+            Assert.NotNull(restores[1].StartedAt);
+            Assert.True(restores[0].FinishedAt <= restores[1].StartedAt,
+                $"恢复未严格串行：R1.FinishedAt={restores[0].FinishedAt:O}, R2.StartedAt={restores[1].StartedAt:O}");
+
+            // 验证数据库库位与容器终态完全一致
+            var locOuter = (await locations.GetByCodeAsync("R2-C02-L01"))!;
+            var locInner = (await locations.GetByCodeAsync("R2-C03-L01"))!;
+            var locTarget = (await locations.GetByCodeAsync("R2-C04-L01"))!;
+            Assert.Equal(LocationStatus.Occupied, locOuter.Status);
+            Assert.Equal(LocationStatus.Occupied, locInner.Status);
+            Assert.Equal(LocationStatus.Free, locTarget.Status);
+
+            var allContainers = await containers.ListAllAsync();
+            var cOuter = Assert.Single(allContainers, c => c.Barcode == "CTN-E2E-OUTER");
+            var cInner = Assert.Single(allContainers, c => c.Barcode == "CTN-E2E-INNER");
+            Assert.Equal(ContainerStatus.InStock, cOuter.Status);
+            Assert.Equal(locOuter.Id, cOuter.LocationId);
+            Assert.Null(cOuter.StagingBufferId);
+            Assert.Equal(ContainerStatus.InStock, cInner.Status);
+            Assert.Equal(locInner.Id, cInner.LocationId);
+            Assert.Null(cInner.StagingBufferId);
+        }
+    }
+
+    [Fact]
+    public async Task RealTcp_ConflictWait_IdleUnloadedShuttleImmediatelyYieldsAndUnblocksWorkingShuttle()
+    {
+        var ports = AllocateDistinctPorts(3);
+        var cells = new List<LayoutCellDraft>
+        {
+            // 单层 3x5 完整联通窄通道布局：
+            // Row 1: 输送线 (1,1) -- 入口割点 (1,2) | 充电桩入口割点 (1,3) -- 充电桩 (1,4) | (1,5) 空库位
+            new(1, 1, 1, GridCellKind.Conveyor, Domain.Layout.GridDirection.East),
+            new(1, 1, 2, GridCellKind.Aisle, Domain.Layout.GridDirection.West | Domain.Layout.GridDirection.South),
+            new(1, 1, 3, GridCellKind.Aisle, Domain.Layout.GridDirection.South | Domain.Layout.GridDirection.East),
+            new(1, 1, 4, GridCellKind.ChargingStation, Domain.Layout.GridDirection.West),
+            new(1, 1, 5, GridCellKind.Location, Domain.Layout.GridDirection.South),
+
+            // Row 2: 窄通道主干（无并行绕行路）
+            new(1, 2, 1, GridCellKind.Location, Domain.Layout.GridDirection.East | Domain.Layout.GridDirection.South),
+            new(1, 2, 2, GridCellKind.Aisle, Domain.Layout.GridDirection.West | Domain.Layout.GridDirection.North | Domain.Layout.GridDirection.East | Domain.Layout.GridDirection.South),
+            new(1, 2, 3, GridCellKind.Aisle, Domain.Layout.GridDirection.West | Domain.Layout.GridDirection.North | Domain.Layout.GridDirection.South | Domain.Layout.GridDirection.East),
+            new(1, 2, 4, GridCellKind.Aisle, Domain.Layout.GridDirection.West | Domain.Layout.GridDirection.East | Domain.Layout.GridDirection.South),
+            new(1, 2, 5, GridCellKind.Location, Domain.Layout.GridDirection.West | Domain.Layout.GridDirection.North | Domain.Layout.GridDirection.South),
+
+            // Row 3: 安全侧向缓冲格 (3,3) 与其余侧向叶库位
+            new(1, 3, 1, GridCellKind.Location, Domain.Layout.GridDirection.North),
+            new(1, 3, 2, GridCellKind.Location, Domain.Layout.GridDirection.North),
+            new(1, 3, 3, GridCellKind.Buffer, Domain.Layout.GridDirection.North),
+            new(1, 3, 4, GridCellKind.Location, Domain.Layout.GridDirection.North),
+            new(1, 3, 5, GridCellKind.Location, Domain.Layout.GridDirection.North),
+        };
+
+        var draft = new LayoutDraft(
+            "E2E窄通道即时让道仓",
+            3,
+            5,
+            1,
+            cells,
+            [
+                new LayoutDeviceDraft("SHUTTLE-01", DeviceKind.Shuttle, ports[0], 2, 1, 1, 90),
+                new LayoutDeviceDraft("SHUTTLE-02", DeviceKind.Shuttle, ports[1], 2, 3, 1, 90),
+                new LayoutDeviceDraft("CONVEYOR-01", DeviceKind.Conveyor, ports[2], 1, 1, 1, null),
+            ]);
+
+        // 保持默认 WaitTimeoutSeconds = 60, RerouteLimit = 1
+        await using var harness = await E2EHarness.StartAsync(draft, travelSecondsPerCell: 0.04);
+        var stateStore = harness.Services.GetRequiredService<WcsDemo.Wcs.State.DeviceStateStore>();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+
+        long moveTaskId;
+        using (var scope = harness.Services.CreateScope())
+        {
+            var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+            var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+            var containers = scope.ServiceProvider.GetRequiredService<IContainerRepository>();
+            var relocation = scope.ServiceProvider.GetRequiredService<IRelocationService>();
+            var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+
+            var item = await items.CreateAsync("SKU-E2E-YLD", "即时让道移库物料", "标准箱");
+            var src = (await locations.GetByCodeAsync("R2-C01-L01"))!;
+            var dst = (await locations.GetByCodeAsync("R2-C05-L01"))!;
+            src.Occupy();
+            var ctn = new Container("CTN-E2E-YLD", item.Id, 5, src.Id);
+            await containers.AddAsync(ctn);
+            await db.SaveChangesAsync();
+
+            await relocation.CreateAndStartAsync(ctn.Id, dst.Id, "e2e");
+            moveTaskId = (await tasks.ListAllAsync(type: TransferTaskType.Move)).Single().Id;
+        }
+        harness.Engine.NotifyWakeup("e2e-immediate-yield");
+
+        // 必须在远小于 60s（15s 内）自动完成让道并打通移库任务闭环
+        await harness.WaitUntilAsync(
+            async sp =>
+            {
+                var tasks = sp.GetRequiredService<ITransferTaskRepository>();
+                var move = await tasks.GetByIdAsync(moveTaskId);
+                return move?.Status == TransferTaskStatus.Completed;
+            },
+            timeout: TimeSpan.FromSeconds(15),
+            describeOnTimeout: async sp =>
+            {
+                var tasks = sp.GetRequiredService<ITransferTaskRepository>();
+                var all = await tasks.ListAllAsync();
+                var s1 = stateStore.TryGet("SHUTTLE-01");
+                var s2 = stateStore.TryGet("SHUTTLE-02");
+                return $"S1=({s1?.State},{s1?.Position},loaded={s1?.IsLoaded}), S2=({s2?.State},{s2?.Position},loaded={s2?.IsLoaded}), Tasks=[{string.Join(", ", all.Select(t => $"{t.TaskNo}:{t.Type}={t.Status}(err={t.ErrorCode})"))}]";
+            });
+        sw.Stop();
+
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(20), $"预期远小于 60s 内完成即时让道，实际耗时 {sw.Elapsed.TotalSeconds:F2}s");
+
+        using (var verifyScope = harness.Services.CreateScope())
+        {
+            var tasks = verifyScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var moveTask = (await tasks.GetByIdAsync(moveTaskId))!;
+            Assert.Equal(TransferTaskStatus.Completed, moveTask.Status);
+            Assert.Equal(0, moveTask.RerouteCount);
+
+            var yieldTask = Assert.Single(await tasks.ListAllAsync(type: TransferTaskType.Yield));
+            Assert.Equal(TransferTaskStatus.Completed, yieldTask.Status);
+            Assert.StartsWith("YLD-", yieldTask.TaskNo);
+            Assert.Equal(100, yieldTask.Priority);
+            Assert.Equal("SHUTTLE-02", yieldTask.OrderNo);
+            Assert.Equal("R3-C03-L01", yieldTask.TargetCode);
+        }
+
+        var s2Final = stateStore.TryGet("SHUTTLE-02");
+        Assert.NotNull(s2Final);
+        Assert.Equal(new WcsDemo.Wcs.Topology.GridCoord(1, 3, 3), s2Final!.Position);
+    }
 }

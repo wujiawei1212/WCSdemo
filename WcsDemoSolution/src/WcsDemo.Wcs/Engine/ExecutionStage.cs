@@ -201,4 +201,19 @@ public sealed class TaskExecutionContext
 
     /// <summary>闲时补电任务抢占取消原因码。</summary>
     public string? PreemptReason { get; set; }
+
+    /// <summary>本次任务已触发空闲车让道的累计次数（防死循环上限保护）。</summary>
+    public int YieldTriggerCount { get; set; }
+
+    /// <summary>当前正在等待完成的让道任务主键。</summary>
+    public long? ActiveYieldTaskId { get; set; }
+
+    /// <summary>当前正在让道的挡路空闲穿梭车编号。</summary>
+    public string? ActiveYieldShuttleId { get; set; }
+
+    /// <summary>当前等待周期内让道失败过的挡路穿梭车集合（防止异常让道车无限重刷，交由正常超时重试失败兜底）。</summary>
+    public HashSet<string> FailedYieldBlockerIds { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>最近一次探测让道目标失败的时间戳（用于无安全格时轻量节流，避免每 200ms 高频查询）。</summary>
+    public DateTimeOffset? LastYieldProbeAt { get; set; }
 }

@@ -7218,4 +7218,714 @@ public sealed class WcsEngineTests
         Assert.Equal((2, 3, 1, false), shuttlePos["SHUTTLE-01"]);
         await engine.StopAsync(CancellationToken.None);
     }
+
+    /// <summary>
+    /// 构造窄通道空闲车让道单测布局（2 层，主业务在 1 层）：
+    /// Row 1: (1,1) HoistAccess(LIFT-01) -- (1,2) 提升机唯一等候格 | (1,3) 充电桩入口割点 -- (1,4) ChargingStation
+    /// Row 2: (2,1) Location -- (2,2) Aisle -- (2,3) Aisle(挡路点) -- (2,4) Aisle -- (2,5) Location
+    /// Row 3: (3,1) Conveyor -- (3,2) 输送线入口割点 | [可选 (3,3) Buffer 安全侧向让道格] | [可选 (3,5) Buffer 目标侧向让道格]
+    /// </summary>
+    private static async Task SeedNarrowCorridorYieldLayoutAsync(
+        IServiceProvider sp,
+        bool includeSafeMidBay = true,
+        bool includeTargetSideBay = false)
+    {
+        using var scope = sp.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+        var layouts = scope.ServiceProvider.GetRequiredService<ILayoutRepository>();
+        var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+        var policies = scope.ServiceProvider.GetRequiredService<IChargingPolicyRepository>();
+        var settings = scope.ServiceProvider.GetRequiredService<ISimulationSettingRepository>();
+
+        var warehouse = new Warehouse("窄通道让道单测仓", 3, 5, 2);
+        await layouts.AddWarehouseAsync(warehouse);
+        await db.SaveChangesAsync();
+        var version = new LayoutVersion(warehouse.Id, 1, "{}");
+        await layouts.AddVersionAsync(version);
+        await db.SaveChangesAsync();
+        warehouse.SetCurrentVersion(1);
+
+        var r2c3Dir = GridDirection.West | GridDirection.East | GridDirection.North
+            | (includeSafeMidBay ? GridDirection.South : GridDirection.None);
+        var r2c5Dir = GridDirection.West
+            | (includeTargetSideBay ? GridDirection.South : GridDirection.None);
+
+        var cells = new List<GridCell>
+        {
+            // 第 1 层
+            new(version.Id, 1, 1, 1, GridCellKind.HoistAccess, GridDirection.East),
+            new(version.Id, 1, 1, 2, GridCellKind.Aisle, GridDirection.West | GridDirection.South),
+            new(version.Id, 1, 1, 3, GridCellKind.Aisle, GridDirection.South | GridDirection.East),
+            new(version.Id, 1, 1, 4, GridCellKind.ChargingStation, GridDirection.West),
+
+            new(version.Id, 1, 2, 1, GridCellKind.Location, GridDirection.East),
+            new(version.Id, 1, 2, 2, GridCellKind.Aisle, GridDirection.West | GridDirection.North | GridDirection.East | GridDirection.South),
+            new(version.Id, 1, 2, 3, GridCellKind.Aisle, r2c3Dir),
+            new(version.Id, 1, 2, 4, GridCellKind.Aisle, GridDirection.West | GridDirection.East),
+            new(version.Id, 1, 2, 5, GridCellKind.Location, r2c5Dir),
+
+            new(version.Id, 1, 3, 1, GridCellKind.Conveyor, GridDirection.East),
+            new(version.Id, 1, 3, 2, GridCellKind.Aisle, GridDirection.West | GridDirection.North),
+
+            // 第 2 层（最小提升机配对层）
+            new(version.Id, 2, 1, 1, GridCellKind.HoistAccess, GridDirection.East),
+            new(version.Id, 2, 1, 2, GridCellKind.Aisle, GridDirection.West),
+        };
+
+        var buffers = new List<BufferPosition>();
+        if (includeSafeMidBay)
+        {
+            cells.Add(new GridCell(version.Id, 1, 3, 3, GridCellKind.Buffer, GridDirection.North));
+            buffers.Add(new BufferPosition(version.Id, "BUF-L1-R3-C3", 1, 3, 3, 1));
+        }
+
+        if (includeTargetSideBay)
+        {
+            cells.Add(new GridCell(version.Id, 1, 3, 5, GridCellKind.Buffer, GridDirection.North));
+            buffers.Add(new BufferPosition(version.Id, "BUF-L1-R3-C5", 1, 3, 5, 2));
+        }
+
+        await layouts.AddGridCellsAsync(cells);
+        await locations.AddRangeAsync(
+        [
+            new Location("R2-C01-L01", 2, 1, 1),
+            new Location("R2-C05-L01", 2, 5, 1),
+        ]);
+        await layouts.AddChargingStationsAsync([new ChargingStation(version.Id, "CHG-L01", 1, 1, 4)]);
+        if (buffers.Count > 0)
+            await layouts.AddBufferPositionsAsync(buffers);
+
+        await layouts.AddDeviceInstancesAsync(
+        [
+            new DeviceInstance(version.Id, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 2, 1, 1, 85),
+            new DeviceInstance(version.Id, "SHUTTLE-02", DeviceKind.Shuttle, 5102, 2, 3, 1, 85),
+            new DeviceInstance(version.Id, "CONVEYOR-01", DeviceKind.Conveyor, 5201, 3, 1, 1),
+            new DeviceInstance(version.Id, "LIFT-01", DeviceKind.Lift, 5301, 1, 1, 1),
+        ]);
+
+        await policies.AddAsync(new ChargingPolicy());
+        await settings.AddAsync(new SimulationSetting(waitTimeoutSeconds: 60, rerouteLimit: 1));
+        await db.SaveChangesAsync();
+    }
+
+    private static async Task<long> SeedMoveTaskR2C1ToR2C5Async(IServiceProvider sp, string orderNo)
+    {
+        using var scope = sp.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+        var items = scope.ServiceProvider.GetRequiredService<IItemService>();
+        var locations = scope.ServiceProvider.GetRequiredService<ILocationRepository>();
+        var containers = scope.ServiceProvider.GetRequiredService<IContainerRepository>();
+        var relocation = scope.ServiceProvider.GetRequiredService<IRelocationService>();
+        var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+
+        var item = await items.CreateAsync($"SKU-{orderNo}", "窄通道移库物料", "1x1");
+        var src = (await locations.GetByCodeAsync("R2-C01-L01"))!;
+        var dst = (await locations.GetByCodeAsync("R2-C05-L01"))!;
+        src.Occupy();
+        var container = new Container($"CTN-{orderNo}", item.Id, 5, src.Id);
+        await containers.AddAsync(container);
+        await db.SaveChangesAsync();
+
+        await relocation.CreateAndStartAsync(container.Id, dst.Id, "test");
+        return (await tasks.ListAllAsync(type: TransferTaskType.Move)).Single().Id;
+    }
+
+    [Fact]
+    public async Task ConflictWait_BlockedByIdleUnloadedTasklessShuttle_ImmediatelyCreatesYieldTaskWithoutWaitingTimeout()
+    {
+        var dbName = $"wcs-yield-imm-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedNarrowCorridorYieldLayoutAsync(sp, includeSafeMidBay: true);
+        var moveTaskId = await SeedMoveTaskR2C1ToR2C5Async(sp, "YLD-IMM");
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+        Assert.True(engine.GetHealthSnapshot().IsInitialized);
+
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 3, 1), 85));
+        fake.PostWakeup("yield-imm-start");
+
+        var shuttlePos = new Dictionary<string, (int Row, int Col, int Layer, bool Loaded)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["SHUTTLE-01"] = (2, 1, 1, false),
+            ["SHUTTLE-02"] = (2, 3, 1, false),
+        };
+        var handled = 0;
+
+        // 1. 仅驱动 SHUTTLE-01 完成起点取货，触发前进窗口冲突（严禁推进 time，始终 t = 0s）
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline)
+        {
+            while (handled < fake.SentTasks.Count && fake.SentTasks[handled].DeviceId == "SHUTTLE-01")
+            {
+                var (devId, corr, cmd, args) = fake.SentTasks[handled++];
+                fake.PushAccepted(devId, corr);
+                var cur = shuttlePos[devId];
+                if (cmd == DeviceCommands.Fetch)
+                    cur = (cur.Row, cur.Col, cur.Layer, true);
+                shuttlePos[devId] = cur;
+                fake.PushStatus(new DeviceStatus(devId, DeviceType.Shuttle, DeviceState.Idle,
+                    new Position(cur.Row, cur.Col, cur.Layer), 84, IsLoaded: cur.Loaded));
+                fake.PushCompleted(devId, corr);
+            }
+
+            if (fake.SentTasks.Any(t => t.DeviceId == "SHUTTLE-02" && t.Command == DeviceCommands.MoveTo))
+                break;
+
+            await Task.Delay(20);
+        }
+
+        // 不等待 60s 超时，刚冲突即刻为 SHUTTLE-02 生成并下发 Yield 让道至唯一安全侧向格 (3,3)
+        var yieldCmd = Assert.Single(fake.SentTasks, t => t.DeviceId == "SHUTTLE-02" && t.Command == DeviceCommands.MoveTo);
+        var yieldArgs = System.Text.Json.JsonSerializer.SerializeToElement(yieldCmd.Args);
+        Assert.Equal(3, yieldArgs.GetProperty("row").GetInt32());
+        Assert.Equal(3, yieldArgs.GetProperty("column").GetInt32());
+
+        using (var midScope = sp.CreateScope())
+        {
+            var tasks = midScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var yieldTask = Assert.Single(await tasks.ListAllAsync(type: TransferTaskType.Yield));
+            Assert.StartsWith("YLD-", yieldTask.TaskNo);
+            Assert.Equal(100, yieldTask.Priority);
+            Assert.Equal("SHUTTLE-02", yieldTask.OrderNo);
+            Assert.Equal("R2-C03-L01", yieldTask.SourceCode);
+            Assert.Equal("R3-C03-L01", yieldTask.TargetCode);
+        }
+
+        // 2. 驱动 SHUTTLE-02 完成让道，随后 SHUTTLE-01 立即恢复行驶并完成原移库任务（全程不推进等待超时时钟）
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && notifier.CompletedEvents.All(e => e.TaskId != moveTaskId))
+        {
+            DrivePendingShuttleCommands(fake, ref handled, shuttlePos);
+            await Task.Delay(20);
+        }
+
+        Assert.Contains(notifier.CompletedEvents, e => e.TaskId == moveTaskId);
+        Assert.Contains(notifier.CompletedEvents, e => e.TaskType == TransferTaskType.Yield);
+        Assert.Empty(notifier.ReroutedEvents);
+
+        using (var finalScope = sp.CreateScope())
+        {
+            var tasks = finalScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            var orig = (await tasks.GetByIdAsync(moveTaskId))!;
+            Assert.Equal(TransferTaskStatus.Completed, orig.Status);
+            Assert.Equal(0, orig.RerouteCount);
+            var yieldTask = Assert.Single(await tasks.ListAllAsync(type: TransferTaskType.Yield));
+            Assert.Equal(TransferTaskStatus.Completed, yieldTask.Status);
+        }
+
+        Assert.Equal((3, 3, 1, false), shuttlePos["SHUTTLE-02"]);
+        Assert.Equal((2, 5, 1, false), shuttlePos["SHUTTLE-01"]);
+        await engine.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task ConflictWait_YieldShuttleFailsOrStuck_WaitTimerKeepsTickingAndFailsOriginalTaskOnRerouteLimit()
+    {
+        var dbName = $"wcs-yield-fail-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedNarrowCorridorYieldLayoutAsync(sp, includeSafeMidBay: true);
+        var moveTaskId = await SeedMoveTaskR2C1ToR2C5Async(sp, "YLD-FAIL");
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 3, 1), 85));
+        fake.PostWakeup("yield-fail-start");
+
+        // 驱动 SHUTTLE-01 完成取货，等待 SHUTTLE-02 收到让道指令
+        var handled = 0;
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline)
+        {
+            while (handled < fake.SentTasks.Count && fake.SentTasks[handled].DeviceId == "SHUTTLE-01")
+            {
+                var (devId, corr, cmd, _) = fake.SentTasks[handled++];
+                fake.PushAccepted(devId, corr);
+                if (cmd == DeviceCommands.Fetch)
+                {
+                    fake.PushStatus(new DeviceStatus(devId, DeviceType.Shuttle, DeviceState.Idle,
+                        new Position(2, 1, 1), 84, IsLoaded: true));
+                }
+                fake.PushCompleted(devId, corr);
+            }
+
+            if (fake.SentTasks.Any(t => t.DeviceId == "SHUTTLE-02"))
+                break;
+
+            await Task.Delay(20);
+        }
+
+        var yieldStep = Assert.Single(fake.SentTasks, t => t.DeviceId == "SHUTTLE-02");
+        fake.PushAccepted(yieldStep.DeviceId, yieldStep.CorrelationId);
+        // 模拟让道车执行步骤失败并滞留原格 (2,3)
+        fake.PushFailed(yieldStep.DeviceId, yieldStep.CorrelationId, "MOTOR_STALL", "让道电机堵转");
+
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && !notifier.FailedEvents.Any(e => e.TaskType == TransferTaskType.Yield))
+            await Task.Delay(20);
+        Assert.Contains(notifier.FailedEvents, e => e.TaskType == TransferTaskType.Yield);
+
+        // 推进 10s 多拍调度：严禁对同一异常车重复刷 Yield 任务
+        time.Advance(TimeSpan.FromSeconds(10));
+        for (var i = 0; i < 4; i++)
+        {
+            fake.PostWakeup($"post-yield-fail-{i}");
+            await Task.Delay(30);
+        }
+
+        using (var midScope = sp.CreateScope())
+        {
+            var tasks = midScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            Assert.Single(await tasks.ListAllAsync(type: TransferTaskType.Yield));
+        }
+
+        // 再推进 51s（从首次冲突等待起累计 61s >= 60s，证明未重置冲突等待计时器）：原任务按既有改道上限失败转人工介入
+        time.Advance(TimeSpan.FromSeconds(51));
+        fake.PostWakeup("orig-wait-timeout");
+
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && !notifier.FailedEvents.Any(e => e.TaskId == moveTaskId))
+            await Task.Delay(20);
+
+        var origFailed = Assert.Single(notifier.FailedEvents, e => e.TaskId == moveTaskId);
+        Assert.Equal("REROUTE_LIMIT_EXCEEDED", origFailed.ErrorCode);
+
+        using (var finalScope = sp.CreateScope())
+        {
+            var tasks = finalScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            Assert.Single(await tasks.ListAllAsync(type: TransferTaskType.Yield));
+            var orig = (await tasks.GetByIdAsync(moveTaskId))!;
+            Assert.Equal(TransferTaskStatus.Failed, orig.Status);
+            Assert.Equal("REROUTE_LIMIT_EXCEEDED", orig.ErrorCode);
+        }
+
+        await engine.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task ConflictWait_IdleUnloadedShuttleParkedOnTargetCell_ImmediatelyYieldsAndFailsIfYieldCannotClear()
+    {
+        // 场景 A：空闲无载货无任务的 SHUTTLE-02 直接停在 SHUTTLE-01 的目标格 (2,5) 上 -> 刚冲突即刻让道至 (3,5)，SHUTTLE-01 顺利抵达
+        {
+            var dbName = $"wcs-yield-target-a-{Guid.NewGuid():N}";
+            var time = new TestTimeProvider();
+            var fake = new FakeDeviceClientManager(time);
+            var notifier = new RecordingNotifier();
+            await using var sp = BuildProvider(dbName, time, fake, notifier);
+            await SeedNarrowCorridorYieldLayoutAsync(sp, includeSafeMidBay: false, includeTargetSideBay: true);
+
+            long taskId;
+            using (var scope = sp.CreateScope())
+            {
+                var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+                var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+                var task = new TransferTask("TSK-TGT-YLD-A", TransferTaskType.LeaveCharger, 80, "R2-C04-L01", "R2-C05-L01", "SHUTTLE-01");
+                await tasks.AddAsync(task);
+                await db.SaveChangesAsync();
+                taskId = task.Id;
+            }
+
+            var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+            await engine.StartAsync(CancellationToken.None);
+
+            var initDeadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+                await Task.Delay(10);
+
+            fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+            fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+            fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 4, 1), 85));
+            fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 5, 1), 85));
+            fake.PostWakeup("target-yield-a");
+
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline && !fake.SentTasks.Any(t => t.DeviceId == "SHUTTLE-02"))
+                await Task.Delay(20);
+
+            // 未推进时钟即刻下发 SHUTTLE-02 移离目标格 (2,5) -> (3,5)
+            var yldCmd = Assert.Single(fake.SentTasks, t => t.DeviceId == "SHUTTLE-02");
+            var yldArgs = System.Text.Json.JsonSerializer.SerializeToElement(yldCmd.Args);
+            Assert.Equal(3, yldArgs.GetProperty("row").GetInt32());
+            Assert.Equal(5, yldArgs.GetProperty("column").GetInt32());
+
+            var shuttlePos = new Dictionary<string, (int Row, int Col, int Layer, bool Loaded)>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["SHUTTLE-01"] = (2, 4, 1, false),
+                ["SHUTTLE-02"] = (2, 5, 1, false),
+            };
+            var handled = 0;
+            deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline && notifier.CompletedEvents.All(e => e.TaskId != taskId))
+            {
+                DrivePendingShuttleCommands(fake, ref handled, shuttlePos);
+                await Task.Delay(20);
+            }
+
+            Assert.Contains(notifier.CompletedEvents, e => e.TaskId == taskId);
+            Assert.Empty(notifier.ReroutedEvents);
+            Assert.Equal((2, 5, 1, false), shuttlePos["SHUTTLE-01"]);
+            Assert.Equal((3, 5, 1, false), shuttlePos["SHUTTLE-02"]);
+            await engine.StopAsync(CancellationToken.None);
+        }
+
+        // 场景 B：SHUTTLE-02 停在目标格 (2,5) 且让道失败仍滞留目标格 -> 目标格保护不再无限死等，超时达上限以 REROUTE_LIMIT_EXCEEDED 失败
+        {
+            var dbName = $"wcs-yield-target-b-{Guid.NewGuid():N}";
+            var time = new TestTimeProvider();
+            var fake = new FakeDeviceClientManager(time);
+            var notifier = new RecordingNotifier();
+            await using var sp = BuildProvider(dbName, time, fake, notifier);
+            await SeedNarrowCorridorYieldLayoutAsync(sp, includeSafeMidBay: false, includeTargetSideBay: true);
+
+            long taskId;
+            using (var scope = sp.CreateScope())
+            {
+                var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+                var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+                var task = new TransferTask("TSK-TGT-YLD-B", TransferTaskType.LeaveCharger, 80, "R2-C04-L01", "R2-C05-L01", "SHUTTLE-01");
+                await tasks.AddAsync(task);
+                await db.SaveChangesAsync();
+                taskId = task.Id;
+            }
+
+            var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+            await engine.StartAsync(CancellationToken.None);
+
+            var initDeadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+                await Task.Delay(10);
+
+            fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+            fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+            fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 4, 1), 85));
+            fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 5, 1), 85));
+            fake.PostWakeup("target-yield-b");
+
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline && !fake.SentTasks.Any(t => t.DeviceId == "SHUTTLE-02"))
+                await Task.Delay(20);
+
+            var yldCmd = Assert.Single(fake.SentTasks, t => t.DeviceId == "SHUTTLE-02");
+            fake.PushAccepted(yldCmd.DeviceId, yldCmd.CorrelationId);
+            fake.PushFailed(yldCmd.DeviceId, yldCmd.CorrelationId, "MOTOR_STALL", "目标格让道失败");
+
+            deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline && !notifier.FailedEvents.Any(e => e.TaskType == TransferTaskType.Yield))
+                await Task.Delay(20);
+
+            time.Advance(TimeSpan.FromSeconds(61));
+            fake.PostWakeup("target-yield-b-timeout");
+
+            deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline && !notifier.FailedEvents.Any(e => e.TaskId == taskId))
+                await Task.Delay(20);
+
+            var failed = Assert.Single(notifier.FailedEvents, e => e.TaskId == taskId);
+            Assert.Equal("REROUTE_LIMIT_EXCEEDED", failed.ErrorCode);
+            await engine.StopAsync(CancellationToken.None);
+        }
+
+        // 场景 C：SHUTTLE-02 停在目标格 (2,5) 且无任何安全让道格 -> 不生成非法 Yield，目标格保护也不再无限死等，超时达上限以 REROUTE_LIMIT_EXCEEDED 失败
+        {
+            var dbName = $"wcs-yield-target-c-{Guid.NewGuid():N}";
+            var time = new TestTimeProvider();
+            var fake = new FakeDeviceClientManager(time);
+            var notifier = new RecordingNotifier();
+            await using var sp = BuildProvider(dbName, time, fake, notifier);
+            await SeedNarrowCorridorYieldLayoutAsync(sp, includeSafeMidBay: false, includeTargetSideBay: false);
+
+            long taskId;
+            using (var scope = sp.CreateScope())
+            {
+                var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+                var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+                var task = new TransferTask("TSK-TGT-YLD-C", TransferTaskType.LeaveCharger, 80, "R2-C04-L01", "R2-C05-L01", "SHUTTLE-01");
+                await tasks.AddAsync(task);
+                await db.SaveChangesAsync();
+                taskId = task.Id;
+            }
+
+            var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+            await engine.StartAsync(CancellationToken.None);
+
+            var initDeadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+                await Task.Delay(10);
+
+            fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+            fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+            fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 4, 1), 85));
+            fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 5, 1), 85));
+            fake.PostWakeup("target-yield-c");
+
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline && !notifier.WaitingEvents.Any(e => e.TaskId == taskId))
+                await Task.Delay(20);
+
+            await Task.Delay(100);
+            using (var midScope = sp.CreateScope())
+            {
+                var tasks = midScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+                Assert.Empty(await tasks.ListAllAsync(type: TransferTaskType.Yield));
+            }
+
+            time.Advance(TimeSpan.FromSeconds(61));
+            fake.PostWakeup("target-yield-c-timeout");
+
+            deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline && !notifier.FailedEvents.Any(e => e.TaskId == taskId))
+                await Task.Delay(20);
+
+            var failed = Assert.Single(notifier.FailedEvents, e => e.TaskId == taskId);
+            Assert.Equal("REROUTE_LIMIT_EXCEEDED", failed.ErrorCode);
+            await engine.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task ConflictWait_BlockedByLoadedShuttle_DoesNotYieldAndFailsOnRerouteLimit()
+    {
+        var dbName = $"wcs-yield-loaded-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        await SeedNarrowCorridorYieldLayoutAsync(sp, includeSafeMidBay: true);
+        var moveTaskId = await SeedMoveTaskR2C1ToR2C5Async(sp, "YLD-LOADED");
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
+        // 挡路车处于 Idle 无任务，但 IsLoaded == true（载货），严禁自动生成 Yield
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 3, 1), 85, IsLoaded: true));
+        fake.PostWakeup("yield-loaded-start");
+
+        var handled = 0;
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && !notifier.WaitingEvents.Any(e => e.TaskId == moveTaskId))
+        {
+            while (handled < fake.SentTasks.Count && fake.SentTasks[handled].DeviceId == "SHUTTLE-01")
+            {
+                var (devId, corr, cmd, _) = fake.SentTasks[handled++];
+                fake.PushAccepted(devId, corr);
+                if (cmd == DeviceCommands.Fetch)
+                {
+                    fake.PushStatus(new DeviceStatus(devId, DeviceType.Shuttle, DeviceState.Idle,
+                        new Position(2, 1, 1), 84, IsLoaded: true));
+                }
+                fake.PushCompleted(devId, corr);
+            }
+            await Task.Delay(20);
+        }
+
+        Assert.Contains(notifier.WaitingEvents, e => e.TaskId == moveTaskId);
+        await Task.Delay(100);
+
+        using (var midScope = sp.CreateScope())
+        {
+            var tasks = midScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            Assert.Empty(await tasks.ListAllAsync(type: TransferTaskType.Yield));
+        }
+        Assert.DoesNotContain(fake.SentTasks, t => t.DeviceId == "SHUTTLE-02");
+
+        time.Advance(TimeSpan.FromSeconds(61));
+        fake.PostWakeup("yield-loaded-timeout");
+
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && !notifier.FailedEvents.Any(e => e.TaskId == moveTaskId))
+            await Task.Delay(20);
+
+        var failed = Assert.Single(notifier.FailedEvents, e => e.TaskId == moveTaskId);
+        Assert.Equal("REROUTE_LIMIT_EXCEEDED", failed.ErrorCode);
+        await engine.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task ConflictWait_BlockedByChargingOrBusyOrWindowHoldingShuttle_DoesNotYield()
+    {
+        async Task AssertDoesNotYieldAsync(string scenario)
+        {
+            var dbName = $"wcs-yield-inelig-{scenario}-{Guid.NewGuid():N}";
+            var time = new TestTimeProvider();
+            var fake = new FakeDeviceClientManager(time);
+            var notifier = new RecordingNotifier();
+            await using var sp = BuildProvider(dbName, time, fake, notifier);
+            await SeedNarrowCorridorYieldLayoutAsync(sp, includeSafeMidBay: true);
+
+            long origTaskId;
+            using (var scope = sp.CreateScope())
+            {
+                var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+                var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
+                var task = new TransferTask($"TSK-INELIG-{scenario}", TransferTaskType.LeaveCharger, 80, "R2-C01-L01", "R2-C05-L01", "SHUTTLE-01");
+                await tasks.AddAsync(task);
+                await db.SaveChangesAsync();
+                origTaskId = task.Id;
+
+                if (scenario == "busy-task")
+                {
+                    var s2Task = new TransferTask("TSK-S2-BUSY", TransferTaskType.LeaveCharger, 70, "R2-C03-L01", "R2-C04-L01", "SHUTTLE-02");
+                    s2Task.Start();
+                    await tasks.AddAsync(s2Task);
+                    await db.SaveChangesAsync();
+                }
+            }
+
+            var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+            await engine.StartAsync(CancellationToken.None);
+
+            var initDeadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+                await Task.Delay(10);
+
+            fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+            fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+            fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
+
+            var s2State = scenario == "charging" ? DeviceState.Charging : DeviceState.Idle;
+            fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, s2State, new Position(2, 3, 1), 85));
+
+            if (scenario == "busy-task")
+            {
+                using var scope = sp.CreateScope();
+                var tasks = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+                var s2Task = (await tasks.GetByNoAsync("TSK-S2-BUSY"))!;
+                var s2Ctx = new TaskExecutionContext(
+                    s2Task.Id, s2Task.TaskNo, s2Task.Type, "SHUTTLE-02",
+                    [new ShuttleMoveStage("SHUTTLE-02", new WcsDemo.Wcs.Topology.GridCoord(1, 2, 4), IsLoaded: false)]);
+                engine.RegisterActiveTaskForTest(s2Ctx);
+            }
+            else if (scenario == "window-holding")
+            {
+                var reservations = sp.GetRequiredService<WcsDemo.Wcs.Routing.SpaceReservationManager>();
+                Assert.True(reservations.TryAcquireMoveWindow(
+                    "SHUTTLE-02",
+                    taskId: 888,
+                    [new WcsDemo.Wcs.Topology.GridCoord(1, 2, 3), new WcsDemo.Wcs.Topology.GridCoord(1, 2, 4)],
+                    windowAhead: 1,
+                    out _));
+                Assert.True(reservations.HasWindowReservation("SHUTTLE-02"));
+            }
+
+            fake.PostWakeup($"inelig-{scenario}-start");
+
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline && !notifier.WaitingEvents.Any(e => e.TaskId == origTaskId))
+                await Task.Delay(20);
+            Assert.Contains(notifier.WaitingEvents, e => e.TaskId == origTaskId);
+
+            await Task.Delay(120);
+            using (var verifyScope = sp.CreateScope())
+            {
+                var tasks = verifyScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+                Assert.Empty(await tasks.ListAllAsync(type: TransferTaskType.Yield));
+            }
+
+            await engine.StopAsync(CancellationToken.None);
+        }
+
+        await AssertDoesNotYieldAsync("charging");
+        await AssertDoesNotYieldAsync("busy-task");
+        await AssertDoesNotYieldAsync("window-holding");
+    }
+
+    [Fact]
+    public async Task ConflictWait_IdleBlockerHasNoSafeYieldCell_DoesNotCreateIllegalYieldAndFailsOnRerouteLimit()
+    {
+        var dbName = $"wcs-yield-nosafe-{Guid.NewGuid():N}";
+        var time = new TestTimeProvider();
+        var fake = new FakeDeviceClientManager(time);
+        var notifier = new RecordingNotifier();
+        await using var sp = BuildProvider(dbName, time, fake, notifier);
+        // 去掉 (3,3) 安全侧向格后，周边仅剩提升机井道/等候格、充电桩及其入口割点、输送线及其入口割点，无任何合法安全让道格
+        await SeedNarrowCorridorYieldLayoutAsync(sp, includeSafeMidBay: false, includeTargetSideBay: false);
+        var moveTaskId = await SeedMoveTaskR2C1ToR2C5Async(sp, "YLD-NOSAFE");
+
+        var engine = (WcsEngine)sp.GetRequiredService<IWcsEngineControl>();
+        await engine.StartAsync(CancellationToken.None);
+
+        var initDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < initDeadline && !engine.GetHealthSnapshot().IsInitialized)
+            await Task.Delay(10);
+
+        fake.PushStatus(new DeviceStatus("CONVEYOR-01", DeviceType.Conveyor, DeviceState.Idle, new Position(3, 1, 1)));
+        fake.PushStatus(new DeviceStatus("LIFT-01", DeviceType.Lift, DeviceState.Idle, new Position(1, 1, 1)));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 1, 1), 85));
+        fake.PushStatus(new DeviceStatus("SHUTTLE-02", DeviceType.Shuttle, DeviceState.Idle, new Position(2, 3, 1), 85));
+        fake.PostWakeup("yield-nosafe-start");
+
+        var handled = 0;
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && !notifier.WaitingEvents.Any(e => e.TaskId == moveTaskId))
+        {
+            while (handled < fake.SentTasks.Count && fake.SentTasks[handled].DeviceId == "SHUTTLE-01")
+            {
+                var (devId, corr, cmd, _) = fake.SentTasks[handled++];
+                fake.PushAccepted(devId, corr);
+                if (cmd == DeviceCommands.Fetch)
+                {
+                    fake.PushStatus(new DeviceStatus(devId, DeviceType.Shuttle, DeviceState.Idle,
+                        new Position(2, 1, 1), 84, IsLoaded: true));
+                }
+                fake.PushCompleted(devId, corr);
+            }
+            await Task.Delay(20);
+        }
+
+        Assert.Contains(notifier.WaitingEvents, e => e.TaskId == moveTaskId);
+        // 推进 2 秒多拍探测：不得生成任何非法 Yield
+        time.Advance(TimeSpan.FromSeconds(2));
+        for (var i = 0; i < 3; i++)
+        {
+            fake.PostWakeup($"nosafe-probe-{i}");
+            await Task.Delay(30);
+        }
+
+        using (var midScope = sp.CreateScope())
+        {
+            var tasks = midScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
+            Assert.Empty(await tasks.ListAllAsync(type: TransferTaskType.Yield));
+        }
+        Assert.DoesNotContain(fake.SentTasks, t => t.DeviceId == "SHUTTLE-02");
+
+        // 再推进 59s（总计 61s >= 60s）达改道上限失败转人工介入
+        time.Advance(TimeSpan.FromSeconds(59));
+        fake.PostWakeup("nosafe-timeout");
+
+        deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline && !notifier.FailedEvents.Any(e => e.TaskId == moveTaskId))
+            await Task.Delay(20);
+
+        var failed = Assert.Single(notifier.FailedEvents, e => e.TaskId == moveTaskId);
+        Assert.Equal("REROUTE_LIMIT_EXCEEDED", failed.ErrorCode);
+        await engine.StopAsync(CancellationToken.None);
+    }
 }

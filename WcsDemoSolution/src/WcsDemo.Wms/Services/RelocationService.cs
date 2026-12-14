@@ -108,6 +108,9 @@ public sealed class RelocationService(
                 sourceLoc.Code,
                 targetLoc.Code,
                 moveOrder.OrderNo);
+            if (plan.ClearanceSteps.Count > 0)
+                parentTask.MarkWaitingForClearance();
+
             await tasks.AddAsync(parentTask, innerCt);
 
             await operationLogs.AddAsync(
@@ -180,7 +183,8 @@ public sealed class RelocationService(
             await unitOfWork.SaveChangesAsync(ct);
         }
 
-        parentTask.MarkWaitingForClearance();
+        if (!parentTask.WaitingForClearance)
+            parentTask.MarkWaitingForClearance();
 
         await taskEvents.AddAsync(
             new TaskEvent(parentTask.Id, TaskEventType.Clearance, $"生成 {clearanceSteps.Count} 个清障任务"),

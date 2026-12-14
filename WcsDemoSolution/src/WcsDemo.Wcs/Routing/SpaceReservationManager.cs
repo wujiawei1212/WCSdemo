@@ -699,6 +699,21 @@ public sealed class SpaceReservationManager
         }
     }
 
+    /// <summary>判断指定设备当前是否持有移动前瞻窗口（Window）预约。</summary>
+    public bool HasWindowReservation(string deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+            return false;
+
+        lock (_gate)
+        {
+            return _reservations.Values.Any(e =>
+                e.Resource.Type == ReservationResourceType.Cell
+                && e.Kind == ReservationKind.Window
+                && string.Equals(e.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
     public bool IsHoistCabinFree(string hoistId, string? allowedDeviceId = null)
     {
         var cabinKey = ReservationResourceKey.HoistCabin(hoistId);
