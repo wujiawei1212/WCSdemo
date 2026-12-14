@@ -94,17 +94,34 @@ const locationOverlays = computed<CanvasLocationOverlay[]>(() => {
   const overlays: CanvasLocationOverlay[] = []
   const containerByLocId = new Map<number, ContainerViewDto>()
   const locationLayerById = new Map(locations.value.map((l) => [l.id, l.layer]))
-  const stagedByBufferCount = new Map<number, number>()
+  const bufferById = new Map<number, PublishedLayoutModel['buffers'][number]>()
+  for (const b of layout.value?.buffers ?? []) {
+    if (b.id != null) bufferById.set(b.id, b)
+  }
+  const exactBufferCounts = new Map<number, number>()
+  const fallbackStagedByBufferCount = new Map<number, number>()
 
   for (const c of containers.value) {
     if (c.locationId != null) containerByLocId.set(c.locationId, c)
-    if (
-      c.status === 'Staged' &&
-      c.stagingBufferId != null &&
-      c.originalLocationId != null &&
-      locationLayerById.get(c.originalLocationId) === currentLayer.value
-    ) {
-      stagedByBufferCount.set(c.stagingBufferId, (stagedByBufferCount.get(c.stagingBufferId) ?? 0) + 1)
+    if (c.status === 'Staged' && c.stagingBufferId != null) {
+      const matchedBuffer = bufferById.get(c.stagingBufferId)
+      if (matchedBuffer) {
+        if (matchedBuffer.layer === currentLayer.value) {
+          exactBufferCounts.set(
+            c.stagingBufferId,
+            (exactBufferCounts.get(c.stagingBufferId) ?? 0) + 1,
+          )
+        }
+      } else if (
+        bufferById.size === 0 &&
+        c.originalLocationId != null &&
+        locationLayerById.get(c.originalLocationId) === currentLayer.value
+      ) {
+        fallbackStagedByBufferCount.set(
+          c.stagingBufferId,
+          (fallbackStagedByBufferCount.get(c.stagingBufferId) ?? 0) + 1,
+        )
+      }
     }
   }
 
@@ -118,8 +135,28 @@ const locationOverlays = computed<CanvasLocationOverlay[]>(() => {
     })
   }
 
-  // 缓冲位暂存计数提示（仅统计本层原库位暂存容器，按排序后缓冲位索引确定性分发与累加）
-  if (layout.value && stagedByBufferCount.size > 0) {
+  // 优先按真实缓冲位主键精确绑定本层暂存计数，避免多缓冲位恢复顺序导致徽标漂移
+  if (exactBufferCounts.size > 0) {
+    const orderedExactEntries = Array.from(exactBufferCounts.entries())
+      .map(([bufferId, occupiedCount]) => ({ buffer: bufferById.get(bufferId)!, occupiedCount }))
+      .sort(
+        (a, b) =>
+          a.buffer.row - b.buffer.row ||
+          a.buffer.column - b.buffer.column ||
+          a.buffer.code.localeCompare(b.buffer.code),
+      )
+
+    for (const { buffer, occupiedCount } of orderedExactEntries) {
+      if (occupiedCount <= 0) continue
+      overlays.push({
+        row: buffer.row,
+        column: buffer.column,
+        status: 'Reserved',
+        bufferOccupiedCount: occupiedCount,
+      })
+    }
+  } else if (layout.value && fallbackStagedByBufferCount.size > 0) {
+    // 兼容无 id 的历史单测夹具：按排序后缓冲位索引确定性分发与累加
     const layerBuffers = layout.value.buffers
       .filter((b) => b.layer === currentLayer.value)
       .slice()
@@ -127,11 +164,11 @@ const locationOverlays = computed<CanvasLocationOverlay[]>(() => {
 
     if (layerBuffers.length > 0) {
       const countByTargetIndex = new Map<number, number>()
-      const sortedBufferIds = Array.from(stagedByBufferCount.keys()).sort((a, b) => a - b)
+      const sortedBufferIds = Array.from(fallbackStagedByBufferCount.keys()).sort((a, b) => a - b)
 
       sortedBufferIds.forEach((bufferId, idx) => {
         const targetIdx = idx % layerBuffers.length
-        const count = stagedByBufferCount.get(bufferId) ?? 0
+        const count = fallbackStagedByBufferCount.get(bufferId) ?? 0
         countByTargetIndex.set(targetIdx, (countByTargetIndex.get(targetIdx) ?? 0) + count)
       })
 

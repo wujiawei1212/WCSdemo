@@ -686,5 +686,71 @@ public sealed class RelocationAndCallbackTests
 
         Assert.Contains(notifier.RelocationEvents, e => e.TaskType == TransferTaskType.Restore);
     }
+
+    [Fact]
+    public async Task TwoBuffersRestoreSequentially_UpdatesOnlyMatchingContainerStagingBufferId()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await ctx.SeedBlindAlleyLayoutAsync(bufferCapacity: 1, buffersPerLayer: 2);
+        var loc22 = (await ctx.Locations.GetByCodeAsync("R2-C02-L01"))!;
+        var loc23 = (await ctx.Locations.GetByCodeAsync("R2-C03-L01"))!;
+        var loc24 = (await ctx.Locations.GetByCodeAsync("R2-C04-L01"))!;
+
+        var (_, cOuter) = await SeedOccupiedAsync(ctx, loc22, "CTN-OUTER");
+        var (_, cInner) = await SeedOccupiedAsync(ctx, loc23, "CTN-INNER");
+        var (_, cTarget) = await SeedOccupiedAsync(ctx, loc24, "CTN-TARGET");
+
+        var (reachability, relocation, callback) = CreateServices(ctx);
+        var plan = await reachability.PlanForInboundOrOutboundAsync(loc24);
+        Assert.Equal(2, plan.ClearanceSteps.Count);
+
+        var parentTask = new TransferTask("TSK-PAR-BUF", TransferTaskType.Outbound, 60, loc24.Code, "CONVEYOR-01", "OUT-BUF");
+        await ctx.Tasks.AddAsync(parentTask);
+        await ctx.Db.SaveChangesAsync();
+
+        await relocation.ScheduleClearanceAsync(parentTask, plan.ClearanceSteps, "tester");
+        await ctx.Db.SaveChangesAsync();
+
+        var clearances = (await ctx.Tasks.ListChildrenAsync(parentTask.Id))
+            .Where(t => t.Type == TransferTaskType.Clearance)
+            .OrderBy(t => t.Id)
+            .ToList();
+        Assert.Equal(2, clearances.Count);
+
+        // 由外到里依次完成清障
+        await callback.OnTaskCompletedAsync(clearances[0].Id);
+        await callback.OnTaskCompletedAsync(clearances[1].Id);
+
+        var outerBufId = cOuter.StagingBufferId!.Value;
+        var innerBufId = cInner.StagingBufferId!.Value;
+        Assert.NotEqual(outerBufId, innerBufId);
+
+        // 模拟父任务完成后触发恢复
+        parentTask.Start();
+        parentTask.Complete();
+        await ctx.Db.SaveChangesAsync();
+        await relocation.TryTriggerRestoreAsync(parentTask);
+        await ctx.Db.SaveChangesAsync();
+
+        var restores = (await ctx.Tasks.ListChildrenAsync(parentTask.Id))
+            .Where(t => t.Type == TransferTaskType.Restore)
+            .OrderBy(t => t.Id)
+            .ToList();
+        Assert.Equal(2, restores.Count);
+
+        // 先恢复里层（innerBufId -> loc23）：仅 cInner 回到 InStock，cOuter 仍保持 Staged 在 outerBufId
+        await callback.OnTaskCompletedAsync(restores[0].Id);
+        Assert.Equal(ContainerStatus.InStock, cInner.Status);
+        Assert.Null(cInner.StagingBufferId);
+        Assert.Equal(loc23.Id, cInner.LocationId);
+        Assert.Equal(ContainerStatus.Staged, cOuter.Status);
+        Assert.Equal(outerBufId, cOuter.StagingBufferId);
+
+        // 再恢复外层（outerBufId -> loc22）：cOuter 回到 InStock
+        await callback.OnTaskCompletedAsync(restores[1].Id);
+        Assert.Equal(ContainerStatus.InStock, cOuter.Status);
+        Assert.Null(cOuter.StagingBufferId);
+        Assert.Equal(loc22.Id, cOuter.LocationId);
+    }
 }
 

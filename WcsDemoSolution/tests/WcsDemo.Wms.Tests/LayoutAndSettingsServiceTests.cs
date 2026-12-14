@@ -546,4 +546,40 @@ public sealed class LayoutAndSettingsServiceTests
                 "admin"));
         Assert.Equal(85, (await settingsSvc.GetGlobalChargingPolicyAsync()).TargetChargeLevel);
     }
+
+    [Fact]
+    public async Task PublishGetAndRollback_ReturnPersistedBufferIds()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        var service = CreateLayoutService(ctx);
+
+        var draft = CreateValidDraft(layers: 1) with
+        {
+            Buffers =
+            [
+                new LayoutBufferDraft("BUF-1", 1, 3, 3, 1),
+                new LayoutBufferDraft("BUF-2", 1, 3, 4, 1),
+            ],
+        };
+
+        var published = await service.PublishAsync(draft, "admin");
+        var current = await service.GetCurrentLayoutAsync();
+        var version1 = await service.GetVersionAsync(1);
+        var rolledBack = await service.RollbackAsync(1, "admin");
+
+        Assert.NotNull(current);
+        Assert.NotNull(version1);
+        foreach (var view in new[] { published, current!, version1!, rolledBack })
+        {
+            Assert.Equal(2, view.Buffers.Count);
+            Assert.All(view.Buffers, b => Assert.True(b.Id is > 0));
+            Assert.Equal(2, view.Buffers.Select(b => b.Id!.Value).Distinct().Count());
+        }
+
+        var dbBuffers = await ctx.Layouts.ListBufferPositionsAsync(
+            (await ctx.Layouts.GetCurrentVersionAsync(published.WarehouseId))!.Id);
+        var expectedByCode = dbBuffers.ToDictionary(b => b.Code, b => b.Id);
+        Assert.Equal(expectedByCode["BUF-1"], current!.Buffers.Single(b => b.Code == "BUF-1").Id);
+        Assert.Equal(expectedByCode["BUF-2"], current.Buffers.Single(b => b.Code == "BUF-2").Id);
+    }
 }

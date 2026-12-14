@@ -24,7 +24,13 @@ export function toLayoutDraftDto(draft: LayoutDraftModel): LayoutDraftDto {
     })),
     devices: draft.devices.map((d) => ({ ...d })),
     chargingStations: draft.chargingStations.map((s) => ({ ...s })),
-    buffers: draft.buffers.map((b) => ({ ...b })),
+    buffers: draft.buffers.map((b) => ({
+      code: b.code,
+      layer: b.layer,
+      row: b.row,
+      column: b.column,
+      capacity: b.capacity,
+    })),
   }
 }
 

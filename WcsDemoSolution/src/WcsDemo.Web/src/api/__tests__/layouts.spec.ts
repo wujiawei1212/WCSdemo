@@ -49,4 +49,40 @@ describe('layouts DTO 与内部模型互转', () => {
     expect(model.cells[0].connectivity).toBe(GRID_DIR.East | GRID_DIR.South)
     expect(model.cells[1].connectivity).toBe(GRID_DIR.None)
   })
+
+  it('fromPublishedLayoutDto 保留缓冲位 id，toLayoutDraftDto 剥离缓冲位 id', () => {
+    const publishedDto: PublishedLayoutDto = {
+      warehouseId: 1,
+      warehouseName: '主仓库',
+      rows: 1,
+      columns: 2,
+      layers: 1,
+      currentVersionNumber: 1,
+      publishedAt: '2026-12-14T10:00:00Z',
+      cells: [
+        { layer: 1, row: 1, column: 1, kind: 'Buffer', connectivity: 'East' },
+        { layer: 1, row: 1, column: 2, kind: 'Buffer', connectivity: 'West' },
+      ],
+      devices: [],
+      chargingStations: [],
+      buffers: [
+        { id: 101, code: 'BUF-1', layer: 1, row: 1, column: 1, capacity: 1 },
+        { id: 102, code: 'BUF-2', layer: 1, row: 1, column: 2, capacity: 2 },
+      ],
+    }
+
+    const model = fromPublishedLayoutDto(publishedDto)
+    expect(model.buffers).toEqual([
+      { id: 101, code: 'BUF-1', layer: 1, row: 1, column: 1, capacity: 1 },
+      { id: 102, code: 'BUF-2', layer: 1, row: 1, column: 2, capacity: 2 },
+    ])
+
+    const draftDto = toLayoutDraftDto(model)
+    expect(draftDto.buffers).toEqual([
+      { code: 'BUF-1', layer: 1, row: 1, column: 1, capacity: 1 },
+      { code: 'BUF-2', layer: 1, row: 1, column: 2, capacity: 2 },
+    ])
+    expect('id' in draftDto.buffers[0]).toBe(false)
+    expect('id' in draftDto.buffers[1]).toBe(false)
+  })
 })

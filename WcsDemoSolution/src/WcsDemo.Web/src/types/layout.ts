@@ -46,6 +46,7 @@ export interface LayoutChargingStationDto {
 export type LayoutChargingStationModel = LayoutChargingStationDto
 
 export interface LayoutBufferDto {
+  id?: number | null
   code: string
   layer: number
   row: number

@@ -964,4 +964,105 @@ describe('LiveMonitorView 实时监控大屏', () => {
 
     wrapper.unmount()
   })
+
+  it('同层两缓冲位按真实 buffer.id 精确绑定，缓冲位 1 先恢复后不影响缓冲位 2 的暂存徽标', async () => {
+    const starter = createStarterLayout()
+    const layer1Buffers = [
+      { id: 101, code: 'BUF-L1-1', layer: 1, row: 3, column: 2, capacity: 1 },
+      { id: 102, code: 'BUF-L1-2', layer: 1, row: 3, column: 3, capacity: 1 },
+    ]
+    vi.mocked(layoutsApi.getCurrentLayoutApi).mockResolvedValue({
+      ...starter,
+      buffers: layer1Buffers,
+      warehouseId: 1,
+      currentVersionNumber: 1,
+      publishedAt: '2026-12-14T10:00:00Z',
+    })
+    vi.mocked(locationsApi.listLocationsApi).mockResolvedValue([
+      { id: 1, code: 'R2-C01-L1', row: 2, column: 1, layer: 1, status: 'Free' },
+      { id: 2, code: 'R2-C02-L1', row: 2, column: 2, layer: 1, status: 'Free' },
+    ])
+    // 场景 1：两个缓冲位均暂存
+    vi.mocked(inventoryApi.listContainersApi).mockResolvedValueOnce([
+      {
+        id: 11, barcode: 'CNT-1', itemId: 1, sku: 'SKU-A', itemName: '物料A', quantity: 1,
+        status: 'Staged', locationId: null, locationCode: null, row: null, column: null, layer: null,
+        stagingBufferId: 101, originalLocationId: 1, stagedByTaskId: 50,
+        batchNo: '20261214', inboundAt: '2026-12-14T08:00:00Z',
+      },
+      {
+        id: 12, barcode: 'CNT-2', itemId: 1, sku: 'SKU-A', itemName: '物料A', quantity: 1,
+        status: 'Staged', locationId: null, locationCode: null, row: null, column: null, layer: null,
+        stagingBufferId: 102, originalLocationId: 2, stagedByTaskId: 50,
+        batchNo: '20261214', inboundAt: '2026-12-14T08:01:00Z',
+      },
+    ])
+    vi.mocked(devicesApi.listDevicesApi).mockResolvedValue([])
+    vi.mocked(devicesApi.listReservationsApi).mockResolvedValue([])
+    vi.mocked(settingsApi.listChargingPoliciesApi).mockResolvedValue([])
+
+    const router = createTestRouter()
+    await router.push('/warehouse/monitor')
+    await router.isReady()
+
+    const wrapper = mount(LiveMonitorView, {
+      global: { plugins: [ElementPlus, router] },
+    })
+    await flushPromises()
+
+    const bothStaged = (wrapper.getComponent(WarehouseCanvas).props('locationOverlays') ?? [])
+      .filter((o) => (o.bufferOccupiedCount ?? 0) > 0)
+    expect(bothStaged).toEqual([
+      { row: 3, column: 2, status: 'Reserved', bufferOccupiedCount: 1 },
+      { row: 3, column: 3, status: 'Reserved', bufferOccupiedCount: 1 },
+    ])
+
+    // 场景 2：缓冲位 1 (id=101) 恢复到库位 1，仅剩缓冲位 2 (id=102) 暂存 -> 必须仅保留 (3,3)，清空 (3,2)
+    vi.mocked(inventoryApi.listContainersApi).mockResolvedValueOnce([
+      {
+        id: 11, barcode: 'CNT-1', itemId: 1, sku: 'SKU-A', itemName: '物料A', quantity: 1,
+        status: 'InStock', locationId: 1, locationCode: 'R2-C01-L1', row: 2, column: 1, layer: 1,
+        stagingBufferId: null, originalLocationId: null, stagedByTaskId: null,
+        batchNo: '20261214', inboundAt: '2026-12-14T08:00:00Z',
+      },
+      {
+        id: 12, barcode: 'CNT-2', itemId: 1, sku: 'SKU-A', itemName: '物料A', quantity: 1,
+        status: 'Staged', locationId: null, locationCode: null, row: null, column: null, layer: null,
+        stagingBufferId: 102, originalLocationId: 2, stagedByTaskId: 50,
+        batchNo: '20261214', inboundAt: '2026-12-14T08:01:00Z',
+      },
+    ])
+    realtimeHandlers.get('TaskCompleted')?.forEach((fn) => fn({ taskId: 61 }))
+    await flushPromises()
+
+    const onlyBuf2Staged = (wrapper.getComponent(WarehouseCanvas).props('locationOverlays') ?? [])
+      .filter((o) => (o.bufferOccupiedCount ?? 0) > 0)
+    expect(onlyBuf2Staged).toEqual([
+      { row: 3, column: 3, status: 'Reserved', bufferOccupiedCount: 1 },
+    ])
+
+    // 场景 3：缓冲位 2 (id=102) 也恢复后，全部暂存徽标清空
+    vi.mocked(inventoryApi.listContainersApi).mockResolvedValueOnce([
+      {
+        id: 11, barcode: 'CNT-1', itemId: 1, sku: 'SKU-A', itemName: '物料A', quantity: 1,
+        status: 'InStock', locationId: 1, locationCode: 'R2-C01-L1', row: 2, column: 1, layer: 1,
+        stagingBufferId: null, originalLocationId: null, stagedByTaskId: null,
+        batchNo: '20261214', inboundAt: '2026-12-14T08:00:00Z',
+      },
+      {
+        id: 12, barcode: 'CNT-2', itemId: 1, sku: 'SKU-A', itemName: '物料A', quantity: 1,
+        status: 'InStock', locationId: 2, locationCode: 'R2-C02-L1', row: 2, column: 2, layer: 1,
+        stagingBufferId: null, originalLocationId: null, stagedByTaskId: null,
+        batchNo: '20261214', inboundAt: '2026-12-14T08:01:00Z',
+      },
+    ])
+    realtimeHandlers.get('TaskCompleted')?.forEach((fn) => fn({ taskId: 62 }))
+    await flushPromises()
+
+    const noneStaged = (wrapper.getComponent(WarehouseCanvas).props('locationOverlays') ?? [])
+      .filter((o) => (o.bufferOccupiedCount ?? 0) > 0)
+    expect(noneStaged).toEqual([])
+
+    wrapper.unmount()
+  })
 })

@@ -27,13 +27,14 @@ public sealed record LayoutChargingStationDraft(
     int Row,
     int Column);
 
-/// <summary>布局缓冲位草稿。</summary>
+/// <summary>布局缓冲位草稿（已发布视图会填充数据库主键 Id）。</summary>
 public sealed record LayoutBufferDraft(
     string Code,
     int Layer,
     int Row,
     int Column,
-    int Capacity);
+    int Capacity,
+    long? Id = null);
 
 /// <summary>布局发布草稿。</summary>
 public sealed record LayoutDraft(

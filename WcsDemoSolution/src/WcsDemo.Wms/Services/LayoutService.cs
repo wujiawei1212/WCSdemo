@@ -158,7 +158,7 @@ public sealed class LayoutService(
                 validated.Cells,
                 validated.Devices,
                 validated.ChargingStations,
-                validated.Buffers);
+                buffers.Select(b => new LayoutBufferDraft(b.Code, b.Layer, b.Row, b.Column, b.Capacity, b.Id)).ToList());
         }, ct);
 
         return result!;
@@ -330,7 +330,7 @@ public sealed class LayoutService(
             gridCells.Select(c => new LayoutCellDraft(c.Layer, c.Row, c.Column, c.Kind, c.Connectivity)).ToList(),
             devices.Select(d => new LayoutDeviceDraft(d.DeviceId, d.Kind, d.Port, d.Row, d.Column, d.Layer, d.InitialBattery)).ToList(),
             stations.Select(s => new LayoutChargingStationDraft(s.Code, s.Layer, s.Row, s.Column)).ToList(),
-            buffers.Select(b => new LayoutBufferDraft(b.Code, b.Layer, b.Row, b.Column, b.Capacity)).ToList());
+            buffers.Select(b => new LayoutBufferDraft(b.Code, b.Layer, b.Row, b.Column, b.Capacity, b.Id)).ToList());
     }
 
     private static (int Rows, int Columns, int Layers) ResolveDimensions(
