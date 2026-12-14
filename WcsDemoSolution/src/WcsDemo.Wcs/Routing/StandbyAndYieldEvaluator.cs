@@ -392,14 +392,15 @@ public static class StandbyAndYieldEvaluator
         }
 
         var baselineByHoistIndex = new AnchorReachability[context.HoistWaitingGroups.Count];
-        var hoistBaseBlocked = BuildYieldHoistBlockedSet(
-            candidate: null,
-            blockerCoord,
-            physicalCellsByOthersOfBlocker,
-            occupiedChargingStationsByOthers,
-            occupiedConveyors);
         for (var i = 0; i < context.HoistWaitingGroups.Count; i++)
         {
+            var hoistBaseBlocked = BuildYieldHoistBlockedSet(
+                context.HoistWaitingGroups[i],
+                candidate: null,
+                blockerCoord,
+                physicalCellsByOthersOfBlocker,
+                occupiedChargingStationsByOthers,
+                occupiedConveyors);
             baselineByHoistIndex[i] = EvaluateMultiSourceReachability(
                 topology,
                 context.HoistWaitingGroups[i],
@@ -473,13 +474,13 @@ public static class StandbyAndYieldEvaluator
 
             // 3. 评估挡路车移至 candidate 后是否彻底打通被堵车到目标点的完整路径
             var physicalAfterYield = new HashSet<GridCoord>(physicalCellsByOthersOfBlockedShuttle);
-            physicalAfterYield.Remove(blockerCoord);
-            physicalAfterYield.Add(candidate);
             foreach (var conv in occupiedConveyors)
             {
-                if (conv != blockedTaskTarget)
+                if (conv != blockedTaskTarget && conv != blockerCoord)
                     physicalAfterYield.Add(conv);
             }
+            physicalAfterYield.Remove(blockerCoord);
+            physicalAfterYield.Add(candidate);
 
             var unblockedPath = routePlanner.FindPath(
                 topology,
@@ -640,16 +641,16 @@ public static class StandbyAndYieldEvaluator
         // 2. 评估本层全部提升机外侧等候格群（多起点 BFS），防止封死提升机进出主通道
         if (context.HoistWaitingGroups.Count > 0)
         {
-            var hoistAfterBlocked = BuildYieldHoistBlockedSet(
-                candidate,
-                blockerCoord,
-                physicalCellsByOthersOfBlocker,
-                occupiedChargingStationsByOthers,
-                occupiedConveyors);
-
             for (var i = 0; i < context.HoistWaitingGroups.Count; i++)
             {
                 var before = baselineByHoistIndex[i];
+                var hoistAfterBlocked = BuildYieldHoistBlockedSet(
+                    context.HoistWaitingGroups[i],
+                    candidate,
+                    blockerCoord,
+                    physicalCellsByOthersOfBlocker,
+                    occupiedChargingStationsByOthers,
+                    occupiedConveyors);
                 var after = EvaluateMultiSourceReachability(
                     topology,
                     context.HoistWaitingGroups[i],
@@ -779,6 +780,7 @@ public static class StandbyAndYieldEvaluator
     }
 
     private static HashSet<GridCoord> BuildYieldHoistBlockedSet(
+        IReadOnlyList<GridCoord> hoistWaitingCells,
         GridCoord? candidate,
         GridCoord blockerCoord,
         IReadOnlySet<GridCoord> physicalCellsByOthersOfBlocker,
@@ -791,6 +793,13 @@ public static class StandbyAndYieldEvaluator
         blocked.Remove(blockerCoord);
         if (candidate.HasValue)
             blocked.Add(candidate.Value);
+        // 提升机外侧等候格作为多起点 BFS 种子不视为阻挡（即使当前有他车停靠在等候格上，
+        // 仍需保护提升机进出通道不被让道车在瓶颈处封死，避免连同等候格上的他车一并困死）
+        foreach (var waiting in hoistWaitingCells)
+        {
+            if (!candidate.HasValue || waiting != candidate.Value)
+                blocked.Remove(waiting);
+        }
         return blocked;
     }
 
@@ -860,7 +869,9 @@ public static class StandbyAndYieldEvaluator
         {
             if (i == selfHoistGroupIndex)
                 continue;
-            if (context.HoistWaitingGroups[i].Any(w => freeReachable.Contains(w)))
+            if (context.HoistWaitingGroups[i].Any(w =>
+                (selfHoistGroupIndex < 0 || !excludedSelfCells.Contains(w))
+                && freeReachable.Contains(w)))
                 reachableHoists++;
         }
 

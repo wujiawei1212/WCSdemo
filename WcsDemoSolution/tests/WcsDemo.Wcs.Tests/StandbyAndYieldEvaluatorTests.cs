@@ -445,4 +445,234 @@ public sealed class StandbyAndYieldEvaluatorTests
 
         Assert.Equal(new GridCoord(1, 2, 5), selected);
     }
+
+    [Fact]
+    public void SelectSafeYieldCoord_OccupiedSoleHoistWaitingCell_StillProtectsHoistCorridorBottleneck()
+    {
+        // LIFT-01 位于 (4,1)，唯一外侧等候格 (4,2) 当前已被他车 SHUTTLE-03 物理占用，
+        // (3,2) 是提升机与主过道的唯一瓶颈格，(1,3) 为安全空库位（当 includeSafeCell=false 时断开）。
+        // 即使 (4,2) 已被占用，仍必须保护提升机通道，绝不能让挡路车停到 (3,2) 把提升机和 SHUTTLE-03 一并困死。
+        WcsGridTopology BuildTopology(bool includeSafeCell)
+        {
+            var warehouse = new Warehouse("占格提升机瓶颈保护仓", 4, 4, 1);
+            var version = new LayoutVersion(1, 1, "{}");
+            var cells = new List<GridCell>
+            {
+                new(1, 1, 1, 1, GridCellKind.Location, GridDirection.None),
+                new(1, 1, 1, 2, GridCellKind.Location, GridDirection.None),
+                new(1, 1, 1, 3, GridCellKind.Location, includeSafeCell ? GridDirection.South : GridDirection.None),
+                new(1, 1, 1, 4, GridCellKind.Location, GridDirection.None),
+
+                new(1, 1, 2, 1, GridCellKind.Aisle, GridDirection.East),
+                new(1, 1, 2, 2, GridCellKind.Aisle, GridDirection.West | GridDirection.East | GridDirection.South),
+                new(1, 1, 2, 3, GridCellKind.Aisle, includeSafeCell
+                    ? GridDirection.North | GridDirection.West | GridDirection.East
+                    : GridDirection.West | GridDirection.East),
+                new(1, 1, 2, 4, GridCellKind.Location, GridDirection.West),
+
+                new(1, 1, 3, 1, GridCellKind.Location, GridDirection.None),
+                new(1, 1, 3, 2, GridCellKind.Aisle, GridDirection.North | GridDirection.South),
+                new(1, 1, 3, 3, GridCellKind.Location, GridDirection.None),
+                new(1, 1, 3, 4, GridCellKind.Location, GridDirection.None),
+
+                new(1, 1, 4, 1, GridCellKind.HoistAccess, GridDirection.East),
+                new(1, 1, 4, 2, GridCellKind.Aisle, GridDirection.North | GridDirection.West),
+                new(1, 1, 4, 3, GridCellKind.Location, GridDirection.None),
+                new(1, 1, 4, 4, GridCellKind.Location, GridDirection.None),
+            };
+            var devices = new List<DeviceInstance>
+            {
+                new(1, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 2, 1, 1, 90),
+                new(1, "SHUTTLE-02", DeviceKind.Shuttle, 5102, 2, 2, 1, 90),
+                new(1, "SHUTTLE-03", DeviceKind.Shuttle, 5103, 4, 2, 1, 90),
+                new(1, "LIFT-01", DeviceKind.Lift, 5301, 4, 1, 1),
+            };
+            return WcsGridTopology.Build(warehouse, version, cells, devices, [], []);
+        }
+
+        var blockedPath = new HashSet<GridCoord>
+        {
+            new(1, 2, 1),
+            new(1, 2, 2),
+            new(1, 2, 3),
+            new(1, 2, 4),
+        };
+        var occupiedAndPhysicalByOthers = new HashSet<GridCoord> { new(1, 2, 1), new(1, 4, 2) };
+        var planner = new RoutePlanner();
+
+        // 存在安全格 (1,3) 时：必须跳过更近的提升机瓶颈格 (3,2)，改选 (1,3)
+        var selectedWithSafe = StandbyAndYieldEvaluator.SelectSafeYieldCoord(
+            BuildTopology(includeSafeCell: true),
+            planner,
+            blockerCoord: new GridCoord(1, 2, 2),
+            blockedShuttleCoord: new GridCoord(1, 2, 1),
+            blockedTaskTarget: new GridCoord(1, 2, 4),
+            blockedTaskIsLoaded: false,
+            blockedTaskPathCells: blockedPath,
+            occupiedCellsByOthersOfBlocker: occupiedAndPhysicalByOthers,
+            physicalCellsByOthersOfBlocker: occupiedAndPhysicalByOthers,
+            physicalCellsByOthersOfBlockedShuttle: new HashSet<GridCoord> { new(1, 2, 2), new(1, 4, 2) },
+            occupiedChargingStationsByOthers: EmptyCoords,
+            occupiedConveyors: EmptyCoords,
+            otherShuttlesOnSameLayer: occupiedAndPhysicalByOthers,
+            blockedCargoCells: EmptyCoords);
+
+        Assert.Equal(new GridCoord(1, 1, 3), selectedWithSafe);
+
+        // 移除安全格后：绝不能退化选中 (3,2)，必须返回 null
+        var selectedWithoutSafe = StandbyAndYieldEvaluator.SelectSafeYieldCoord(
+            BuildTopology(includeSafeCell: false),
+            planner,
+            blockerCoord: new GridCoord(1, 2, 2),
+            blockedShuttleCoord: new GridCoord(1, 2, 1),
+            blockedTaskTarget: new GridCoord(1, 2, 4),
+            blockedTaskIsLoaded: false,
+            blockedTaskPathCells: blockedPath,
+            occupiedCellsByOthersOfBlocker: occupiedAndPhysicalByOthers,
+            physicalCellsByOthersOfBlocker: occupiedAndPhysicalByOthers,
+            physicalCellsByOthersOfBlockedShuttle: new HashSet<GridCoord> { new(1, 2, 2), new(1, 4, 2) },
+            occupiedChargingStationsByOthers: EmptyCoords,
+            occupiedConveyors: EmptyCoords,
+            otherShuttlesOnSameLayer: occupiedAndPhysicalByOthers,
+            blockedCargoCells: EmptyCoords);
+
+        Assert.Null(selectedWithoutSafe);
+    }
+
+    [Fact]
+    public void SelectSafeYieldCoord_BlockerStartsOnOccupiedConveyor_UnblocksFullPathPrioritizesUnblockingCell()
+    {
+        // 挡路车 SHUTTLE-02 位于被占用的输送线 (2,2)（在 occupiedConveyors 中），
+        // 被堵车 SHUTTLE-01 在 (2,1) 前往 (2,4)，另一车 SHUTTLE-03 停在 (2,3)；
+        // 存在绕行通道 (2,2)->(1,2)->(1,3)->(1,4)->(2,4)：
+        // - 候选 (1,2) 是 Buffer（Tier 0、CellKindRank=0），但停到 (1,2) 会堵死绕行通道，unblocksFullPath=false；
+        // - 候选 (3,2) 是 Location（Tier 2、CellKindRank=2），但移到 (3,2) 后 (2,2) 腾空且绕行畅通，unblocksFullPath=true。
+        // 必须保证 physicalAfterYield 不会把 blockerCoord (2,2) 重新加回，从而让 unblocksFullPath 优先选中 (3,2)。
+        var warehouse = new Warehouse("占输送线让道打通路径仓", 3, 4, 1);
+        var version = new LayoutVersion(1, 1, "{}");
+        var cells = new List<GridCell>
+        {
+            new(1, 1, 1, 1, GridCellKind.Location, GridDirection.None),
+            new(1, 1, 1, 2, GridCellKind.Buffer, GridDirection.South | GridDirection.East),
+            new(1, 1, 1, 3, GridCellKind.Aisle, GridDirection.West | GridDirection.East),
+            new(1, 1, 1, 4, GridCellKind.Aisle, GridDirection.West | GridDirection.South),
+
+            new(1, 1, 2, 1, GridCellKind.Aisle, GridDirection.East),
+            new(1, 1, 2, 2, GridCellKind.Conveyor, GridDirection.North | GridDirection.East | GridDirection.South | GridDirection.West),
+            new(1, 1, 2, 3, GridCellKind.Aisle, GridDirection.West | GridDirection.East),
+            new(1, 1, 2, 4, GridCellKind.Aisle, GridDirection.North | GridDirection.West),
+
+            new(1, 1, 3, 1, GridCellKind.Location, GridDirection.None),
+            new(1, 1, 3, 2, GridCellKind.Location, GridDirection.North),
+            new(1, 1, 3, 3, GridCellKind.Location, GridDirection.None),
+            new(1, 1, 3, 4, GridCellKind.Location, GridDirection.None),
+        };
+        var devices = new List<DeviceInstance>
+        {
+            new(1, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 2, 1, 1, 90),
+            new(1, "SHUTTLE-02", DeviceKind.Shuttle, 5102, 2, 2, 1, 90),
+            new(1, "SHUTTLE-03", DeviceKind.Shuttle, 5103, 2, 3, 1, 90),
+            new(1, "CONV-01", DeviceKind.Conveyor, 5401, 2, 2, 1),
+        };
+        var buffers = new List<BufferPosition> { new(1, "BUF-DETOUR", 1, 1, 2, 1) };
+        var topology = WcsGridTopology.Build(warehouse, version, cells, devices, [], buffers);
+
+        var blockedPath = new HashSet<GridCoord>
+        {
+            new(1, 2, 1),
+            new(1, 2, 2),
+            new(1, 2, 3),
+            new(1, 2, 4),
+        };
+
+        var selected = StandbyAndYieldEvaluator.SelectSafeYieldCoord(
+            topology,
+            new RoutePlanner(),
+            blockerCoord: new GridCoord(1, 2, 2),
+            blockedShuttleCoord: new GridCoord(1, 2, 1),
+            blockedTaskTarget: new GridCoord(1, 2, 4),
+            blockedTaskIsLoaded: false,
+            blockedTaskPathCells: blockedPath,
+            occupiedCellsByOthersOfBlocker: new HashSet<GridCoord> { new(1, 2, 1), new(1, 2, 3) },
+            physicalCellsByOthersOfBlocker: new HashSet<GridCoord> { new(1, 2, 1), new(1, 2, 3) },
+            physicalCellsByOthersOfBlockedShuttle: new HashSet<GridCoord> { new(1, 2, 2), new(1, 2, 3) },
+            occupiedChargingStationsByOthers: EmptyCoords,
+            occupiedConveyors: new HashSet<GridCoord> { new(1, 2, 2) },
+            otherShuttlesOnSameLayer: new HashSet<GridCoord> { new(1, 2, 1), new(1, 2, 3) },
+            blockedCargoCells: EmptyCoords);
+
+        Assert.Equal(new GridCoord(1, 3, 2), selected);
+    }
+
+    [Fact]
+    public void SelectSafeYieldCoord_TwoHoistsSharingWaitingCell_DoesNotMaskCorridorIsolation()
+    {
+        // LIFT-01 (4,1) 与 LIFT-02 (5,2) 共享同一外侧等候格 (4,2)，
+        // (4,2) 另连通一处无外部锚点的已预约过道盲格 (4,3)，仅经瓶颈格 (3,2) 连通主过道。
+        // 停靠 (3,2) 后自由可达格剩 {(4,2),(4,3)}（2 格，不触发硬底线 2），
+        // 绝不能因共享等候格 (4,2) 误将另一台提升机计为外部可达锚点而绕过硬底线 1，应返回 null。
+        var warehouse = new Warehouse("双提升机共享等候格保护仓", 5, 4, 1);
+        var version = new LayoutVersion(1, 1, "{}");
+        var cells = new List<GridCell>
+        {
+            new(1, 1, 1, 1, GridCellKind.Location, GridDirection.None),
+            new(1, 1, 1, 2, GridCellKind.Location, GridDirection.None),
+            new(1, 1, 1, 3, GridCellKind.Location, GridDirection.None),
+            new(1, 1, 1, 4, GridCellKind.Location, GridDirection.None),
+
+            new(1, 1, 2, 1, GridCellKind.Aisle, GridDirection.East),
+            new(1, 1, 2, 2, GridCellKind.Aisle, GridDirection.West | GridDirection.East | GridDirection.South),
+            new(1, 1, 2, 3, GridCellKind.Aisle, GridDirection.West | GridDirection.East),
+            new(1, 1, 2, 4, GridCellKind.Location, GridDirection.West),
+
+            new(1, 1, 3, 1, GridCellKind.Location, GridDirection.None),
+            new(1, 1, 3, 2, GridCellKind.Aisle, GridDirection.North | GridDirection.South),
+            new(1, 1, 3, 3, GridCellKind.Location, GridDirection.None),
+            new(1, 1, 3, 4, GridCellKind.Location, GridDirection.None),
+
+            new(1, 1, 4, 1, GridCellKind.HoistAccess, GridDirection.East),
+            new(1, 1, 4, 2, GridCellKind.Aisle, GridDirection.North | GridDirection.West | GridDirection.East | GridDirection.South),
+            new(1, 1, 4, 3, GridCellKind.Aisle, GridDirection.West),
+            new(1, 1, 4, 4, GridCellKind.Location, GridDirection.None),
+
+            new(1, 1, 5, 1, GridCellKind.Location, GridDirection.None),
+            new(1, 1, 5, 2, GridCellKind.HoistAccess, GridDirection.North),
+            new(1, 1, 5, 3, GridCellKind.Location, GridDirection.None),
+            new(1, 1, 5, 4, GridCellKind.Location, GridDirection.None),
+        };
+        var devices = new List<DeviceInstance>
+        {
+            new(1, "SHUTTLE-01", DeviceKind.Shuttle, 5101, 2, 1, 1, 90),
+            new(1, "SHUTTLE-02", DeviceKind.Shuttle, 5102, 2, 2, 1, 90),
+            new(1, "LIFT-01", DeviceKind.Lift, 5301, 4, 1, 1),
+            new(1, "LIFT-02", DeviceKind.Lift, 5302, 5, 2, 1),
+        };
+        var topology = WcsGridTopology.Build(warehouse, version, cells, devices, [], []);
+
+        var blockedPath = new HashSet<GridCoord>
+        {
+            new(1, 2, 1),
+            new(1, 2, 2),
+            new(1, 2, 3),
+            new(1, 2, 4),
+        };
+
+        var selected = StandbyAndYieldEvaluator.SelectSafeYieldCoord(
+            topology,
+            new RoutePlanner(),
+            blockerCoord: new GridCoord(1, 2, 2),
+            blockedShuttleCoord: new GridCoord(1, 2, 1),
+            blockedTaskTarget: new GridCoord(1, 2, 4),
+            blockedTaskIsLoaded: false,
+            blockedTaskPathCells: blockedPath,
+            occupiedCellsByOthersOfBlocker: new HashSet<GridCoord> { new(1, 2, 1), new(1, 4, 3) },
+            physicalCellsByOthersOfBlocker: new HashSet<GridCoord> { new(1, 2, 1) },
+            physicalCellsByOthersOfBlockedShuttle: new HashSet<GridCoord> { new(1, 2, 2) },
+            occupiedChargingStationsByOthers: EmptyCoords,
+            occupiedConveyors: EmptyCoords,
+            otherShuttlesOnSameLayer: new HashSet<GridCoord> { new(1, 2, 1) },
+            blockedCargoCells: EmptyCoords);
+
+        Assert.Null(selected);
+    }
 }
