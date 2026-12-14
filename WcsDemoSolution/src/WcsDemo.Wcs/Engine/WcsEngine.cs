@@ -2377,28 +2377,47 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         if (ctx.FailedYieldBlockerIds.Contains(blockerId))
             return;
 
-        // 优先复用归属同一挡路车的在途/排队 Yield 任务，避免多车同堵时重复生成
+        // 优先内存快检：若该挡路车已有活跃 Yield 任务，直接复用绑定而不触发数据库查询
+        var activeYield = _activeTasks.Values.FirstOrDefault(c =>
+            c.TaskType == TransferTaskType.Yield
+            && string.Equals(c.AssignedShuttleId, blockerId, StringComparison.OrdinalIgnoreCase));
+        if (activeYield is not null)
+        {
+            ctx.ActiveYieldTaskId = activeYield.TaskId;
+            ctx.ActiveYieldShuttleId = activeYield.AssignedShuttleId;
+            return;
+        }
+
+        // 先完成全量内存资格校验（已知穿梭车、在线已报、同层空闲无载货非轿厢、无活跃非让道任务、无移动窗口），
+        // 避免阻塞车为 Busy/Charging/载货车时每拍频繁打开 DB Scope
+        if (!IsEligibleIdleYieldShuttleInMemory(topology, blockerId, layer, out var blockerState)
+            || blockerState?.Position is not GridCoord blockerCoord)
+        {
+            return;
+        }
+
+        // 内存快检通过后再查询数据库：复用已排队/执行中的 Yield，或校验是否已有其他排队/执行中任务
         using (var checkScope = _scopeFactory.CreateScope())
         {
             var checkTaskRepo = checkScope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
-            var queuedYields = await checkTaskRepo.ListAllAsync(TransferTaskStatus.Queued, TransferTaskType.Yield, 200, ct);
-            var executingYields = await checkTaskRepo.ListAllAsync(TransferTaskStatus.Executing, TransferTaskType.Yield, 200, ct);
-            var existingYield = queuedYields.Concat(executingYields).FirstOrDefault(t =>
-                string.Equals(t.OrderNo, blockerId, StringComparison.OrdinalIgnoreCase));
+            var checkStepRepo = checkScope.ServiceProvider.GetRequiredService<ITaskStepRepository>();
+            var queuedTasks = await checkTaskRepo.ListAllAsync(TransferTaskStatus.Queued, null, 200, ct);
+            var executingTasks = await checkTaskRepo.ListAllAsync(TransferTaskStatus.Executing, null, 200, ct);
+            var activeDbTasks = queuedTasks.Concat(executingTasks).ToList();
+
+            var existingYield = activeDbTasks.FirstOrDefault(t =>
+                t.Type == TransferTaskType.Yield
+                && string.Equals(t.OrderNo, blockerId, StringComparison.OrdinalIgnoreCase));
             if (existingYield is not null)
             {
                 ctx.ActiveYieldTaskId = existingYield.Id;
-                ctx.ActiveYieldShuttleId = existingYield.OrderNo ?? blockerId;
+                ctx.ActiveYieldShuttleId = existingYield.OrderNo ?? blockerState.DeviceId;
                 return;
             }
+
+            if (await HasPendingOrExecutingTaskForShuttleAsync(topology, blockerId, activeDbTasks, checkStepRepo, ct))
+                return;
         }
-
-        if (!await IsEligibleIdleYieldShuttleAsync(topology, blockerId, layer, ct))
-            return;
-
-        var blockerState = _stateStore.TryGet(blockerId);
-        if (blockerState?.Position is not GridCoord blockerCoord)
-            return;
 
         var canonicalBlockerId = blockerState.DeviceId;
         var blockedCargo = preloadedBlockedCargo ?? await LoadBlockedCargoCellsAsync(ct);
@@ -2473,12 +2492,13 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             ctx.TaskNo, canonicalBlockerId, taskNo, sourceCode, targetCode);
     }
 
-    private async Task<bool> IsEligibleIdleYieldShuttleAsync(
+    private bool IsEligibleIdleYieldShuttleInMemory(
         WcsGridTopology topology,
         string blockerId,
         int layer,
-        CancellationToken ct)
+        out DeviceRuntimeState? blockerState)
     {
+        blockerState = null;
         if (string.IsNullOrWhiteSpace(blockerId))
             return false;
 
@@ -2510,18 +2530,42 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         if (_reservations.HasWindowReservation(blockerId))
             return false;
 
+        blockerState = state;
+        return true;
+    }
+
+    private async Task<bool> IsEligibleIdleYieldShuttleAsync(
+        WcsGridTopology topology,
+        string blockerId,
+        int layer,
+        CancellationToken ct)
+    {
+        if (!IsEligibleIdleYieldShuttleInMemory(topology, blockerId, layer, out _))
+            return false;
+
         using var scope = _scopeFactory.CreateScope();
         var taskRepo = scope.ServiceProvider.GetRequiredService<ITransferTaskRepository>();
         var stepRepo = scope.ServiceProvider.GetRequiredService<ITaskStepRepository>();
 
         var queuedTasks = await taskRepo.ListAllAsync(TransferTaskStatus.Queued, null, 200, ct);
         var executingTasks = await taskRepo.ListAllAsync(TransferTaskStatus.Executing, null, 200, ct);
-        foreach (var task in queuedTasks.Concat(executingTasks))
+        return !await HasPendingOrExecutingTaskForShuttleAsync(
+            topology, blockerId, queuedTasks.Concat(executingTasks), stepRepo, ct);
+    }
+
+    private static async Task<bool> HasPendingOrExecutingTaskForShuttleAsync(
+        WcsGridTopology topology,
+        string blockerId,
+        IEnumerable<TransferTask> activeDbTasks,
+        ITaskStepRepository stepRepo,
+        CancellationToken ct)
+    {
+        foreach (var task in activeDbTasks)
         {
             if (IsDeviceAuxiliaryTask(task.Type)
                 && string.Equals(task.OrderNo, blockerId, StringComparison.OrdinalIgnoreCase))
             {
-                return false;
+                return true;
             }
 
             var steps = await stepRepo.ListByTaskAsync(task.Id, ct);
@@ -2529,11 +2573,11 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             if (!string.IsNullOrWhiteSpace(recentShuttleId)
                 && string.Equals(recentShuttleId, blockerId, StringComparison.OrdinalIgnoreCase))
             {
-                return false;
+                return true;
             }
         }
 
-        return true;
+        return false;
     }
 
     private async Task DispatchQueuedTasksAsync(DateTimeOffset now, CancellationToken ct)
@@ -2636,6 +2680,60 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 var steps = await stepRepo.ListByTaskAsync(task.Id, ct);
                 var nextSegmentIndex = steps.Count > 0 ? steps.Max(s => s.SegmentIndex) + 1 : 0;
                 var priorShuttleId = ResolveMostRecentShuttleId(topology, steps);
+
+                // 过期辅助任务自检：若未曾执行的 LeaveConveyor / Yield 定向车已离开原输送线或原占道格
+                // （例如被更高优先级任务抢先派走或已移位），直接取消该过期任务，避免回拉旧待命格或跨层触发 NO_ROUTE
+                if (string.IsNullOrWhiteSpace(priorShuttleId)
+                    && task.Type is TransferTaskType.LeaveConveyor or TransferTaskType.Yield
+                    && !string.IsNullOrWhiteSpace(task.OrderNo))
+                {
+                    var auxState = _stateStore.TryGet(task.OrderNo);
+                    if (auxState is { IsConnected: true, HasReported: true })
+                    {
+                        string? staleCancelReason = null;
+                        if (task.Type == TransferTaskType.LeaveConveyor)
+                        {
+                            if (auxState.InHoist)
+                            {
+                                staleCancelReason = "ALREADY_LEFT_CONVEYOR";
+                            }
+                            else if (auxState.Position is GridCoord pos)
+                            {
+                                var conv = topology.TryGetConveyorAt(pos);
+                                var stillOnSourceConveyor = conv is not null
+                                    && string.Equals(conv.DeviceId, task.SourceCode?.Trim(), StringComparison.OrdinalIgnoreCase);
+                                if (!stillOnSourceConveyor)
+                                    staleCancelReason = "ALREADY_LEFT_CONVEYOR";
+                            }
+                        }
+                        else if (task.Type == TransferTaskType.Yield
+                            && !string.IsNullOrWhiteSpace(task.SourceCode)
+                            && topology.TryResolveCode(task.SourceCode, out var yieldSrcCoord))
+                        {
+                            if (auxState.InHoist || (auxState.Position is GridCoord pos && pos != yieldSrcCoord))
+                                staleCancelReason = "ALREADY_MOVED";
+                        }
+
+                        if (staleCancelReason is not null)
+                        {
+                            task.Cancel(staleCancelReason);
+                            await scope.ServiceProvider.GetRequiredService<IUnitOfWork>().SaveChangesAsync(ct);
+                            _pendingLeaveConveyorShuttles.Remove(auxState.DeviceId);
+                            _notifiedConveyorStandbyUnavailable.Remove(auxState.DeviceId);
+                            await _notifier.NotifyTaskCompletedAsync(new TaskTerminalEvent(
+                                task.Id,
+                                task.TaskNo,
+                                task.Type,
+                                TransferTaskStatus.Cancelled,
+                                staleCancelReason,
+                                BeijingTime.FromDateTimeOffset(now)), ct);
+                            _logger.LogInformation(
+                                "排队中的辅助任务 {TaskNo}（{TaskType}，穿梭车 {ShuttleId}）因目标车已离开原位 {SourceCode} 已自动取消：{Reason}",
+                                task.TaskNo, task.Type, auxState.DeviceId, task.SourceCode, staleCancelReason);
+                            continue;
+                        }
+                    }
+                }
 
                 // 新入库任务：源输送线尚未空闲可用时保持 Queued 不提前选车，确保任务真正开始时才绑定穿梭车
                 string? inboundSourceConveyorId = null;
@@ -3155,10 +3253,6 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 continue;
             }
 
-            claimedStandbyThisTick.Add(standbyCoord.Value);
-            _notifiedConveyorStandbyUnavailable.Remove(shuttleId);
-            _pendingLeaveConveyorShuttles.Remove(shuttleId);
-
             var standbyCode = WcsGridTopology.FormatLocationCode(
                 standbyCoord.Value.Row, standbyCoord.Value.Column, standbyCoord.Value.Layer);
             var taskNo = $"LCV-{utcNow:HHmmss}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
@@ -3171,6 +3265,10 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 orderNo: shuttleId);
             await taskRepo.AddAsync(task, ct);
             await uow.SaveChangesAsync(ct);
+
+            claimedStandbyThisTick.Add(standbyCoord.Value);
+            _notifiedConveyorStandbyUnavailable.Remove(shuttleId);
+            _pendingLeaveConveyorShuttles.Remove(shuttleId);
             createdAny = true;
 
             _logger.LogInformation(
