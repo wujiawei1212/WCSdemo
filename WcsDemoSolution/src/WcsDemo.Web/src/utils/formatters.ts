@@ -288,6 +288,8 @@ export const TASK_TYPE_META: Record<TransferTaskType, StatusMeta> = {
   Charge: { label: '自动充电', type: 'success' },
   IdleCharge: { label: '闲时补电', type: 'info' },
   LeaveCharger: { label: '充满离桩', type: 'info' },
+  LeaveConveyor: { label: '驶离输送线', type: 'info' },
+  Yield: { label: '空闲让道', type: 'warning' },
 }
 
 export const TASK_STATUS_META: Record<TransferTaskStatus, StatusMeta> = {

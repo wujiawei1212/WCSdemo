@@ -13,6 +13,8 @@ export type TransferTaskType =
   | 'Charge'
   | 'IdleCharge'
   | 'LeaveCharger'
+  | 'LeaveConveyor'
+  | 'Yield'
 
 export type TransferTaskStatus =
   | 'Queued'

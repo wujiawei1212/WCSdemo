@@ -27,7 +27,11 @@ public sealed class WmsTaskCompletionCallback(
         var task = await tasks.GetByIdAsync(transferTaskId, cancellationToken)
             ?? throw new KeyNotFoundException($"搬运任务 {transferTaskId} 不存在");
 
-        if (task.Type is TransferTaskType.Charge or TransferTaskType.IdleCharge or TransferTaskType.LeaveCharger)
+        if (task.Type is TransferTaskType.Charge
+            or TransferTaskType.IdleCharge
+            or TransferTaskType.LeaveCharger
+            or TransferTaskType.LeaveConveyor
+            or TransferTaskType.Yield)
             return;
 
         await unitOfWork.ExecuteInTransactionAsync(async innerCt =>

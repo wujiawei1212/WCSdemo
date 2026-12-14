@@ -11,4 +11,6 @@ public enum TransferTaskType
     Charge,
     LeaveCharger,
     IdleCharge,
+    LeaveConveyor,
+    Yield,
 }

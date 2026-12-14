@@ -27,7 +27,7 @@ public sealed record ShuttleSelectionResult(
     ShuttleSelectionTier Tier,
     long? PreemptTaskId = null);
 
-/// <summary>8 类 WCS 任务编排器：新任务拆解 + 重启后按设备实报位置重规划。</summary>
+/// <summary>10 类 WCS 任务编排器：新任务拆解 + 重启后按设备实报位置重规划。</summary>
 public sealed class TransferTaskOrchestrator
 {
     private const int DeferredIdleChargePenalty = 10_000;
@@ -89,16 +89,23 @@ public sealed class TransferTaskOrchestrator
         IReadOnlyDictionary<string, long>? preemptableIdleChargeTasksByShuttle = null,
         IReadOnlySet<string>? preferredDeferredIdleChargeShuttles = null)
     {
-        if (task.Type is TransferTaskType.Charge or TransferTaskType.LeaveCharger or TransferTaskType.IdleCharge)
+        if (task.Type is TransferTaskType.Charge
+            or TransferTaskType.LeaveCharger
+            or TransferTaskType.IdleCharge
+            or TransferTaskType.LeaveConveyor
+            or TransferTaskType.Yield)
         {
             if (string.IsNullOrWhiteSpace(task.OrderNo))
                 return null;
             var owner = _stateStore.TryGet(task.OrderNo);
             if (owner is null || !owner.IsConnected || !owner.HasReported || owner.Position is null)
                 return null;
+            var rejectCharging = task.Type is TransferTaskType.IdleCharge
+                or TransferTaskType.LeaveConveyor
+                or TransferTaskType.Yield;
             if (busyShuttleIds.Contains(owner.DeviceId)
                 || owner.State is DeviceRunState.Busy or DeviceRunState.Fault or DeviceRunState.Offline
-                || (task.Type == TransferTaskType.IdleCharge && owner.State == DeviceRunState.Charging)
+                || (rejectCharging && owner.State == DeviceRunState.Charging)
                 || owner.IsLoaded || owner.InHoist)
                 return null;
             return new ShuttleSelectionResult(owner.DeviceId, ShuttleSelectionTier.Idle);
@@ -263,11 +270,23 @@ public sealed class TransferTaskOrchestrator
             }
 
             case TransferTaskType.LeaveCharger:
+            case TransferTaskType.LeaveConveyor:
             {
                 if (!topology.TryResolveCode(task.TargetCode, out var standbyCoord))
                     return null;
                 return BuildShuttleReachStages(
                     topology, shuttleId, shuttleCoord, standbyCoord, isLoaded: false, blockedCargoCells);
+            }
+
+            case TransferTaskType.Yield:
+            {
+                if (!topology.TryResolveCode(task.TargetCode, out var yieldCoord))
+                    return null;
+                // 让道任务严禁跨层或乘提升机
+                if (yieldCoord.Layer != shuttleCoord.Layer || topology.IsHoistAccess(yieldCoord))
+                    return null;
+                return BuildShuttleReachStages(
+                    topology, shuttleId, shuttleCoord, yieldCoord, isLoaded: false, blockedCargoCells);
             }
 
             default:
@@ -411,11 +430,26 @@ public sealed class TransferTaskOrchestrator
             case TransferTaskType.Charge:
             case TransferTaskType.IdleCharge:
             case TransferTaskType.LeaveCharger:
+            case TransferTaskType.LeaveConveyor:
             {
                 if (!topology.TryResolveCode(task.TargetCode, out var targetCoord))
                     return null;
                 var reach = BuildShuttleReachStages(
                     topology, shuttleId, currentCoord, targetCoord, isLoaded: false, blockedCargoCells);
+                if (reach is null) return null;
+                stages.AddRange(reach);
+                return stages;
+            }
+
+            case TransferTaskType.Yield:
+            {
+                if (!topology.TryResolveCode(task.TargetCode, out var yieldCoord))
+                    return null;
+                // 让道任务严禁跨层或乘提升机
+                if (yieldCoord.Layer != currentCoord.Layer || topology.IsHoistAccess(yieldCoord))
+                    return null;
+                var reach = BuildShuttleReachStages(
+                    topology, shuttleId, currentCoord, yieldCoord, isLoaded: false, blockedCargoCells);
                 if (reach is null) return null;
                 stages.AddRange(reach);
                 return stages;

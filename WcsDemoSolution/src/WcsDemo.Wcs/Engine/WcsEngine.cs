@@ -2353,7 +2353,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 
                     if (selection is null)
                     {
-                        if (task.Type is not (TransferTaskType.Charge or TransferTaskType.IdleCharge or TransferTaskType.LeaveCharger)
+                        if (!IsDeviceAuxiliaryTask(task.Type)
                             && !hasAnyHealthyShuttle
                             && _stateStore.AreAllConnectedDevicesReported()
                             && now - _lastBatteryWarnAt >= TimeSpan.FromSeconds(10)
@@ -2482,7 +2482,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                     claimedInboundConveyors.Add(inboundSourceConveyorId);
 
                 _notifiedLowBatteryTasks.Remove(task.TaskNo);
-                if (task.Type is TransferTaskType.Charge or TransferTaskType.IdleCharge or TransferTaskType.LeaveCharger)
+                if (IsDeviceAuxiliaryTask(task.Type))
                     _suppressedAutoBatteryTasks.Remove((NormalizeDeviceKey(shuttleId), task.Type));
                 else
                     _suppressedAutoBatteryTasks.RemoveWhere(k => string.Equals(k.DeviceId, shuttleId, StringComparison.OrdinalIgnoreCase));
@@ -2524,12 +2524,12 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         var queuedTasks = await taskRepo.ListAllAsync(TransferTaskStatus.Queued, null, 200, ct);
         var executingTasks = await taskRepo.ListAllAsync(TransferTaskStatus.Executing, null, 200, ct);
         var queuedAndExec = queuedTasks.Concat(executingTasks).ToList();
-        var hasQueuedBusinessTasks = queuedTasks.Any(t =>
-            t.Type is not (TransferTaskType.Charge or TransferTaskType.IdleCharge or TransferTaskType.LeaveCharger));
+        var hasQueuedBusinessTasks = queuedTasks.Any(t => !IsDeviceAuxiliaryTask(t.Type));
 
-        var activeBatteryTaskShuttles = queuedAndExec
+        // 正在执行或排队的设备定向辅助任务（充离桩、驶离输送线、空闲让道）占用穿梭车，避免自动充电策略冲突派发
+        var activeAuxiliaryTaskShuttles = queuedAndExec
             .Where(t => t.Status is TransferTaskStatus.Queued or TransferTaskStatus.Executing
-                && t.Type is TransferTaskType.Charge or TransferTaskType.IdleCharge or TransferTaskType.LeaveCharger
+                && IsDeviceAuxiliaryTask(t.Type)
                 && !string.IsNullOrWhiteSpace(t.OrderNo))
             .Select(t => t.OrderNo!)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -2550,11 +2550,11 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             .Select(c => c.AssignedShuttleId)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        UpdateShuttleIdleTimers(topology, now, busyShuttles, activeBatteryTaskShuttles);
+        UpdateShuttleIdleTimers(topology, now, busyShuttles, activeAuxiliaryTaskShuttles);
 
         var (globalPolicy, perDevice) = await LoadPoliciesAsync(scope.ServiceProvider, ct);
         ClearResolvedBatterySuppressions(topology, globalPolicy, perDevice);
-        var activeChargeShuttles = new HashSet<string>(activeBatteryTaskShuttles, StringComparer.OrdinalIgnoreCase);
+        var activeChargeShuttles = new HashSet<string>(activeAuxiliaryTaskShuttles, StringComparer.OrdinalIgnoreCase);
         foreach (var suppressed in _suppressedAutoBatteryTasks)
         {
             if (suppressed.Type == TransferTaskType.IdleCharge)
@@ -3039,6 +3039,14 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 _suppressedAutoBatteryTasks.Remove(entry);
         }
     }
+
+    /// <summary>判定任务是否属于设备定向辅助任务（充离桩、驶离输送线、空闲让道）。</summary>
+    private static bool IsDeviceAuxiliaryTask(TransferTaskType type) =>
+        type is TransferTaskType.Charge
+            or TransferTaskType.IdleCharge
+            or TransferTaskType.LeaveCharger
+            or TransferTaskType.LeaveConveyor
+            or TransferTaskType.Yield;
 
     private static string NormalizeDeviceKey(string deviceId) => deviceId.Trim().ToUpperInvariant();
 

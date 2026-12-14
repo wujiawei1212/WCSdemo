@@ -483,6 +483,34 @@ public sealed class RelocationAndCallbackTests
     }
 
     [Fact]
+    public async Task OnTaskCompletedAsync_LeaveConveyorAndYield_NoOpsWithoutMutatingInventory()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        await ctx.SeedBlindAlleyLayoutAsync();
+        var loc21 = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+        var (_, container) = await SeedOccupiedAsync(ctx, loc21, "CTN-KEEP");
+        var (_, _, callback) = CreateServices(ctx);
+
+        var leaveConveyorTask = new TransferTask(
+            "TSK-LVC-1", TransferTaskType.LeaveConveyor, 88,
+            "CONVEYOR-01", "R1-C01-L01", orderNo: "SHUTTLE-01");
+        var yieldTask = new TransferTask(
+            "TSK-YLD-1", TransferTaskType.Yield, 60,
+            "R1-C02-L01", "R1-C01-L01", orderNo: "SHUTTLE-01");
+        await ctx.Tasks.AddAsync(leaveConveyorTask);
+        await ctx.Tasks.AddAsync(yieldTask);
+        await ctx.Db.SaveChangesAsync();
+
+        await callback.OnTaskCompletedAsync(leaveConveyorTask.Id);
+        await callback.OnTaskCompletedAsync(yieldTask.Id);
+
+        Assert.Equal(LocationStatus.Occupied, loc21.Status);
+        Assert.Equal(ContainerStatus.InStock, container.Status);
+        Assert.Equal(loc21.Id, container.LocationId);
+        Assert.Empty(await ctx.Transactions.ListByContainerAsync(container.Id));
+    }
+
+    [Fact]
     public async Task CreateAndStartAsync_WhenUnreachableOrInvalidState_ThrowsDomainExceptionWithoutMutating()
     {
         await using var ctx = new InMemoryWmsTestContext();

@@ -110,6 +110,8 @@ describe('formatters 通用格式化与预约资源解析', () => {
     expect(getTaskTypeLabel('Clearance')).toBe('清障移库')
     expect(getTaskTypeLabel('Restore')).toBe('恢复原位')
     expect(getTaskTypeLabel('IdleCharge')).toBe('闲时补电')
+    expect(getTaskTypeLabel('LeaveConveyor')).toBe('驶离输送线')
+    expect(getTaskTypeLabel('Yield')).toBe('空闲让道')
     expect(getDeviceStateMeta('Fault')).toEqual({ label: '故障', type: 'danger' })
     expect(TASK_STATUS_META.WaitingPickup).toEqual({ label: '待确认搬离', type: 'warning' })
     expect(TASK_STATUS_META.Cancelled).toEqual({ label: '已取消', type: 'info' })

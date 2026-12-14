@@ -688,4 +688,141 @@ public sealed class TransferTaskOrchestratorTests
         Assert.Equal(new GridCoord(2, 1, 3), finalMove.Target);
         Assert.False(finalMove.IsLoaded);
     }
+
+    [Fact]
+    public void SelectShuttleCandidateForTask_LeaveConveyorAndYield_SelectsOnlyTargetIdleUnloadedShuttle()
+    {
+        var (topology, store, _, orchestrator) = CreateMultiLayerContext();
+        var policy = new ChargingPolicy();
+        IReadOnlyDictionary<string, ChargingPolicy> perDevice = new Dictionary<string, ChargingPolicy>();
+
+        var leaveConveyorTask = new TransferTask(
+            "TSK-LVC-01", TransferTaskType.LeaveConveyor, 88,
+            "CONVEYOR-01", "R3-C02-L01", orderNo: "SHUTTLE-01");
+        var yieldTask = new TransferTask(
+            "TSK-YLD-01", TransferTaskType.Yield, 60,
+            "R2-C01-L01", "R3-C02-L01", orderNo: "SHUTTLE-01");
+
+        // 1. 目标车在线、已上报、空闲、空载、非轿厢内 -> 命中 SHUTTLE-01（不会选其他车）
+        foreach (var task in new[] { leaveConveyorTask, yieldTask })
+        {
+            var selected = orchestrator.SelectShuttleCandidateForTask(
+                topology, task, new HashSet<string>(), new HashSet<GridCoord>(),
+                policy, perDevice, (_, _) => ShuttleWorkEligibility.IdleReady);
+            Assert.NotNull(selected);
+            Assert.Equal("SHUTTLE-01", selected.ShuttleId);
+            Assert.Equal(ShuttleSelectionTier.Idle, selected.Tier);
+        }
+
+        // 2. 目标车载货 -> 返回 null
+        store.ApplyStatusReport(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle,
+            new Position(2, 1, 1), 85, IsLoaded: true));
+        Assert.Null(orchestrator.SelectShuttleCandidateForTask(
+            topology, leaveConveyorTask, new HashSet<string>(), new HashSet<GridCoord>(),
+            policy, perDevice, (_, _) => ShuttleWorkEligibility.IdleReady));
+        Assert.Null(orchestrator.SelectShuttleCandidateForTask(
+            topology, yieldTask, new HashSet<string>(), new HashSet<GridCoord>(),
+            policy, perDevice, (_, _) => ShuttleWorkEligibility.IdleReady));
+
+        // 3. 目标车充电中 -> 返回 null
+        store.ApplyStatusReport(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Charging,
+            new Position(1, 3, 1), 85, ChargingState.Charging, IsLoaded: false));
+        Assert.Null(orchestrator.SelectShuttleCandidateForTask(
+            topology, leaveConveyorTask, new HashSet<string>(), new HashSet<GridCoord>(),
+            policy, perDevice, (_, _) => ShuttleWorkEligibility.IdleReady));
+        Assert.Null(orchestrator.SelectShuttleCandidateForTask(
+            topology, yieldTask, new HashSet<string>(), new HashSet<GridCoord>(),
+            policy, perDevice, (_, _) => ShuttleWorkEligibility.IdleReady));
+
+        // 4. 目标车处于繁忙或已在 busyShuttleIds -> 返回 null
+        store.ApplyStatusReport(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Busy,
+            new Position(2, 1, 1), 85, IsLoaded: false));
+        Assert.Null(orchestrator.SelectShuttleCandidateForTask(
+            topology, leaveConveyorTask, new HashSet<string>(), new HashSet<GridCoord>(),
+            policy, perDevice, (_, _) => ShuttleWorkEligibility.IdleReady));
+
+        store.ApplyStatusReport(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle,
+            new Position(2, 1, 1), 85, IsLoaded: false));
+        Assert.Null(orchestrator.SelectShuttleCandidateForTask(
+            topology, yieldTask, new HashSet<string> { "SHUTTLE-01" }, new HashSet<GridCoord>(),
+            policy, perDevice, (_, _) => ShuttleWorkEligibility.IdleReady));
+
+        // 5. 目标车在轿厢内 -> 返回 null
+        store.ApplyStatusReport(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle,
+            new Position(1, 1, 1), 85, IsLoaded: false, InHoist: true, HoistId: "LIFT-01"));
+        Assert.Null(orchestrator.SelectShuttleCandidateForTask(
+            topology, leaveConveyorTask, new HashSet<string>(), new HashSet<GridCoord>(),
+            policy, perDevice, (_, _) => ShuttleWorkEligibility.IdleReady));
+        Assert.Null(orchestrator.SelectShuttleCandidateForTask(
+            topology, yieldTask, new HashSet<string>(), new HashSet<GridCoord>(),
+            policy, perDevice, (_, _) => ShuttleWorkEligibility.IdleReady));
+    }
+
+    [Fact]
+    public void BuildStagesForNewTask_LeaveConveyor_BuildsSameLayerEmptyMoveStage()
+    {
+        var (topology, store, _, orchestrator) = CreateSingleLayerNoLiftContext();
+        store.ApplyStatusReport(new DeviceStatus(
+            "SHUTTLE-01", DeviceType.Shuttle, DeviceState.Idle, new Position(3, 1, 1), 90));
+
+        var task = new TransferTask(
+            "TSK-LVC-SAME", TransferTaskType.LeaveConveyor, 88,
+            "CONVEYOR-01", "R3-C02-L01", orderNo: "SHUTTLE-01");
+
+        var stages = orchestrator.BuildStagesForNewTask(topology, task, "SHUTTLE-01", new HashSet<GridCoord>());
+        Assert.NotNull(stages);
+        var moveStage = Assert.IsType<ShuttleMoveStage>(Assert.Single(stages));
+        Assert.Equal("SHUTTLE-01", moveStage.ShuttleId);
+        Assert.Equal(new GridCoord(1, 3, 2), moveStage.Target);
+        Assert.False(moveStage.IsLoaded);
+
+        var recoveryStages = orchestrator.BuildStagesForRecovery(topology, task, "SHUTTLE-01", new HashSet<GridCoord>());
+        Assert.NotNull(recoveryStages);
+        var recoveryMove = Assert.IsType<ShuttleMoveStage>(Assert.Single(recoveryStages));
+        Assert.Equal("SHUTTLE-01", recoveryMove.ShuttleId);
+        Assert.Equal(new GridCoord(1, 3, 2), recoveryMove.Target);
+        Assert.False(recoveryMove.IsLoaded);
+    }
+
+    [Fact]
+    public void BuildStagesForNewTask_Yield_RejectsCrossLayerTargetAndBuildsSameLayerMoveStage()
+    {
+        var (topology, _, _, orchestrator) = CreateMultiLayerContext();
+
+        // 同层非井道目标 -> 生成空载移动阶段
+        var sameLayerYield = new TransferTask(
+            "TSK-YLD-L1", TransferTaskType.Yield, 60,
+            "R2-C01-L01", "R3-C02-L01", orderNo: "SHUTTLE-01");
+        var stages = orchestrator.BuildStagesForNewTask(topology, sameLayerYield, "SHUTTLE-01", new HashSet<GridCoord>());
+        Assert.NotNull(stages);
+        var moveStage = Assert.IsType<ShuttleMoveStage>(Assert.Single(stages));
+        Assert.Equal("SHUTTLE-01", moveStage.ShuttleId);
+        Assert.Equal(new GridCoord(1, 3, 2), moveStage.Target);
+        Assert.False(moveStage.IsLoaded);
+
+        var recoveryStages = orchestrator.BuildStagesForRecovery(topology, sameLayerYield, "SHUTTLE-01", new HashSet<GridCoord>());
+        Assert.NotNull(recoveryStages);
+        var recoveryMove = Assert.IsType<ShuttleMoveStage>(Assert.Single(recoveryStages));
+        Assert.Equal(new GridCoord(1, 3, 2), recoveryMove.Target);
+        Assert.False(recoveryMove.IsLoaded);
+
+        // 跨层目标 -> 返回 null（严禁让道任务乘提升机）
+        var crossLayerYield = new TransferTask(
+            "TSK-YLD-CL", TransferTaskType.Yield, 60,
+            "R2-C01-L01", "R2-C03-L02", orderNo: "SHUTTLE-01");
+        Assert.Null(orchestrator.BuildStagesForNewTask(topology, crossLayerYield, "SHUTTLE-01", new HashSet<GridCoord>()));
+        Assert.Null(orchestrator.BuildStagesForRecovery(topology, crossLayerYield, "SHUTTLE-01", new HashSet<GridCoord>()));
+
+        // 同层井道接驳格目标 -> 返回 null（严禁让道停靠提升机井道格）
+        var hoistAccessYield = new TransferTask(
+            "TSK-YLD-HOIST", TransferTaskType.Yield, 60,
+            "R2-C01-L01", "R1-C01-L01", orderNo: "SHUTTLE-01");
+        Assert.Null(orchestrator.BuildStagesForNewTask(topology, hoistAccessYield, "SHUTTLE-01", new HashSet<GridCoord>()));
+        Assert.Null(orchestrator.BuildStagesForRecovery(topology, hoistAccessYield, "SHUTTLE-01", new HashSet<GridCoord>()));
+    }
 }
