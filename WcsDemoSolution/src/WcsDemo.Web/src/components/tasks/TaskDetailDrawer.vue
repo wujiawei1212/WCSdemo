@@ -50,6 +50,11 @@ const childTasks = computed(() => {
   return props.allTasks.filter((t) => t.parentTaskId === props.task!.id)
 })
 
+const parentTaskNoDisplay = computed(() => {
+  if (!props.task) return null
+  return props.task.parentTaskNo ?? parentTask.value?.taskNo ?? (props.task.parentTaskId ? `#${props.task.parentTaskId}` : null)
+})
+
 function stepStatusMeta(status: TaskStepStatus) {
   return TASK_STEP_STATUS_META[status] ?? { label: status, type: 'info' as TagType }
 }
@@ -167,6 +172,9 @@ watch(
           {{ task.sourceCode }} → {{ task.targetCode }}
         </el-descriptions-item>
         <el-descriptions-item label="关联单号">{{ task.orderNo || '--' }}</el-descriptions-item>
+        <el-descriptions-item label="关联父任务">
+          {{ parentTaskNoDisplay || '--' }}
+        </el-descriptions-item>
         <el-descriptions-item label="故障码">
           <span :class="{ 'err-text': Boolean(task.errorCode) }">{{ task.errorCode || '无' }}</span>
         </el-descriptions-item>

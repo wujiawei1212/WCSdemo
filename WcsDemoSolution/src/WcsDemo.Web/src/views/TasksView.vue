@@ -51,10 +51,29 @@ const filteredTasks = computed(() => {
     (t) =>
       t.taskNo.toLowerCase().includes(kw) ||
       (t.orderNo ?? '').toLowerCase().includes(kw) ||
+      (t.parentTaskNo ?? '').toLowerCase().includes(kw) ||
       t.sourceCode.toLowerCase().includes(kw) ||
       t.targetCode.toLowerCase().includes(kw),
   )
 })
+
+function resolveParentTaskNo(task: TransferTaskDto): string | null {
+  if (task.parentTaskNo) return task.parentTaskNo
+  if (!task.parentTaskId) return null
+  return tasks.value.find((t) => t.id === task.parentTaskId)?.taskNo ?? null
+}
+
+function handleParentTaskClick(task: TransferTaskDto): void {
+  if (task.parentTaskId) {
+    const found = tasks.value.find((t) => t.id === task.parentTaskId)
+    if (found) {
+      openDetail(found)
+      return
+    }
+  }
+  const parentNo = resolveParentTaskNo(task)
+  if (parentNo) keyword.value = parentNo
+}
 
 function taskTypeMeta(type: TransferTaskType) {
   return TASK_TYPE_META[type] ?? { label: type, type: 'info' as TagType }
@@ -190,7 +209,7 @@ onBeforeUnmount(() => {
     </div>
 
     <el-table v-loading="loading" :data="filteredTasks" border stripe>
-      <el-table-column prop="taskNo" label="任务号" width="150" />
+      <el-table-column prop="taskNo" label="任务号" width="195" show-overflow-tooltip />
       <el-table-column label="类型" width="105">
         <template #default="{ row }">
           <el-tag size="small" :type="taskTypeMeta(row.type as TransferTaskType).type">
@@ -226,8 +245,20 @@ onBeforeUnmount(() => {
       <el-table-column prop="orderNo" label="关联单号" width="145">
         <template #default="{ row }">{{ row.orderNo || '--' }}</template>
       </el-table-column>
-      <el-table-column label="父任务" width="85">
-        <template #default="{ row }">{{ row.parentTaskId ? `#${row.parentTaskId}` : '--' }}</template>
+      <el-table-column label="父任务" width="195" show-overflow-tooltip>
+        <template #default="{ row }">
+          <el-button
+            v-if="resolveParentTaskNo(row)"
+            size="small"
+            link
+            type="primary"
+            :data-testid="`task-parent-${row.id}`"
+            @click="handleParentTaskClick(row)"
+          >
+            {{ resolveParentTaskNo(row) }}
+          </el-button>
+          <span v-else>{{ row.parentTaskId ? `#${row.parentTaskId}` : '--' }}</span>
+        </template>
       </el-table-column>
       <el-table-column label="改道" width="75">
         <template #default="{ row }">

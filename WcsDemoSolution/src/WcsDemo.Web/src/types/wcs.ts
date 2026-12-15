@@ -65,6 +65,7 @@ export interface TransferTaskDto {
   targetCode: string
   orderNo: string | null
   parentTaskId: number | null
+  parentTaskNo?: string | null
   rerouteCount: number
   waitingForClearance: boolean
   errorCode: string | null

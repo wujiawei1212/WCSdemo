@@ -90,6 +90,7 @@ export interface TaskReroutedEvent {
 
 export interface RelocationCreatedEvent {
   parentTaskId: number
+  parentTaskNo?: string | null
   childTaskId: number
   childTaskNo: string
   taskType: TransferTaskType

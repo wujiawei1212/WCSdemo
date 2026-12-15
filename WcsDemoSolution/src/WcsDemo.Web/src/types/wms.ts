@@ -61,8 +61,11 @@ export interface ContainerViewDto {
   column: number | null
   layer: number | null
   stagingBufferId: number | null
+  stagingBufferCode?: string | null
   originalLocationId: number | null
+  originalLocationCode?: string | null
   stagedByTaskId: number | null
+  stagedByTaskNo?: string | null
   batchNo: string
   inboundAt: string
 }
@@ -81,7 +84,9 @@ export interface InventoryTransactionViewDto {
   toLocationId: number | null
   toLocationCode: string | null
   fromBufferId: number | null
+  fromBufferCode?: string | null
   toBufferId: number | null
+  toBufferCode?: string | null
   orderNo: string | null
   occurredAt: string
 }
@@ -139,9 +144,13 @@ export interface MoveOrderLineDto {
   id: number
   containerId: number
   sourceLocationId: number | null
+  sourceLocationCode?: string | null
   sourceBufferId: number | null
+  sourceBufferCode?: string | null
   targetLocationId: number | null
+  targetLocationCode?: string | null
   targetBufferId: number | null
+  targetBufferCode?: string | null
 }
 
 export interface MoveOrderDto {
@@ -149,6 +158,7 @@ export interface MoveOrderDto {
   orderNo: string
   status: MoveOrderStatus
   parentTaskId: number | null
+  parentTaskNo?: string | null
   createdAt: string
   lines: MoveOrderLineDto[]
 }

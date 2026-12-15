@@ -502,6 +502,63 @@ describe('业务单据管理页（入库 / 出库 / 移库）', () => {
     })
   })
 
+  it('MoveOrdersView 移库路径与详情优先展示库位/缓冲位真实编码与父任务号，且支持点击父任务跳转', async () => {
+    vi.mocked(ordersApi.listMoveOrdersApi).mockResolvedValue([
+      {
+        id: 8,
+        orderNo: 'CLR-20261215-001',
+        status: 'Completed',
+        parentTaskId: 100,
+        parentTaskNo: 'TSK-20261215120000-PARENT01',
+        createdAt: '2026-12-15T10:02:00Z',
+        lines: [
+          {
+            id: 81,
+            containerId: 21,
+            sourceLocationId: 999, // 故意不在当前 locations 中，模拟历史布局重建
+            sourceBufferId: null,
+            targetLocationId: null,
+            targetBufferId: 7,
+            sourceLocationCode: 'R2-C03-L01',
+            sourceBufferCode: null,
+            targetLocationCode: null,
+            targetBufferCode: 'BUF-L1-R3-C3',
+          },
+        ],
+      },
+    ])
+
+    const router = makeRouter()
+    await router.push('/business/moves')
+    await router.isReady()
+
+    const wrapper = mountView(MoveOrdersView, router)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('R2-C03-L01')
+    expect(wrapper.text()).toContain('BUF-L1-R3-C3')
+    expect(wrapper.text()).toContain('TSK-20261215120000-PARENT01')
+    expect(wrapper.text()).not.toContain('库位 #999')
+    expect(wrapper.text()).not.toContain('缓冲位 #7')
+    expect(wrapper.text()).not.toContain('#100')
+
+    // 打开详情抽屉，核对真实编码与父任务号
+    const detailBtn = wrapper.findAll('button').find((b) => b.text().trim() === '详情')
+    expect(detailBtn).toBeDefined()
+    await detailBtn!.trigger('click')
+    await flushPromises()
+    expect(document.body.textContent).toContain('R2-C03-L01')
+    expect(document.body.textContent).toContain('BUF-L1-R3-C3')
+    expect(document.body.textContent).toContain('TSK-20261215120000-PARENT01')
+
+    // 点击父任务号跳转到任务中心并携带 taskNo 查询参数
+    const parentBtn = wrapper.get('[data-testid="move-parent-task-8"]')
+    await parentBtn.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.name).toBe('Tasks')
+    expect(router.currentRoute.value.query.taskNo).toBe('TSK-20261215120000-PARENT01')
+  })
+
   it('Viewer 角色隐藏新建与流转操作按钮', async () => {
     setRoleSession('Viewer')
     vi.mocked(ordersApi.listInboundOrdersApi).mockResolvedValue([

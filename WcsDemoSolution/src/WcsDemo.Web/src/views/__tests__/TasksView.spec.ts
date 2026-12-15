@@ -536,4 +536,51 @@ describe('TasksView 任务中心与清障恢复时间线', () => {
 
     expect(tasksApi.confirmTaskPickupApi).toHaveBeenCalledWith(401)
   })
+
+  it('任务中心父任务列与详情抽屉展示真实父任务号，并支持按父任务号过滤', async () => {
+    setRoleSession('Operator')
+
+    const clearanceOnly: TransferTaskDto = {
+      id: 502,
+      taskNo: 'TSK-CLR-502',
+      type: 'Clearance',
+      priority: 80,
+      status: 'Completed',
+      sourceCode: 'R2-C01-L01',
+      targetCode: 'BUF-L1-R3-C3',
+      orderNo: 'CLR-502',
+      parentTaskId: 501,
+      parentTaskNo: 'TSK-OUT-501',
+      rerouteCount: 0,
+      waitingForClearance: false,
+      errorCode: null,
+      createdAt: '2026-12-15T10:00:00Z',
+      startedAt: '2026-12-15T10:00:05Z',
+      finishedAt: '2026-12-15T10:00:30Z',
+    }
+
+    vi.mocked(tasksApi.listTasksApi).mockResolvedValue([clearanceOnly])
+    vi.mocked(tasksApi.listTaskStepsApi).mockResolvedValue([])
+    vi.mocked(tasksApi.listTaskEventsApi).mockResolvedValue([])
+
+    const router = createTestRouter()
+    await router.push('/operations/tasks?taskNo=TSK-OUT-501')
+    await router.isReady()
+
+    const wrapper = mount(TasksView, {
+      global: { plugins: [ElementPlus, router] },
+      attachTo: document.body,
+    })
+    mountedWrappers.push(wrapper)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('TSK-CLR-502')
+    expect(wrapper.text()).toContain('TSK-OUT-501')
+    expect(wrapper.text()).not.toContain('#501')
+
+    await wrapper.get('[data-testid="detail-task-502"]').trigger('click')
+    await flushPromises()
+    expect(document.body.textContent).toContain('TSK-OUT-501')
+    expect(document.body.textContent).not.toContain('#501')
+  })
 })

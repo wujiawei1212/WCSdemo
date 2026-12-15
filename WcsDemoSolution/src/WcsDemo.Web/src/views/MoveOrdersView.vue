@@ -96,10 +96,27 @@ function openDetail(order: MoveOrderDto): void {
   detailDrawerOpen.value = true
 }
 
-function formatEndpoint(locationId: number | null, bufferId: number | null): string {
+function formatEndpoint(
+  locationId: number | null,
+  bufferId: number | null,
+  locationCode?: string | null,
+  bufferCode?: string | null,
+): string {
+  if (locationCode) return locationCode
+  if (bufferCode) return bufferCode
   if (locationId != null) return locationMap.value.get(locationId)?.code ?? `库位 #${locationId}`
   if (bufferId != null) return `缓冲位 #${bufferId}`
   return '--'
+}
+
+function formatParentTask(order: MoveOrderDto): string {
+  if (order.parentTaskNo) return order.parentTaskNo
+  if (order.parentTaskId != null) return `#${order.parentTaskId}`
+  return '--'
+}
+
+function jumpToParentTask(taskNo: string): void {
+  void router.push({ name: 'Tasks', query: { taskNo } })
 }
 
 function formatContainer(containerId: number): string {
@@ -142,17 +159,29 @@ onMounted(() => void loadAll())
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="移库路径" min-width="240">
+      <el-table-column label="移库路径" min-width="260">
         <template #default="{ row }">
           <div v-for="line in row.lines" :key="line.id">
             {{ formatContainer(line.containerId) }}：
-            {{ formatEndpoint(line.sourceLocationId, line.sourceBufferId) }} →
-            {{ formatEndpoint(line.targetLocationId, line.targetBufferId) }}
+            {{ formatEndpoint(line.sourceLocationId, line.sourceBufferId, line.sourceLocationCode, line.sourceBufferCode) }} →
+            {{ formatEndpoint(line.targetLocationId, line.targetBufferId, line.targetLocationCode, line.targetBufferCode) }}
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="关联父任务" width="110">
-        <template #default="{ row }">{{ row.parentTaskId ? `#${row.parentTaskId}` : '--' }}</template>
+      <el-table-column label="关联父任务" min-width="195" show-overflow-tooltip>
+        <template #default="{ row }">
+          <el-button
+            v-if="row.parentTaskNo"
+            size="small"
+            link
+            type="primary"
+            :data-testid="`move-parent-task-${row.id}`"
+            @click="jumpToParentTask(row.parentTaskNo)"
+          >
+            {{ row.parentTaskNo }}
+          </el-button>
+          <span v-else>{{ formatParentTask(row) }}</span>
+        </template>
       </el-table-column>
       <el-table-column label="创建时间" width="170">
         <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
@@ -206,7 +235,18 @@ onMounted(() => void loadAll())
         <el-descriptions :column="2" border size="small" style="margin-bottom: 14px">
           <el-descriptions-item label="单号">{{ currentOrder.orderNo }}</el-descriptions-item>
           <el-descriptions-item label="状态">{{ MOVE_STATUS_META[currentOrder.status].label }}</el-descriptions-item>
-          <el-descriptions-item label="关联父任务">{{ currentOrder.parentTaskId ? `#${currentOrder.parentTaskId}` : '业务主动发起' }}</el-descriptions-item>
+          <el-descriptions-item label="关联父任务">
+            <el-button
+              v-if="currentOrder.parentTaskNo"
+              size="small"
+              link
+              type="primary"
+              @click="jumpToParentTask(currentOrder.parentTaskNo)"
+            >
+              {{ currentOrder.parentTaskNo }}
+            </el-button>
+            <span v-else>{{ currentOrder.parentTaskId ? `#${currentOrder.parentTaskId}` : '业务主动发起' }}</span>
+          </el-descriptions-item>
           <el-descriptions-item label="创建时间">{{ formatDateTime(currentOrder.createdAt) }}</el-descriptions-item>
         </el-descriptions>
         <el-table :data="currentOrder.lines" border size="small">
@@ -214,10 +254,10 @@ onMounted(() => void loadAll())
             <template #default="{ row }">{{ formatContainer(row.containerId) }}</template>
           </el-table-column>
           <el-table-column label="起点">
-            <template #default="{ row }">{{ formatEndpoint(row.sourceLocationId, row.sourceBufferId) }}</template>
+            <template #default="{ row }">{{ formatEndpoint(row.sourceLocationId, row.sourceBufferId, row.sourceLocationCode, row.sourceBufferCode) }}</template>
           </el-table-column>
           <el-table-column label="终点">
-            <template #default="{ row }">{{ formatEndpoint(row.targetLocationId, row.targetBufferId) }}</template>
+            <template #default="{ row }">{{ formatEndpoint(row.targetLocationId, row.targetBufferId, row.targetLocationCode, row.targetBufferCode) }}</template>
           </el-table-column>
         </el-table>
       </template>
