@@ -1,0 +1,5821 @@
+{
+  "format": "wcs-demo-layout",
+  "schemaVersion": 1,
+  "exportedAt": "2026-12-11T16:52:07.477+08:00",
+  "sourceVersion": 1,
+  "layout": {
+    "warehouseName": "智能立库主仓",
+    "rows": 9,
+    "columns": 30,
+    "layers": 3,
+    "cells": [
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "East, South"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 2,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 3,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 4,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 5,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 6,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 7,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 8,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 9,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 10,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 11,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 12,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 13,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 14,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 15,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 16,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 17,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 18,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 19,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 20,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 21,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 22,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 23,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 24,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 25,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 26,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 27,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 28,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 29,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 1,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "South, West"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 2,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 3,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 4,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 5,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 6,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 7,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 8,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 9,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 10,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 11,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 12,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 13,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 14,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 15,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 16,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 17,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 18,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 19,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 20,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 21,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 22,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 23,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 24,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 25,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 26,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 27,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 28,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 29,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 2,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 2,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 3,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 4,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 5,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 6,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 7,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 8,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 9,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 10,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 11,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 12,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 13,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 14,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 15,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 16,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 17,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 18,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 19,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 20,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 21,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 22,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 23,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 24,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 25,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 26,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 27,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 28,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 29,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 3,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "North, East, South"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 2,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 3,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 4,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 5,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 6,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 7,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 8,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 9,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 10,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 11,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 12,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 13,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 14,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 15,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 16,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 17,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 18,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 19,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 20,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 21,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 22,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 23,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 24,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 25,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 26,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 27,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 28,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 29,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 4,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "North, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 2,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 3,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 4,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 5,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 6,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 7,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 8,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 9,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 10,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 11,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 12,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 13,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 14,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 15,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 16,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 17,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 18,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 19,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 20,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 21,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 22,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 23,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 24,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 25,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 26,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 27,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 28,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 29,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 5,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 2,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 3,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 4,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 5,
+        "kind": "HoistAccess",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 6,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 7,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 8,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 9,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 10,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 11,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 12,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 13,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 14,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 15,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 16,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 17,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 18,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 19,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 20,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 21,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 22,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 23,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 24,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 25,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 26,
+        "kind": "HoistAccess",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 27,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 28,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 29,
+        "kind": "Location",
+        "connectivity": "North, East, South"
+      },
+      {
+        "layer": 1,
+        "row": 6,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "North, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "North, East, South"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 2,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 3,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 4,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 5,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 6,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 7,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 8,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 9,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 10,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 11,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 12,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 13,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 14,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 15,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 16,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 17,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 18,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 19,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 20,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 21,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 22,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 23,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 24,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 25,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 26,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 27,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 28,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 29,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 7,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "North, South, West"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 1,
+        "kind": "ChargingStation",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 2,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 3,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 4,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 5,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 6,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 7,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 8,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 9,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 10,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 11,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 12,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 13,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 14,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 15,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 16,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 17,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 18,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 19,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 20,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 21,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 22,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 23,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 24,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 25,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 26,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 27,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 28,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 29,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 8,
+        "column": 30,
+        "kind": "ChargingStation",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 2,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 3,
+        "kind": "Conveyor",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 4,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 5,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 6,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 7,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 8,
+        "kind": "Conveyor",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 9,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 10,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 11,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 12,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 13,
+        "kind": "Conveyor",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 14,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 15,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 16,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 17,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 18,
+        "kind": "Conveyor",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 19,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 20,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 21,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 22,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 23,
+        "kind": "Conveyor",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 24,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 25,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 26,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 27,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 28,
+        "kind": "Conveyor",
+        "connectivity": "North"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 29,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 1,
+        "row": 9,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "East, South"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 2,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 3,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 4,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 5,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 6,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 7,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 8,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 9,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 10,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 11,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 12,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 13,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 14,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 15,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 16,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 17,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 18,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 19,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 20,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 21,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 22,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 23,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 24,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 25,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 26,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 27,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 28,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 29,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 1,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "South, West"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 2,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 3,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 4,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 5,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 6,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 7,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 8,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 9,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 10,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 11,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 12,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 13,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 14,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 15,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 16,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 17,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 18,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 19,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 20,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 21,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 22,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 23,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 24,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 25,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 26,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 27,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 28,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 29,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 2,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 2,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 3,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 4,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 5,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 6,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 7,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 8,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 9,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 10,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 11,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 12,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 13,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 14,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 15,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 16,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 17,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 18,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 19,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 20,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 21,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 22,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 23,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 24,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 25,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 26,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 27,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 28,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 29,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 3,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "North, East, South"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 2,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 3,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 4,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 5,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 6,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 7,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 8,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 9,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 10,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 11,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 12,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 13,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 14,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 15,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 16,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 17,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 18,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 19,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 20,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 21,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 22,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 23,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 24,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 25,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 26,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 27,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 28,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 29,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 4,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "North, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 2,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 3,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 4,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 5,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 6,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 7,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 8,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 9,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 10,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 11,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 12,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 13,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 14,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 15,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 16,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 17,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 18,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 19,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 20,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 21,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 22,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 23,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 24,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 25,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 26,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 27,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 28,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 29,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 5,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 2,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 3,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 4,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 5,
+        "kind": "HoistAccess",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 6,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 7,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 8,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 9,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 10,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 11,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 12,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 13,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 14,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 15,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 16,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 17,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 18,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 19,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 20,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 21,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 22,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 23,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 24,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 25,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 26,
+        "kind": "HoistAccess",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 27,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 28,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 29,
+        "kind": "Location",
+        "connectivity": "North, East, South"
+      },
+      {
+        "layer": 2,
+        "row": 6,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "North, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "North, East, South"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 2,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 3,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 4,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 5,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 6,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 7,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 8,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 9,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 10,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 11,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 12,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 13,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 14,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 15,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 16,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 17,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 18,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 19,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 20,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 21,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 22,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 23,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 24,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 25,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 26,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 27,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 28,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 29,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 7,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "North, South, West"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 1,
+        "kind": "ChargingStation",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 2,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 3,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 4,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 5,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 6,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 7,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 8,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 9,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 10,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 11,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 12,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 13,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 14,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 15,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 16,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 17,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 18,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 19,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 20,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 21,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 22,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 23,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 24,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 25,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 26,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 27,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 28,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 29,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 8,
+        "column": 30,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 2,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 3,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 4,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 5,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 6,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 7,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 8,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 9,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 10,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 11,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 12,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 13,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 14,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 15,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 16,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 17,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 18,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 19,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 20,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 21,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 22,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 23,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 24,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 25,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 26,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 27,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 28,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 29,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 2,
+        "row": 9,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "East, South"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 2,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 3,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 4,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 5,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 6,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 7,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 8,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 9,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 10,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 11,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 12,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 13,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 14,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 15,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 16,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 17,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 18,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 19,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 20,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 21,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 22,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 23,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 24,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 25,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 26,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 27,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 28,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 29,
+        "kind": "Aisle",
+        "connectivity": "East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 1,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "South, West"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 2,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 3,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 4,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 5,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 6,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 7,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 8,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 9,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 10,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 11,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 12,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 13,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 14,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 15,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 16,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 17,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 18,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 19,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 20,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 21,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 22,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 23,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 24,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 25,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 26,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 27,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 28,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 29,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 2,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 2,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 3,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 4,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 5,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 6,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 7,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 8,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 9,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 10,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 11,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 12,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 13,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 14,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 15,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 16,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 17,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 18,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 19,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 20,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 21,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 22,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 23,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 24,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 25,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 26,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 27,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 28,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 29,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 3,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "North, East, South"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 2,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 3,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 4,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 5,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 6,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 7,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 8,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 9,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 10,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 11,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 12,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 13,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 14,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 15,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 16,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 17,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 18,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 19,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 20,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 21,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 22,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 23,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 24,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 25,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 26,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 27,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 28,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 29,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 4,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "North, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 2,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 3,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 4,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 5,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 6,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 7,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 8,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 9,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 10,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 11,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 12,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 13,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 14,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 15,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 16,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 17,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 18,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 19,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 20,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 21,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 22,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 23,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 24,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 25,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 26,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 27,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 28,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 29,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 5,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 2,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 3,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 4,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 5,
+        "kind": "HoistAccess",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 6,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 7,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 8,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 9,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 10,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 11,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 12,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 13,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 14,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 15,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 16,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 17,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 18,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 19,
+        "kind": "Aisle",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 20,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 21,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 22,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 23,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 24,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 25,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 26,
+        "kind": "HoistAccess",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 27,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 28,
+        "kind": "Location",
+        "connectivity": "North, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 29,
+        "kind": "Location",
+        "connectivity": "North, East, South"
+      },
+      {
+        "layer": 3,
+        "row": 6,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "North, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "North, East, South"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 2,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 3,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 4,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 5,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 6,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 7,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 8,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 9,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 10,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 11,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 12,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 13,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 14,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 15,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 16,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 17,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 18,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 19,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 20,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 21,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 22,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 23,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 24,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 25,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 26,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 27,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 28,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 29,
+        "kind": "Aisle",
+        "connectivity": "North, East, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 7,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "North, South, West"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 1,
+        "kind": "ChargingStation",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 2,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 3,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 4,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 5,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 6,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 7,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 8,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 9,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 10,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 11,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 12,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 13,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 14,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 15,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 16,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 17,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 18,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 19,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 20,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 21,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 22,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 23,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 24,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 25,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 26,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 27,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 28,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 29,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 8,
+        "column": 30,
+        "kind": "Location",
+        "connectivity": "North"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 1,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 2,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 3,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 4,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 5,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 6,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 7,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 8,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 9,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 10,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 11,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 12,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 13,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 14,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 15,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 16,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 17,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 18,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 19,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 20,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 21,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 22,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 23,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 24,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 25,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 26,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 27,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 28,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 29,
+        "kind": "Aisle",
+        "connectivity": "None"
+      },
+      {
+        "layer": 3,
+        "row": 9,
+        "column": 30,
+        "kind": "Aisle",
+        "connectivity": "None"
+      }
+    ],
+    "devices": [
+      {
+        "deviceId": "SHUTTLE-01",
+        "kind": "Shuttle",
+        "port": 5101,
+        "row": 2,
+        "column": 1,
+        "layer": 1,
+        "initialBattery": 85
+      },
+      {
+        "deviceId": "SHUTTLE-02",
+        "kind": "Shuttle",
+        "port": 5102,
+        "row": 2,
+        "column": 4,
+        "layer": 1,
+        "initialBattery": 85
+      },
+      {
+        "deviceId": "SHUTTLE-03",
+        "kind": "Shuttle",
+        "port": 5103,
+        "row": 1,
+        "column": 2,
+        "layer": 2,
+        "initialBattery": 85
+      },
+      {
+        "deviceId": "SHUTTLE-04",
+        "kind": "Shuttle",
+        "port": 5104,
+        "row": 1,
+        "column": 3,
+        "layer": 3,
+        "initialBattery": 85
+      },
+      {
+        "deviceId": "CONVEYOR-01",
+        "kind": "Conveyor",
+        "port": 5201,
+        "row": 9,
+        "column": 3,
+        "layer": 1,
+        "initialBattery": null
+      },
+      {
+        "deviceId": "CONVEYOR-02",
+        "kind": "Conveyor",
+        "port": 5202,
+        "row": 9,
+        "column": 8,
+        "layer": 1,
+        "initialBattery": null
+      },
+      {
+        "deviceId": "CONVEYOR-03",
+        "kind": "Conveyor",
+        "port": 5203,
+        "row": 9,
+        "column": 13,
+        "layer": 1,
+        "initialBattery": null
+      },
+      {
+        "deviceId": "CONVEYOR-04",
+        "kind": "Conveyor",
+        "port": 5204,
+        "row": 9,
+        "column": 18,
+        "layer": 1,
+        "initialBattery": null
+      },
+      {
+        "deviceId": "CONVEYOR-05",
+        "kind": "Conveyor",
+        "port": 5205,
+        "row": 9,
+        "column": 23,
+        "layer": 1,
+        "initialBattery": null
+      },
+      {
+        "deviceId": "CONVEYOR-06",
+        "kind": "Conveyor",
+        "port": 5206,
+        "row": 9,
+        "column": 28,
+        "layer": 1,
+        "initialBattery": null
+      },
+      {
+        "deviceId": "LIFT-01",
+        "kind": "Lift",
+        "port": 5301,
+        "row": 6,
+        "column": 5,
+        "layer": 1,
+        "initialBattery": null
+      },
+      {
+        "deviceId": "LIFT-02",
+        "kind": "Lift",
+        "port": 5302,
+        "row": 6,
+        "column": 26,
+        "layer": 1,
+        "initialBattery": null
+      }
+    ],
+    "chargingStations": [
+      {
+        "code": "CHG-L1",
+        "layer": 1,
+        "row": 8,
+        "column": 1
+      },
+      {
+        "code": "CHG-L1-R8-C30",
+        "layer": 1,
+        "row": 8,
+        "column": 30
+      },
+      {
+        "code": "CHG-L2",
+        "layer": 2,
+        "row": 8,
+        "column": 1
+      },
+      {
+        "code": "CHG-L3",
+        "layer": 3,
+        "row": 8,
+        "column": 1
+      }
+    ],
+    "buffers": []
+  }
+}
