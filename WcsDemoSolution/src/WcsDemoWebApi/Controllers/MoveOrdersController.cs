@@ -1,7 +1,11 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using WcsDemo.Domain.Common;
+using WcsDemo.Domain.Layout.Repositories;
+using WcsDemo.Domain.Wcs;
+using WcsDemo.Domain.Wcs.Repositories;
 using WcsDemo.Domain.Wms;
+using WcsDemo.Domain.Wms.Repositories;
 using WcsDemo.Wms.Services;
 using WcsDemoWebApi.Auth;
 using WcsDemoWebApi.Common;
@@ -11,7 +15,11 @@ namespace WcsDemoWebApi.Controllers;
 /// <summary>移库单管理与下发接口。</summary>
 [ApiController]
 [Route("api/v1/move-orders")]
-public sealed class MoveOrdersController(IRelocationService relocationService) : ControllerBase
+public sealed class MoveOrdersController(
+    IRelocationService relocationService,
+    ILocationRepository locations,
+    ILayoutRepository layouts,
+    ITransferTaskRepository transferTasks) : ControllerBase
 {
     /// <summary>创建移库单请求。</summary>
     public sealed record CreateMoveOrderRequest(long ContainerId, long TargetLocationId);
@@ -23,7 +31,11 @@ public sealed class MoveOrdersController(IRelocationService relocationService) :
         long? SourceLocationId,
         long? SourceBufferId,
         long? TargetLocationId,
-        long? TargetBufferId);
+        long? TargetBufferId,
+        string? SourceLocationCode = null,
+        string? SourceBufferCode = null,
+        string? TargetLocationCode = null,
+        string? TargetBufferCode = null);
 
     /// <summary>移库单响应视图。</summary>
     public sealed record MoveOrderResponse(
@@ -32,7 +44,8 @@ public sealed class MoveOrdersController(IRelocationService relocationService) :
         MoveOrderStatus Status,
         long? ParentTaskId,
         DateTime CreatedAt,
-        IReadOnlyList<MoveOrderLineResponse> Lines);
+        IReadOnlyList<MoveOrderLineResponse> Lines,
+        string? ParentTaskNo = null);
 
     /// <summary>按状态查询移库单列表。</summary>
     [HttpGet]
@@ -42,7 +55,7 @@ public sealed class MoveOrdersController(IRelocationService relocationService) :
         CancellationToken cancellationToken = default)
     {
         var orders = await relocationService.ListAsync(status, cancellationToken);
-        var result = orders.Select(ToResponse).ToArray();
+        var result = await ToResponsesAsync(orders, cancellationToken);
         return Ok(ApiResponse<IReadOnlyList<MoveOrderResponse>>.Ok(result));
     }
 
@@ -62,9 +75,10 @@ public sealed class MoveOrdersController(IRelocationService relocationService) :
             User.Identity?.Name,
             cancellationToken);
 
+        var response = await ToResponseAsync(created, cancellationToken);
         return StatusCode(
             StatusCodes.Status201Created,
-            ApiResponse<MoveOrderResponse>.Ok(ToResponse(created), $"移库单 {created.OrderNo} 创建并启动成功"));
+            ApiResponse<MoveOrderResponse>.Ok(response, $"移库单 {created.OrderNo} 创建并启动成功"));
     }
 
     /// <summary>按移库单号查询详情。</summary>
@@ -76,21 +90,112 @@ public sealed class MoveOrdersController(IRelocationService relocationService) :
     {
         var order = await relocationService.GetByNoAsync(orderNo, cancellationToken)
             ?? throw new KeyNotFoundException($"移库单 {orderNo} 不存在");
-        return Ok(ApiResponse<MoveOrderResponse>.Ok(ToResponse(order)));
+        var response = await ToResponseAsync(order, cancellationToken);
+        return Ok(ApiResponse<MoveOrderResponse>.Ok(response));
     }
 
-    private static MoveOrderResponse ToResponse(MoveOrder order) =>
-        new(
-            order.Id,
-            order.OrderNo,
-            order.Status,
-            order.ParentTaskId,
-            order.CreatedAt,
-            order.Lines.Select(l => new MoveOrderLineResponse(
+    private async Task<MoveOrderResponse> ToResponseAsync(MoveOrder order, CancellationToken ct) =>
+        (await ToResponsesAsync([order], ct))[0];
+
+    private async Task<IReadOnlyList<MoveOrderResponse>> ToResponsesAsync(
+        IReadOnlyList<MoveOrder> orders,
+        CancellationToken ct)
+    {
+        if (orders.Count == 0)
+            return [];
+
+        var locationById = await LoadEntityLookupAsync(
+            orders.SelectMany(o => o.Lines).SelectMany(l => new[] { l.SourceLocationId, l.TargetLocationId }),
+            locations.ListByIdsAsync,
+            ct);
+        var bufferById = await LoadEntityLookupAsync(
+            orders.SelectMany(o => o.Lines).SelectMany(l => new[] { l.SourceBufferId, l.TargetBufferId }),
+            layouts.ListBufferPositionsByIdsAsync,
+            ct);
+        var parentTaskNoById = (await LoadEntityLookupAsync(
+            orders.Select(o => o.ParentTaskId),
+            transferTasks.ListByIdsAsync,
+            ct)).ToDictionary(kv => kv.Key, kv => kv.Value.TaskNo);
+
+        // 历史布局重建会重置 Locations 主键；对单行移库单未命中库位/缓冲位时，按 OrderNo 从关联唯一 TransferTask 回溯真实编码
+        var fallbackOrderNos = orders
+            .Where(o => o.Lines.Count == 1 && o.Lines.Any(l =>
+                (l.SourceLocationId.HasValue && !locationById.ContainsKey(l.SourceLocationId.Value))
+                || (l.TargetLocationId.HasValue && !locationById.ContainsKey(l.TargetLocationId.Value))
+                || (l.SourceBufferId.HasValue && !bufferById.ContainsKey(l.SourceBufferId.Value))
+                || (l.TargetBufferId.HasValue && !bufferById.ContainsKey(l.TargetBufferId.Value))))
+            .Select(o => o.OrderNo)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        Dictionary<string, TransferTask> fallbackTaskByOrderNo = [];
+        if (fallbackOrderNos.Count > 0)
+        {
+            var matchedTasks = await transferTasks.ListByOrderNosAsync(fallbackOrderNos, ct);
+            fallbackTaskByOrderNo = matchedTasks
+                .Where(t => !string.IsNullOrWhiteSpace(t.OrderNo))
+                .GroupBy(t => t.OrderNo!, StringComparer.Ordinal)
+                .Where(g => g.Count() == 1)
+                .ToDictionary(g => g.Key, g => g.Single(), StringComparer.Ordinal);
+        }
+
+        return orders.Select(order =>
+        {
+            string? parentTaskNo = null;
+            if (order.ParentTaskId.HasValue)
+                parentTaskNoById.TryGetValue(order.ParentTaskId.Value, out parentTaskNo);
+
+            TransferTask? fallbackTask = null;
+            if (order.Lines.Count == 1)
+                fallbackTaskByOrderNo.TryGetValue(order.OrderNo, out fallbackTask);
+
+            var lineResponses = order.Lines.Select(l => new MoveOrderLineResponse(
                 l.Id,
                 l.ContainerId,
                 l.SourceLocationId,
                 l.SourceBufferId,
                 l.TargetLocationId,
-                l.TargetBufferId)).ToArray());
+                l.TargetBufferId,
+                ResolveCode(l.SourceLocationId, locationById, loc => loc.Code, fallbackTask?.SourceCode),
+                ResolveCode(l.SourceBufferId, bufferById, buf => buf.Code, fallbackTask?.SourceCode),
+                ResolveCode(l.TargetLocationId, locationById, loc => loc.Code, fallbackTask?.TargetCode),
+                ResolveCode(l.TargetBufferId, bufferById, buf => buf.Code, fallbackTask?.TargetCode))).ToArray();
+
+            return new MoveOrderResponse(
+                order.Id,
+                order.OrderNo,
+                order.Status,
+                order.ParentTaskId,
+                order.CreatedAt,
+                lineResponses,
+                parentTaskNo);
+        }).ToArray();
+    }
+
+    private static async Task<Dictionary<long, TEntity>> LoadEntityLookupAsync<TEntity>(
+        IEnumerable<long?> nullableIds,
+        Func<IEnumerable<long>, CancellationToken, Task<IReadOnlyList<TEntity>>> batchLoader,
+        CancellationToken ct)
+        where TEntity : Entity
+    {
+        var ids = nullableIds
+            .Where(id => id.HasValue)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToList();
+
+        return ids.Count > 0
+            ? (await batchLoader(ids, ct)).ToDictionary(e => e.Id)
+            : [];
+    }
+
+    private static string? ResolveCode<TEntity>(
+        long? id,
+        IReadOnlyDictionary<long, TEntity> lookup,
+        Func<TEntity, string> codeSelector,
+        string? fallbackCode)
+        where TEntity : Entity =>
+        id.HasValue
+            ? (lookup.TryGetValue(id.Value, out var entity) ? codeSelector(entity) : fallbackCode)
+            : null;
 }

@@ -50,7 +50,11 @@ public sealed class WmsWorkflowApiTests
         long? SourceLocationId,
         long? SourceBufferId,
         long? TargetLocationId,
-        long? TargetBufferId);
+        long? TargetBufferId,
+        string? SourceLocationCode = null,
+        string? SourceBufferCode = null,
+        string? TargetLocationCode = null,
+        string? TargetBufferCode = null);
 
     private sealed record MoveOrderPayload(
         long Id,
@@ -58,7 +62,8 @@ public sealed class WmsWorkflowApiTests
         MoveOrderStatus Status,
         long? ParentTaskId,
         DateTime CreatedAt,
-        IReadOnlyList<MoveOrderLinePayload> Lines);
+        IReadOnlyList<MoveOrderLinePayload> Lines,
+        string? ParentTaskNo = null);
 
     private sealed record TransferTaskPayload(
         long Id,
@@ -75,7 +80,8 @@ public sealed class WmsWorkflowApiTests
         string? ErrorCode,
         DateTime CreatedAt,
         DateTime? StartedAt,
-        DateTime? FinishedAt);
+        DateTime? FinishedAt,
+        string? ParentTaskNo = null);
 
     private sealed record TaskStepPayload(
         long Id,
@@ -737,5 +743,153 @@ public sealed class WmsWorkflowApiTests
         var cDec07 = Assert.Single(hyphenList);
         Assert.Equal("PAL-API-B1", cDec07.Barcode);
         Assert.Equal("20261207", cDec07.BatchNo);
+    }
+
+    [Fact]
+    public async Task MoveOrdersAndTasksEndpoints_ReturnResolvedLocationBufferCodesAndParentTaskNo_IncludingAfterLocationRebuild()
+    {
+        using var factory = new WcsWebApiFactory(enableWcsEngine: false);
+        using var adminClient = await factory.CreateAuthenticatedClientAsync("admin", "Admin@123");
+        await factory.SeedUserAsync("op_codes", "Op@123456", AppRoles.Operator);
+        using var client = await factory.CreateAuthenticatedClientAsync("op_codes", "Op@123456");
+
+        var publishResp = await adminClient.PostAsJsonAsync("/api/v1/layouts/publish", CreateValidDraft(), WcsWebApiFactory.JsonOptions);
+        Assert.Equal(HttpStatusCode.OK, publishResp.StatusCode);
+
+        string clrOrderNo;
+        string rstOrderNo;
+        string clrTaskNo;
+        string parentTaskNo;
+        string expectedSourceCode;
+        string expectedBufferCode;
+        long containerId;
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<WcsDemo.Infrastructure.Persistence.WcsDbContext>();
+            var loc1 = db.Locations.First(l => l.Code == "R2-C01-L01");
+            var buf1 = db.BufferPositions.First(b => b.Layer == 1);
+            expectedSourceCode = loc1.Code;
+            expectedBufferCode = buf1.Code;
+
+            var item = new Item("SKU-CODE-TEST", "编码测试物料");
+            await db.Items.AddAsync(item);
+            await db.SaveChangesAsync();
+
+            var container = new Container("CNT-CODE-01", item.Id, 5, loc1.Id);
+            await db.Containers.AddAsync(container);
+
+            var parentTask = new TransferTask("TSK-PARENT-900", TransferTaskType.Outbound, 50, "R2-C02-L01", "CONVEYOR-01", "OUT-900");
+            await db.TransferTasks.AddAsync(parentTask);
+            await db.SaveChangesAsync();
+            parentTaskNo = parentTask.TaskNo;
+            containerId = container.Id;
+
+            var clrOrder = new MoveOrder("CLR-CODE-001", parentTask.Id);
+            clrOrder.AddClearanceLine(container.Id, loc1.Id, buf1.Id);
+            clrOrder.Start();
+            await db.MoveOrders.AddAsync(clrOrder);
+
+            var clrTask = new TransferTask(
+                "TSK-CLR-901",
+                TransferTaskType.Clearance,
+                80,
+                loc1.Code,
+                buf1.Code,
+                clrOrder.OrderNo,
+                parentTask.Id);
+            await db.TransferTasks.AddAsync(clrTask);
+
+            var rstOrder = new MoveOrder("RST-CODE-001", parentTask.Id);
+            rstOrder.AddRestoreLine(container.Id, buf1.Id, loc1.Id);
+            rstOrder.Start();
+            await db.MoveOrders.AddAsync(rstOrder);
+
+            var rstTask = new TransferTask(
+                "TSK-RST-902",
+                TransferTaskType.Restore,
+                70,
+                buf1.Code,
+                loc1.Code,
+                rstOrder.OrderNo,
+                parentTask.Id);
+            await db.TransferTasks.AddAsync(rstTask);
+
+            container.StageTo(buf1.Id, loc1.Id, parentTask.Id);
+            await db.InventoryTransactions.AddAsync(new InventoryTransaction(
+                InventoryTransactionType.Clearance,
+                item.Id,
+                5,
+                container.Id,
+                fromLocationId: loc1.Id,
+                toLocationId: null,
+                orderNo: clrOrder.OrderNo,
+                fromBufferId: null,
+                toBufferId: buf1.Id));
+            await db.SaveChangesAsync();
+
+            clrOrderNo = clrOrder.OrderNo;
+            rstOrderNo = rstOrder.OrderNo;
+            clrTaskNo = clrTask.TaskNo;
+        }
+
+        // 1. 移库单列表与详情返回库位编码、缓冲位编码与真实父任务号
+        var moveList = await ReadDataAsync<List<MoveOrderPayload>>(await client.GetAsync("/api/v1/move-orders"));
+        var moveItem = Assert.Single(moveList, m => m.OrderNo == clrOrderNo);
+        Assert.Equal(parentTaskNo, moveItem.ParentTaskNo);
+        var moveLine = Assert.Single(moveItem.Lines);
+        Assert.Equal(expectedSourceCode, moveLine.SourceLocationCode);
+        Assert.Equal(expectedBufferCode, moveLine.TargetBufferCode);
+
+        var rstItem = Assert.Single(moveList, m => m.OrderNo == rstOrderNo);
+        Assert.Equal(parentTaskNo, rstItem.ParentTaskNo);
+        var rstLine = Assert.Single(rstItem.Lines);
+        Assert.Equal(expectedBufferCode, rstLine.SourceBufferCode);
+        Assert.Equal(expectedSourceCode, rstLine.TargetLocationCode);
+
+        // 2. 任务列表仅筛选 Clearance（父任务不在本次结果集内）及单条详情均返回 ParentTaskNo
+        var clrTasks = await ReadDataAsync<List<TransferTaskPayload>>(
+            await client.GetAsync("/api/v1/tasks?type=Clearance"));
+        var listedClr = Assert.Single(clrTasks, t => t.TaskNo == clrTaskNo);
+        Assert.Equal(parentTaskNo, listedClr.ParentTaskNo);
+
+        var singleClr = await ReadDataAsync<TransferTaskPayload>(
+            await client.GetAsync($"/api/v1/tasks/{clrTaskNo}"));
+        Assert.Equal(parentTaskNo, singleClr.ParentTaskNo);
+
+        // 3. 容器暂存视图返回暂存缓冲位编码、原库位编码与触发父任务号
+        var containerView = await ReadDataAsync<ContainerView>(
+            await client.GetAsync($"/api/v1/inventory/containers/{containerId}"));
+        Assert.Equal(expectedBufferCode, containerView.StagingBufferCode);
+        Assert.Equal(expectedSourceCode, containerView.OriginalLocationCode);
+        Assert.Equal(parentTaskNo, containerView.StagedByTaskNo);
+
+        // 4. 模拟布局重发清空并重建 Locations（旧 LocationId 不再存在）后，历史移库单与库存流水仍能回溯真实库位编码
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<WcsDemo.Infrastructure.Persistence.WcsDbContext>();
+            db.Locations.RemoveRange(db.Locations.ToList());
+            await db.SaveChangesAsync();
+        }
+
+        var moveAfterRebuild = await ReadDataAsync<MoveOrderPayload>(
+            await client.GetAsync($"/api/v1/move-orders/{clrOrderNo}"));
+        var rebuiltLine = Assert.Single(moveAfterRebuild.Lines);
+        Assert.Equal(expectedSourceCode, rebuiltLine.SourceLocationCode);
+        Assert.Equal(expectedBufferCode, rebuiltLine.TargetBufferCode);
+        Assert.Equal(parentTaskNo, moveAfterRebuild.ParentTaskNo);
+
+        var rstAfterRebuild = await ReadDataAsync<MoveOrderPayload>(
+            await client.GetAsync($"/api/v1/move-orders/{rstOrderNo}"));
+        var rebuiltRstLine = Assert.Single(rstAfterRebuild.Lines);
+        Assert.Equal(expectedBufferCode, rebuiltRstLine.SourceBufferCode);
+        Assert.Equal(expectedSourceCode, rebuiltRstLine.TargetLocationCode);
+        Assert.Equal(parentTaskNo, rstAfterRebuild.ParentTaskNo);
+
+        var txAfterRebuild = await ReadDataAsync<List<InventoryTransactionView>>(
+            await client.GetAsync($"/api/v1/inventory/transactions?containerId={containerId}"));
+        var clrTx = Assert.Single(txAfterRebuild);
+        Assert.Equal(expectedSourceCode, clrTx.FromLocationCode);
+        Assert.Equal(expectedBufferCode, clrTx.ToBufferCode);
     }
 }

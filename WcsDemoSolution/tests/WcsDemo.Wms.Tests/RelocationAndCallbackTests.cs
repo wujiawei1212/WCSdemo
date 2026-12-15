@@ -713,6 +713,51 @@ public sealed class RelocationAndCallbackTests
         await callback.OnTaskCompletedAsync(parentTask.Id);
 
         Assert.Contains(notifier.RelocationEvents, e => e.TaskType == TransferTaskType.Restore);
+        Assert.All(notifier.RelocationEvents, e => Assert.Equal(parentTask.TaskNo, e.ParentTaskNo));
+    }
+
+    [Fact]
+    public async Task ScheduleClearanceAsync_PublishesRelocationCreatedEventWithParentTaskNo()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        var versionId = await ctx.SeedBlindAlleyLayoutAsync(bufferCapacity: 1, buffersPerLayer: 1);
+        var notifier = new RecordingMonitorNotifier();
+        var reachability = new ReachabilityService(ctx.Layouts, ctx.Locations, ctx.Containers);
+        var service = new RelocationService(
+            ctx.MoveOrders,
+            ctx.Containers,
+            ctx.Locations,
+            ctx.Layouts,
+            ctx.Tasks,
+            ctx.TaskEvents,
+            ctx.OperationLogs,
+            reachability,
+            ctx.UnitOfWork,
+            notifier);
+
+        var item = new Item("SKU-EVT", "事件测试物料");
+        await ctx.Items.AddAsync(item);
+        await ctx.Db.SaveChangesAsync();
+
+        var loc1 = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+        var loc2 = (await ctx.Locations.GetByCodeAsync("R2-C02-L01"))!;
+        var buf = Assert.Single(await ctx.Layouts.ListBufferPositionsAsync(versionId));
+        loc1.Occupy();
+        loc2.Occupy();
+        var blocking = new Container("PAL-BLK-EVT", item.Id, 5, loc1.Id);
+        await ctx.Containers.AddAsync(blocking);
+        var parentTask = new TransferTask("TSK-PARENT-EVT", TransferTaskType.Outbound, 50, loc2.Code, "CONVEYOR-01", "OUT-EVT");
+        await ctx.Tasks.AddAsync(parentTask);
+        await ctx.Db.SaveChangesAsync();
+
+        await service.ScheduleClearanceAsync(
+            parentTask,
+            [new ClearanceStepPlan(blocking.Id, loc1.Id, buf.Id, loc1.Layer)],
+            "op1");
+
+        var ev = Assert.Single(notifier.RelocationEvents);
+        Assert.Equal(parentTask.Id, ev.ParentTaskId);
+        Assert.Equal("TSK-PARENT-EVT", ev.ParentTaskNo);
     }
 
     [Fact]

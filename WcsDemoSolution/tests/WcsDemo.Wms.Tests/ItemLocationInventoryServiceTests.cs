@@ -1,4 +1,5 @@
 using WcsDemo.Domain.Common;
+using WcsDemo.Domain.Wcs;
 using WcsDemo.Domain.Wms;
 using WcsDemo.Wms.Services;
 using WcsDemo.Wms.Tests.TestDoubles;
@@ -244,7 +245,7 @@ public class ItemLocationInventoryServiceTests
             InventoryTransactionType.Inbound, item.Id, 20, container.Id, null, loc.Id, "IN-001"));
         await ctx.Db.SaveChangesAsync();
 
-        var service = new InventoryService(ctx.Containers, ctx.Items, ctx.Locations, ctx.Transactions);
+        var service = new InventoryService(ctx.Containers, ctx.Items, ctx.Locations, ctx.Transactions, ctx.Layouts, ctx.Tasks);
         var list = await service.ListContainersAsync(itemId: item.Id);
         var txList = await service.ListTransactionsAsync(container.Id);
 
@@ -284,7 +285,7 @@ public class ItemLocationInventoryServiceTests
             InventoryTransactionType.Outbound, item2.Id, 15, c2.Id, loc2.Id, null, "OUT-001"));
         await ctx.Db.SaveChangesAsync();
 
-        var service = new InventoryService(ctx.Containers, ctx.Items, ctx.Locations, ctx.Transactions);
+        var service = new InventoryService(ctx.Containers, ctx.Items, ctx.Locations, ctx.Transactions, ctx.Layouts, ctx.Tasks);
 
         var bySku = await service.ListContainersAsync(sku: "SKU-1");
         Assert.Single(bySku);
@@ -546,7 +547,7 @@ public class ItemLocationInventoryServiceTests
         await ctx.Containers.AddAsync(c3);
         await ctx.Db.SaveChangesAsync();
 
-        var service = new InventoryService(ctx.Containers, ctx.Items, ctx.Locations, ctx.Transactions);
+        var service = new InventoryService(ctx.Containers, ctx.Items, ctx.Locations, ctx.Transactions, ctx.Layouts, ctx.Tasks);
 
         var byCompact = await service.ListContainersAsync(batchNo: "20261208");
         Assert.Equal(2, byCompact.Count);
@@ -616,5 +617,138 @@ public class ItemLocationInventoryServiceTests
         var txsAfter = await ctx.Transactions.ListByContainerAsync(c1.Id);
         Assert.Equal(txCountBefore + 1, txsAfter.Count);
         Assert.Equal(InventoryTransactionType.ManualAdjust, txsAfter.First().Type);
+    }
+
+    [Fact]
+    public async Task InventoryService_ResolvesBufferCodesOriginalLocationCodeAndStagedByTaskNo()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        var versionId = await ctx.SeedStandardLayoutAsync();
+
+        var item = new Item("SKU-STG", "暂存测试物料");
+        await ctx.Items.AddAsync(item);
+        await ctx.Db.SaveChangesAsync();
+
+        var origLoc = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+        var buffer = (await ctx.Layouts.ListBufferPositionsAsync(versionId)).First(b => b.Layer == 1);
+        var parentTask = new TransferTask("TSK-PARENT-STG", TransferTaskType.Outbound, 50, "R2-C02-L01", "CONVEYOR-01", "OUT-STG");
+        await ctx.Tasks.AddAsync(parentTask);
+        await ctx.Db.SaveChangesAsync();
+
+        var container = new Container("PAL-STG-01", item.Id, 6, origLoc.Id);
+        container.StageTo(buffer.Id, origLoc.Id, parentTask.Id);
+        await ctx.Containers.AddAsync(container);
+        await ctx.Db.SaveChangesAsync();
+
+        await ctx.Transactions.AddAsync(new InventoryTransaction(
+            InventoryTransactionType.Clearance,
+            item.Id,
+            6,
+            container.Id,
+            fromLocationId: origLoc.Id,
+            toLocationId: null,
+            orderNo: "CLR-STG-01",
+            fromBufferId: null,
+            toBufferId: buffer.Id));
+        await ctx.Db.SaveChangesAsync();
+
+        var service = new InventoryService(
+            ctx.Containers,
+            ctx.Items,
+            ctx.Locations,
+            ctx.Transactions,
+            ctx.Layouts,
+            ctx.Tasks);
+
+        var list = await service.ListContainersAsync(status: ContainerStatus.Staged);
+        var staged = Assert.Single(list);
+        Assert.Equal(buffer.Code, staged.StagingBufferCode);
+        Assert.Equal("R2-C01-L01", staged.OriginalLocationCode);
+        Assert.Equal("TSK-PARENT-STG", staged.StagedByTaskNo);
+
+        var detail = await service.GetContainerByIdAsync(container.Id);
+        Assert.NotNull(detail);
+        Assert.Equal(buffer.Code, detail!.StagingBufferCode);
+        Assert.Equal("R2-C01-L01", detail.OriginalLocationCode);
+        Assert.Equal("TSK-PARENT-STG", detail.StagedByTaskNo);
+
+        var txs = await service.ListTransactionsAsync(container.Id);
+        var tx = Assert.Single(txs);
+        Assert.Equal("R2-C01-L01", tx.FromLocationCode);
+        Assert.Null(tx.FromBufferCode);
+        Assert.Equal(buffer.Code, tx.ToBufferCode);
+    }
+
+    [Fact]
+    public async Task InventoryService_ListTransactionsAsync_FallbacksToSingleTransferTaskAfterLocationRebuild()
+    {
+        await using var ctx = new InMemoryWmsTestContext();
+        var versionId = await ctx.SeedStandardLayoutAsync();
+
+        var item = new Item("SKU-REBUILD", "重建回溯物料");
+        await ctx.Items.AddAsync(item);
+        await ctx.Db.SaveChangesAsync();
+
+        var loc1 = (await ctx.Locations.GetByCodeAsync("R2-C01-L01"))!;
+        var loc2 = (await ctx.Locations.GetByCodeAsync("R2-C02-L01"))!;
+        var buffer = (await ctx.Layouts.ListBufferPositionsAsync(versionId)).First(b => b.Layer == 1);
+
+        var container = new Container("PAL-REBUILD-01", item.Id, 10, loc2.Id);
+        await ctx.Containers.AddAsync(container);
+        await ctx.Db.SaveChangesAsync();
+
+        await ctx.Tasks.AddAsync(new TransferTask("TSK-MOV-RB", TransferTaskType.Move, 50, loc1.Code, loc2.Code, "MOV-RB-01"));
+        await ctx.Tasks.AddAsync(new TransferTask("TSK-CLR-RB", TransferTaskType.Clearance, 80, loc1.Code, buffer.Code, "CLR-RB-01"));
+        await ctx.Tasks.AddAsync(new TransferTask("TSK-RST-RB", TransferTaskType.Restore, 70, buffer.Code, loc1.Code, "RST-RB-01"));
+        await ctx.Tasks.AddAsync(new TransferTask("TSK-IN-RB", TransferTaskType.Inbound, 50, "CONVEYOR-01", loc1.Code, "IN-RB-01"));
+        // 构造同单号多任务场景：回溯应因不唯一而跳过
+        await ctx.Tasks.AddAsync(new TransferTask("TSK-DUP-1", TransferTaskType.Move, 50, loc1.Code, loc2.Code, "MOV-DUP-01"));
+        await ctx.Tasks.AddAsync(new TransferTask("TSK-DUP-2", TransferTaskType.Move, 50, loc2.Code, loc1.Code, "MOV-DUP-01"));
+
+        await ctx.Transactions.AddAsync(new InventoryTransaction(
+            InventoryTransactionType.Move, item.Id, 10, container.Id, loc1.Id, loc2.Id, "MOV-RB-01"));
+        await ctx.Transactions.AddAsync(new InventoryTransaction(
+            InventoryTransactionType.Clearance, item.Id, 10, container.Id, loc1.Id, null, "CLR-RB-01", fromBufferId: null, toBufferId: buffer.Id));
+        await ctx.Transactions.AddAsync(new InventoryTransaction(
+            InventoryTransactionType.Restore, item.Id, 10, container.Id, null, loc1.Id, "RST-RB-01", fromBufferId: buffer.Id, toBufferId: null));
+        await ctx.Transactions.AddAsync(new InventoryTransaction(
+            InventoryTransactionType.Inbound, item.Id, 10, container.Id, null, loc1.Id, "IN-RB-01"));
+        await ctx.Transactions.AddAsync(new InventoryTransaction(
+            InventoryTransactionType.Move, item.Id, 10, container.Id, loc1.Id, loc2.Id, "MOV-DUP-01"));
+        await ctx.Db.SaveChangesAsync();
+
+        // 模拟布局重发清空 Locations（旧库位主键不再存在）
+        await ctx.Locations.RemoveAllAsync();
+        await ctx.Db.SaveChangesAsync();
+
+        var service = new InventoryService(
+            ctx.Containers,
+            ctx.Items,
+            ctx.Locations,
+            ctx.Transactions,
+            ctx.Layouts,
+            ctx.Tasks);
+
+        var txs = await service.ListTransactionsAsync(container.Id);
+        Assert.Equal(5, txs.Count);
+
+        var moveTx = Assert.Single(txs, t => t.OrderNo == "MOV-RB-01");
+        Assert.Equal("R2-C01-L01", moveTx.FromLocationCode);
+        Assert.Equal("R2-C02-L01", moveTx.ToLocationCode);
+
+        var clrTx = Assert.Single(txs, t => t.OrderNo == "CLR-RB-01");
+        Assert.Equal("R2-C01-L01", clrTx.FromLocationCode);
+        Assert.Equal(buffer.Code, clrTx.ToBufferCode);
+
+        var rstTx = Assert.Single(txs, t => t.OrderNo == "RST-RB-01");
+        Assert.Equal(buffer.Code, rstTx.FromBufferCode);
+        Assert.Equal("R2-C01-L01", rstTx.ToLocationCode);
+
+        var inboundTx = Assert.Single(txs, t => t.OrderNo == "IN-RB-01");
+        Assert.Null(inboundTx.ToLocationCode);
+
+        var dupMoveTx = Assert.Single(txs, t => t.OrderNo == "MOV-DUP-01");
+        Assert.Null(dupMoveTx.FromLocationCode);
+        Assert.Null(dupMoveTx.ToLocationCode);
     }
 }

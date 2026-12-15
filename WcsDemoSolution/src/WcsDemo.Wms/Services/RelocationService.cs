@@ -193,7 +193,7 @@ public sealed class RelocationService(
             new OperationLog("Clearance", $"父任务 {parentTask.TaskNo} 生成 {clearanceSteps.Count} 个清障任务", operatorName),
             ct);
 
-        await NotifyRelocationTasksAsync(parentTask.Id, createdTasks, TransferTaskType.Clearance, ct);
+        await NotifyRelocationTasksAsync(parentTask, createdTasks, TransferTaskType.Clearance, ct);
     }
 
     public async Task TryTriggerRestoreAsync(TransferTask parentTask, CancellationToken ct = default)
@@ -296,11 +296,11 @@ public sealed class RelocationService(
             await unitOfWork.SaveChangesAsync(ct);
         }
 
-        await NotifyRelocationTasksAsync(parentTask.Id, createdRestoreTasks, TransferTaskType.Restore, ct);
+        await NotifyRelocationTasksAsync(parentTask, createdRestoreTasks, TransferTaskType.Restore, ct);
     }
 
     private async Task NotifyRelocationTasksAsync(
-        long parentTaskId,
+        TransferTask parentTask,
         IReadOnlyCollection<TransferTask> childTasks,
         TransferTaskType taskType,
         CancellationToken ct)
@@ -313,13 +313,14 @@ public sealed class RelocationService(
         {
             await _monitorNotifier.NotifyRelocationCreatedAsync(
                 new RelocationCreatedEvent(
-                    parentTaskId,
+                    parentTask.Id,
                     childTask.Id,
                     childTask.TaskNo,
                     taskType,
                     childTask.SourceCode,
                     childTask.TargetCode,
-                    BeijingTime.Now),
+                    BeijingTime.Now,
+                    parentTask.TaskNo),
                 ct);
         }
     }

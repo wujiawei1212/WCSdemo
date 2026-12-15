@@ -35,7 +35,8 @@ public sealed class TasksController(
         string? ErrorCode,
         DateTime CreatedAt,
         DateTime? StartedAt,
-        DateTime? FinishedAt);
+        DateTime? FinishedAt,
+        string? ParentTaskNo = null);
 
     /// <summary>任务步骤响应视图。</summary>
     public sealed record TaskStepResponse(
@@ -78,7 +79,7 @@ public sealed class TasksController(
             throw new DomainException("单次查询条数必须在 1–500 之间");
 
         var tasks = await transferTasks.ListAllAsync(status, type, take, cancellationToken);
-        var result = tasks.Select(ToTaskResponse).ToArray();
+        var result = await ToTaskResponsesAsync(tasks, cancellationToken);
         return Ok(ApiResponse<IReadOnlyList<TransferTaskResponse>>.Ok(result));
     }
 
@@ -90,7 +91,8 @@ public sealed class TasksController(
     {
         var task = await transferTasks.GetByNoAsync(taskNo, cancellationToken)
             ?? throw new KeyNotFoundException($"搬运任务 {taskNo} 不存在");
-        return Ok(ApiResponse<TransferTaskResponse>.Ok(ToTaskResponse(task)));
+        var response = await ToTaskResponseAsync(task, cancellationToken);
+        return Ok(ApiResponse<TransferTaskResponse>.Ok(response));
     }
 
     /// <summary>按任务主键查询任务步骤列表。</summary>
@@ -129,7 +131,8 @@ public sealed class TasksController(
         CancellationToken cancellationToken)
     {
         var task = await wcsControl.RequeueTaskAsync(id, User.Identity?.Name, cancellationToken);
-        return Ok(ApiResponse<TransferTaskResponse>.Ok(ToTaskResponse(task), "任务已重新排队等待调度"));
+        var response = await ToTaskResponseAsync(task, cancellationToken);
+        return Ok(ApiResponse<TransferTaskResponse>.Ok(response, "任务已重新排队等待调度"));
     }
 
     /// <summary>人工确认出库货物已从输送线搬离（操作员及以上）。</summary>
@@ -140,10 +143,50 @@ public sealed class TasksController(
         CancellationToken cancellationToken)
     {
         var task = await wcsControl.ConfirmTaskPickupAsync(id, User.Identity?.Name, cancellationToken);
-        return Ok(ApiResponse<TransferTaskResponse>.Ok(ToTaskResponse(task), "已确认出库货物搬离，任务已完成"));
+        var response = await ToTaskResponseAsync(task, cancellationToken);
+        return Ok(ApiResponse<TransferTaskResponse>.Ok(response, "已确认出库货物搬离，任务已完成"));
     }
 
-    internal static TransferTaskResponse ToTaskResponse(TransferTask task) =>
+    private async Task<IReadOnlyList<TransferTaskResponse>> ToTaskResponsesAsync(
+        IReadOnlyList<TransferTask> tasks,
+        CancellationToken ct)
+    {
+        if (tasks.Count == 0)
+            return [];
+
+        var taskNoById = tasks.ToDictionary(t => t.Id, t => t.TaskNo);
+        var missingParentIds = tasks
+            .Where(t => t.ParentTaskId.HasValue && !taskNoById.ContainsKey(t.ParentTaskId.Value))
+            .Select(t => t.ParentTaskId!.Value)
+            .Distinct()
+            .ToList();
+
+        if (missingParentIds.Count > 0)
+        {
+            var parents = await transferTasks.ListByIdsAsync(missingParentIds, ct);
+            foreach (var parent in parents)
+                taskNoById[parent.Id] = parent.TaskNo;
+        }
+
+        return tasks.Select(t =>
+        {
+            string? parentTaskNo = null;
+            if (t.ParentTaskId.HasValue)
+                taskNoById.TryGetValue(t.ParentTaskId.Value, out parentTaskNo);
+            return ToTaskResponse(t, parentTaskNo);
+        }).ToArray();
+    }
+
+    private async Task<TransferTaskResponse> ToTaskResponseAsync(TransferTask task, CancellationToken ct)
+    {
+        string? parentTaskNo = null;
+        if (task.ParentTaskId.HasValue)
+            parentTaskNo = (await transferTasks.GetByIdAsync(task.ParentTaskId.Value, ct))?.TaskNo;
+
+        return ToTaskResponse(task, parentTaskNo);
+    }
+
+    internal static TransferTaskResponse ToTaskResponse(TransferTask task, string? parentTaskNo = null) =>
         new(
             task.Id,
             task.TaskNo,
@@ -159,7 +202,8 @@ public sealed class TasksController(
             task.ErrorCode,
             task.CreatedAt,
             task.StartedAt,
-            task.FinishedAt);
+            task.FinishedAt,
+            parentTaskNo);
 
     private static TaskStepResponse ToStepResponse(TaskStep step) =>
         new(

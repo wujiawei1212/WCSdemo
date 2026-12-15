@@ -72,7 +72,8 @@ public sealed record RelocationCreatedEvent(
     TransferTaskType TaskType,
     string SourceCode,
     string TargetCode,
-    DateTime OccurredAt);
+    DateTime OccurredAt,
+    string? ParentTaskNo = null);
 
 /// <summary>WCS / WMS 进程内实时监控通知抽象（WebApi 层由 SignalR 实现）。</summary>
 public interface IWcsMonitorNotifier

@@ -1,4 +1,8 @@
 using WcsDemo.Domain.Common;
+using WcsDemo.Domain.Layout;
+using WcsDemo.Domain.Layout.Repositories;
+using WcsDemo.Domain.Wcs;
+using WcsDemo.Domain.Wcs.Repositories;
 using WcsDemo.Domain.Wms;
 using WcsDemo.Domain.Wms.Repositories;
 
@@ -22,7 +26,10 @@ public sealed record ContainerView(
     long? OriginalLocationId,
     long? StagedByTaskId,
     string BatchNo,
-    DateTime InboundAt);
+    DateTime InboundAt,
+    string? StagingBufferCode = null,
+    string? OriginalLocationCode = null,
+    string? StagedByTaskNo = null);
 
 /// <summary>库存流水只读视图。</summary>
 public sealed record InventoryTransactionView(
@@ -41,7 +48,9 @@ public sealed record InventoryTransactionView(
     long? FromBufferId,
     long? ToBufferId,
     string? OrderNo,
-    DateTime OccurredAt);
+    DateTime OccurredAt,
+    string? FromBufferCode = null,
+    string? ToBufferCode = null);
 
 /// <summary>库存容器与流水查询服务。</summary>
 public interface IInventoryService
@@ -65,7 +74,9 @@ public sealed class InventoryService(
     IContainerRepository containers,
     IItemRepository items,
     ILocationRepository locations,
-    IInventoryTransactionRepository transactions) : IInventoryService
+    IInventoryTransactionRepository transactions,
+    ILayoutRepository layouts,
+    ITransferTaskRepository tasks) : IInventoryService
 {
     public async Task<IReadOnlyList<ContainerView>> ListContainersAsync(
         string? sku = null,
@@ -104,16 +115,28 @@ public sealed class InventoryService(
             return [];
 
         var itemById = (await items.ListAsync(ct)).ToDictionary(i => i.Id);
-        var locationById = await LoadLocationLookupAsync(filtered.Select(c => c.LocationId), ct);
+        var locationById = await LoadEntityLookupAsync(
+            filtered.SelectMany(c => new[] { c.LocationId, c.OriginalLocationId }),
+            locations.ListByIdsAsync,
+            ct);
+        var bufferById = await LoadEntityLookupAsync(
+            filtered.Select(c => c.StagingBufferId),
+            layouts.ListBufferPositionsByIdsAsync,
+            ct);
+        var taskById = await LoadEntityLookupAsync(
+            filtered.Select(c => c.StagedByTaskId),
+            tasks.ListByIdsAsync,
+            ct);
 
         return filtered.Select(c =>
         {
             itemById.TryGetValue(c.ItemId, out var item);
-            Location? location = null;
-            if (c.LocationId.HasValue)
-                locationById.TryGetValue(c.LocationId.Value, out location);
+            var location = LookupOrNull(c.LocationId, locationById);
+            var stagingBuffer = LookupOrNull(c.StagingBufferId, bufferById);
+            var originalLocation = LookupOrNull(c.OriginalLocationId, locationById);
+            var stagedByTask = LookupOrNull(c.StagedByTaskId, taskById);
 
-            return MapContainer(c, item, location);
+            return MapContainer(c, item, location, stagingBuffer, originalLocation, stagedByTask);
         }).ToList();
     }
 
@@ -124,11 +147,24 @@ public sealed class InventoryService(
             return null;
 
         var item = await items.GetByIdAsync(container.ItemId, ct);
-        var location = container.LocationId.HasValue
-            ? await locations.GetByIdAsync(container.LocationId.Value, ct)
+        var locationById = await LoadEntityLookupAsync(
+            [container.LocationId, container.OriginalLocationId],
+            locations.ListByIdsAsync,
+            ct);
+        var bufferById = await LoadEntityLookupAsync(
+            [container.StagingBufferId],
+            layouts.ListBufferPositionsByIdsAsync,
+            ct);
+
+        var location = LookupOrNull(container.LocationId, locationById);
+        var originalLocation = LookupOrNull(container.OriginalLocationId, locationById);
+        var stagingBuffer = LookupOrNull(container.StagingBufferId, bufferById);
+
+        var stagedByTask = container.StagedByTaskId.HasValue
+            ? await tasks.GetByIdAsync(container.StagedByTaskId.Value, ct)
             : null;
 
-        return MapContainer(container, item, location);
+        return MapContainer(container, item, location, stagingBuffer, originalLocation, stagedByTask);
     }
 
     public async Task<IReadOnlyList<InventoryTransactionView>> ListTransactionsAsync(
@@ -147,26 +183,30 @@ public sealed class InventoryService(
             return [];
 
         var itemById = (await items.ListAsync(ct)).ToDictionary(i => i.Id);
-        var locationById = await LoadLocationLookupAsync(
+        var locationById = await LoadEntityLookupAsync(
             txList.SelectMany(t => new[] { t.FromLocationId, t.ToLocationId }),
+            locations.ListByIdsAsync,
+            ct);
+        var bufferById = await LoadEntityLookupAsync(
+            txList.SelectMany(t => new[] { t.FromBufferId, t.ToBufferId }),
+            layouts.ListBufferPositionsByIdsAsync,
             ct);
         var containerById = await LoadContainerLookupAsync(containerId, txList, ct);
+        var fallbackTaskByOrderNo = await LoadTransactionFallbackTasksAsync(txList, locationById, ct);
 
         return txList.Select(tx =>
         {
             itemById.TryGetValue(tx.ItemId, out var item);
+            var containerBarcode = LookupOrNull(tx.ContainerId, containerById)?.Barcode;
 
-            string? containerBarcode = null;
-            if (tx.ContainerId.HasValue && containerById.TryGetValue(tx.ContainerId.Value, out var c))
-                containerBarcode = c.Barcode;
+            TransferTask? fallbackTask = null;
+            if (IsRelocationTransactionType(tx.Type) && !string.IsNullOrWhiteSpace(tx.OrderNo))
+                fallbackTaskByOrderNo.TryGetValue(tx.OrderNo, out fallbackTask);
 
-            string? fromLocCode = null;
-            if (tx.FromLocationId.HasValue && locationById.TryGetValue(tx.FromLocationId.Value, out var fromLoc))
-                fromLocCode = fromLoc.Code;
-
-            string? toLocCode = null;
-            if (tx.ToLocationId.HasValue && locationById.TryGetValue(tx.ToLocationId.Value, out var toLoc))
-                toLocCode = toLoc.Code;
+            var fromLocCode = ResolveLocationCode(tx.FromLocationId, locationById, fallbackTask?.SourceCode);
+            var toLocCode = ResolveLocationCode(tx.ToLocationId, locationById, fallbackTask?.TargetCode);
+            var fromBufferCode = LookupOrNull(tx.FromBufferId, bufferById)?.Code;
+            var toBufferCode = LookupOrNull(tx.ToBufferId, bufferById)?.Code;
 
             return new InventoryTransactionView(
                 tx.Id,
@@ -184,23 +224,70 @@ public sealed class InventoryService(
                 tx.FromBufferId,
                 tx.ToBufferId,
                 tx.OrderNo,
-                tx.OccurredAt);
+                tx.OccurredAt,
+                fromBufferCode,
+                toBufferCode);
         }).ToList();
     }
 
-    private async Task<Dictionary<long, Location>> LoadLocationLookupAsync(
-        IEnumerable<long?> nullableLocationIds,
+    private static bool IsRelocationTransactionType(InventoryTransactionType type) =>
+        type is InventoryTransactionType.Move
+            or InventoryTransactionType.Clearance
+            or InventoryTransactionType.Restore;
+
+    private static string? ResolveLocationCode(
+        long? locationId,
+        IReadOnlyDictionary<long, Location> locationById,
+        string? fallbackCode) =>
+        locationId.HasValue
+            ? (locationById.TryGetValue(locationId.Value, out var loc) ? loc.Code : fallbackCode)
+            : null;
+
+    private static TEntity? LookupOrNull<TEntity>(long? id, IReadOnlyDictionary<long, TEntity> lookup)
+        where TEntity : Entity =>
+        id.HasValue && lookup.TryGetValue(id.Value, out var entity) ? entity : null;
+
+    private static async Task<Dictionary<long, TEntity>> LoadEntityLookupAsync<TEntity>(
+        IEnumerable<long?> nullableIds,
+        Func<IEnumerable<long>, CancellationToken, Task<IReadOnlyList<TEntity>>> batchLoader,
         CancellationToken ct)
+        where TEntity : Entity
     {
-        var locationIds = nullableLocationIds
+        var ids = nullableIds
             .Where(id => id.HasValue)
             .Select(id => id!.Value)
             .Distinct()
             .ToList();
 
-        return locationIds.Count > 0
-            ? (await locations.ListByIdsAsync(locationIds, ct)).ToDictionary(l => l.Id)
+        return ids.Count > 0
+            ? (await batchLoader(ids, ct)).ToDictionary(e => e.Id)
             : [];
+    }
+
+    private async Task<Dictionary<string, TransferTask>> LoadTransactionFallbackTasksAsync(
+        IReadOnlyList<InventoryTransaction> txList,
+        IReadOnlyDictionary<long, Location> locationById,
+        CancellationToken ct)
+    {
+        // 历史布局重建会重置 Locations 主键；仅对唯一任务匹配的移库/清障/恢复流水回溯库位编码
+        var fallbackOrderNos = txList
+            .Where(tx => IsRelocationTransactionType(tx.Type)
+                && !string.IsNullOrWhiteSpace(tx.OrderNo)
+                && ((tx.FromLocationId.HasValue && !locationById.ContainsKey(tx.FromLocationId.Value))
+                    || (tx.ToLocationId.HasValue && !locationById.ContainsKey(tx.ToLocationId.Value))))
+            .Select(tx => tx.OrderNo!)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        if (fallbackOrderNos.Count == 0)
+            return [];
+
+        var matchedTasks = await tasks.ListByOrderNosAsync(fallbackOrderNos, ct);
+        return matchedTasks
+            .Where(t => !string.IsNullOrWhiteSpace(t.OrderNo))
+            .GroupBy(t => t.OrderNo!, StringComparer.Ordinal)
+            .Where(g => g.Count() == 1)
+            .ToDictionary(g => g.Key, g => g.Single(), StringComparer.Ordinal);
     }
 
     private async Task<Dictionary<long, Container>> LoadContainerLookupAsync(
@@ -220,7 +307,13 @@ public sealed class InventoryService(
         return (await containers.ListAllAsync(ct)).ToDictionary(c => c.Id);
     }
 
-    private static ContainerView MapContainer(Container container, Item? item, Location? location) =>
+    private static ContainerView MapContainer(
+        Container container,
+        Item? item,
+        Location? location,
+        BufferPosition? stagingBuffer,
+        Location? originalLocation,
+        TransferTask? stagedByTask) =>
         new(
             container.Id,
             container.Barcode,
@@ -238,5 +331,8 @@ public sealed class InventoryService(
             container.OriginalLocationId,
             container.StagedByTaskId,
             container.BatchNo,
-            container.InboundAt);
+            container.InboundAt,
+            stagingBuffer?.Code,
+            originalLocation?.Code,
+            stagedByTask?.TaskNo);
 }

@@ -179,7 +179,7 @@ public sealed class WcsAndSignalRApiTests
         await notifier.NotifyLayoutPublishedAsync(new LayoutPublishedEvent(1, 3, now));
         await notifier.NotifyTaskWaitingAsync(new TaskWaitingEvent(12, "TSK-12", "SHUTTLE-01", "CELL:1-2-1", 15, now));
         await notifier.NotifyTaskReroutedAsync(new TaskReroutedEvent(12, "TSK-12", "SHUTTLE-01", 1, true, "rerouted", now));
-        await notifier.NotifyRelocationCreatedAsync(new RelocationCreatedEvent(12, 13, "TSK-13", TransferTaskType.Clearance, "R2-C01-L01", "R3-C03-L01", now));
+        await notifier.NotifyRelocationCreatedAsync(new RelocationCreatedEvent(12, 13, "TSK-13", TransferTaskType.Clearance, "R2-C01-L01", "R3-C03-L01", now, "TSK-12"));
 
         var allTasks = Task.WhenAll(
             deviceTcs.Task,
@@ -202,6 +202,7 @@ public sealed class WcsAndSignalRApiTests
         Assert.Equal("CELL:1-2-1", (await waitingTcs.Task).ResourceKey);
         Assert.True((await reroutedTcs.Task).Succeeded);
         Assert.Equal("TSK-13", (await relocationTcs.Task).ChildTaskNo);
+        Assert.Equal("TSK-12", (await relocationTcs.Task).ParentTaskNo);
     }
 
     [Fact]
