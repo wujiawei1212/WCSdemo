@@ -109,6 +109,33 @@ public class LayoutRepositoryTests
             new[] { "CHG-L1-03", "CHG-L1-01", "CHG-L1-02", "CHG-L2-01" },
             stations.Select(x => x.Code).ToArray());
     }
+
+    [Fact]
+    public async Task ListBufferPositionsByIdsAsync_ReturnsAcrossLayoutVersionsAndHandlesEmptyInput()
+    {
+        using var db = TestDbContexts.InMemory();
+        var warehouse = new Warehouse("一号库", 3, 4, 2);
+        await db.Warehouses.AddAsync(warehouse);
+        await db.SaveChangesAsync();
+
+        var repository = new LayoutRepository(db);
+        var v1 = new LayoutVersion(warehouse.Id, 1, """{"v":1}""");
+        var v2 = new LayoutVersion(warehouse.Id, 2, """{"v":2}""");
+        await repository.AddVersionAsync(v1);
+        await repository.AddVersionAsync(v2);
+        await db.SaveChangesAsync();
+
+        var bufV1 = new BufferPosition(v1.Id, "BUF-V1-L1", layer: 1, row: 3, column: 3, capacity: 1);
+        var bufV2 = new BufferPosition(v2.Id, "BUF-V2-L1", layer: 1, row: 3, column: 4, capacity: 1);
+        var bufUnused = new BufferPosition(v2.Id, "BUF-V2-L2", layer: 2, row: 3, column: 4, capacity: 1);
+        await repository.AddBufferPositionsAsync([bufV1, bufV2, bufUnused]);
+        await db.SaveChangesAsync();
+
+        Assert.Empty(await repository.ListBufferPositionsByIdsAsync([]));
+
+        var matched = await repository.ListBufferPositionsByIdsAsync([bufV2.Id, bufV1.Id, bufV1.Id, 999999]);
+        Assert.Equal(new[] { "BUF-V1-L1", "BUF-V2-L1" }, matched.Select(x => x.Code).ToArray());
+    }
 }
 
 public class OperationLogRepositoryTests

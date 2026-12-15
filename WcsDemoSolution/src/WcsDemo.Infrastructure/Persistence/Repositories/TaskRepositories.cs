@@ -44,6 +44,36 @@ public sealed class TransferTaskRepository(WcsDbContext db) : ITransferTaskRepos
             .OrderBy(x => x.Id)
             .ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<TransferTask>> ListByIdsAsync(
+        IEnumerable<long> ids,
+        CancellationToken cancellationToken = default)
+    {
+        var idSet = ids.ToHashSet();
+        if (idSet.Count == 0)
+            return [];
+
+        return await db.TransferTasks
+            .Where(x => idSet.Contains(x.Id))
+            .OrderBy(x => x.Id)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<TransferTask>> ListByOrderNosAsync(
+        IEnumerable<string> orderNos,
+        CancellationToken cancellationToken = default)
+    {
+        var orderNoSet = orderNos
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .ToHashSet(StringComparer.Ordinal);
+        if (orderNoSet.Count == 0)
+            return [];
+
+        return await db.TransferTasks
+            .Where(x => x.OrderNo != null && orderNoSet.Contains(x.OrderNo))
+            .OrderBy(x => x.Id)
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<TransferTask>> ListAllAsync(
         TransferTaskStatus? status = null,
         TransferTaskType? type = null,

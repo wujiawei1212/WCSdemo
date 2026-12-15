@@ -57,4 +57,9 @@ public interface ILayoutRepository
     Task<IReadOnlyList<BufferPosition>> ListBufferPositionsAsync(
         long layoutVersionId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>按主键批量查询缓冲位（跨布局版本，供历史移库单与库存流水解析真实编码）。</summary>
+    Task<IReadOnlyList<BufferPosition>> ListBufferPositionsByIdsAsync(
+        IEnumerable<long> ids,
+        CancellationToken cancellationToken = default);
 }

@@ -21,6 +21,16 @@ public interface ITransferTaskRepository
         string orderNo,
         CancellationToken cancellationToken = default);
 
+    /// <summary>按主键批量查询搬运任务（用于关联父任务号解析）。</summary>
+    Task<IReadOnlyList<TransferTask>> ListByIdsAsync(
+        IEnumerable<long> ids,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>按关联业务单号批量查询搬运任务（用于历史移库单/流水编码回溯）。</summary>
+    Task<IReadOnlyList<TransferTask>> ListByOrderNosAsync(
+        IEnumerable<string> orderNos,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<TransferTask>> ListAllAsync(
         TransferTaskStatus? status = null,
         TransferTaskType? type = null,

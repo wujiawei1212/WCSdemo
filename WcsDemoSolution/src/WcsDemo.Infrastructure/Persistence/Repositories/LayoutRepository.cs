@@ -110,4 +110,18 @@ public sealed class LayoutRepository(WcsDbContext db) : ILayoutRepository
             .Where(x => x.LayoutVersionId == layoutVersionId)
             .OrderBy(x => x.Layer).ThenBy(x => x.Row).ThenBy(x => x.Column)
             .ToListAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<BufferPosition>> ListBufferPositionsByIdsAsync(
+        IEnumerable<long> ids,
+        CancellationToken cancellationToken = default)
+    {
+        var idSet = ids.ToHashSet();
+        if (idSet.Count == 0)
+            return [];
+
+        return await db.BufferPositions
+            .Where(x => idSet.Contains(x.Id))
+            .OrderBy(x => x.Id)
+            .ToListAsync(cancellationToken);
+    }
 }

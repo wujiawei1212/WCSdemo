@@ -202,4 +202,27 @@ public class TaskRepositoryTests
 
         Assert.False(await repository.AnyActiveAsync());
     }
+
+    [Fact]
+    public async Task ListByIdsAsync_And_ListByOrderNosAsync_BatchQueryDeduplicatesAndHandlesEmpty()
+    {
+        using var db = TestDbContexts.InMemory();
+        var repository = new TransferTaskRepository(db);
+        var t1 = new TransferTask("TSK-B1", TransferTaskType.Move, 50, "R2-C01-L01", "R2-C02-L01", "MOV-001");
+        var t2 = new TransferTask("TSK-B2", TransferTaskType.Clearance, 80, "R2-C03-L01", "BUF-L1-R3-C3", "CLR-001");
+        var t3 = new TransferTask("TSK-B3", TransferTaskType.Inbound, 50, "CONVEYOR-01", "R2-C04-L01", "IN-001");
+        await repository.AddAsync(t1);
+        await repository.AddAsync(t2);
+        await repository.AddAsync(t3);
+        await db.SaveChangesAsync();
+
+        Assert.Empty(await repository.ListByIdsAsync([]));
+        Assert.Empty(await repository.ListByOrderNosAsync(["", "   "]));
+
+        var byIds = await repository.ListByIdsAsync([t2.Id, t1.Id, t1.Id, 999999]);
+        Assert.Equal(new[] { "TSK-B1", "TSK-B2" }, byIds.Select(x => x.TaskNo).ToArray());
+
+        var byOrders = await repository.ListByOrderNosAsync(["CLR-001", "MOV-001", "MOV-001", " ", "UNKNOWN"]);
+        Assert.Equal(new[] { "TSK-B1", "TSK-B2" }, byOrders.Select(x => x.TaskNo).ToArray());
+    }
 }
