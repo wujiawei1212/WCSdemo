@@ -22,9 +22,13 @@
 | 10.6 | 跨层空闲充电桩选择、充满离桩防堵桩连通性评估与改道失败上限生效（零数据库迁移） | ✅ 完成（2026年12月07日，main `eb7634e`，离线 805 全绿 + 5 MySQL 集成测试 = 810） |
 | 11 | 穿梭车待机耗电、统一 5s 周期上报修复、闲时补电与可打断充电三级选车、库存批次与出库 FIFO（第 4 个 EF 迁移） | ✅ 完成（2026年12月08日，main `5ed8196`，全量 **869 用例全绿**〔后端 689 + 前端 180〕） |
 
-## 当前状态（2026年12月14日）
+## 当前状态（2026年12月15日）
 
-- 分支：`main`（清障/恢复串行化、缓冲位精确绑定、出库自动驶离输送线与冲突即刻空闲让道改造已合并，`497e61b`）
+- 分支：`main`（移库路径库位/缓冲位编码、关联父任务号及同源 `#数字` 展示修复已合并，`a03d305`）
+- **移库路径库位/缓冲位编码、关联父任务号及同源 `#数字` 展示修复已完成**（2026年12月15日，零数据库迁移，后端 **765 通过**〔新增 2 个仓储批量查询单测 + 3 个 WMS 库存/清障事件单测 + 1 个 WebApi 集成与布局重建回溯用例〕+ 前端 **185 通过**〔新增 3 个移库单/任务中心/库存回退 Vitest 用例并扩展实时告警断言〕= **950 全绿**；EF Core 无待生成迁移差异）：
+  - **仓储批量查询**：`ILayoutRepository` 新增跨布局版本 `ListBufferPositionsByIdsAsync`（永久覆盖历史布局缓冲位）；`ITransferTaskRepository` 新增 `ListByIdsAsync` 与 `ListByOrderNosAsync`，杜绝 N+1 查询。
+  - **后端向后兼容编码与任务号解析**：在 `MoveOrderLineResponse`（`SourceLocationCode`/`SourceBufferCode`/`TargetLocationCode`/`TargetBufferCode`）、`MoveOrderResponse`（`ParentTaskNo`）、`TransferTaskResponse`（`ParentTaskNo`）、`ContainerView`（`StagingBufferCode`/`OriginalLocationCode`/`StagedByTaskNo`）、`InventoryTransactionView`（`FromBufferCode`/`ToBufferCode`）与 `RelocationCreatedEvent`（`ParentTaskNo`）末尾追加可选 `= null` 字段；`MoveOrdersController` 与 `InventoryService` 对布局重发重建 `Locations` 后的历史移库/清障/恢复记录按唯一匹配单号安全回溯 `TransferTask` 编码；`TasksController` 复用当前结果集并批量补查筛选页外缺失父任务号；`RelocationService` 零额外查询透传 `parentTask.TaskNo`。
+  - **前端真实编码展示与交互增强**：同步扩展 `wms.ts`/`wcs.ts`/`realtime.ts` 类型；`MoveOrdersView.vue`、`TasksView.vue`、`TaskDetailDrawer.vue`、`InventoryView.vue` 与 `stores/devices.ts` 告警流优先展示真实编码与父任务号（保留缺失字段兜底），放宽父任务号列宽，支持移库单点击父任务跳转任务中心与任务中心按 `parentTaskNo` 搜索/定位。
 - **清障/恢复串行化、缓冲位精确绑定、出库自动驶离输送线与冲突即刻空闲让道改造已完成**（2026年12月14日，零数据库迁移，后端 **759 通过**〔新增 3 个 WMS 单测 + 10 个 `StandbyAndYieldEvaluator` 单测 + 1 个 `SpaceReservationManager` 单测 + 3 个编排器单测 + 16 个 `WcsEngine` 单测 + 3 个真实 TCP E2E 用例〕+ 前端 **182 通过**〔新增 2 个缓冲位 ID 精确绑定与标签单测〕= **941 全绿**）：
   - **缓冲位精确绑定**：`LayoutBufferDraft` 追加可选 `long? Id = null`，`LayoutService.PublishAsync` / `BuildPublishedView` 填充真实 `BufferPosition.Id`，前端 `toLayoutDraftDto` 剥离 `id`、`LiveMonitorView.vue` 按 `buffer.id === container.stagingBufferId` 精确 1:1 映射暂存徽标，彻底修复多缓冲位依次恢复时的徽标串扰并偿还阶段 7 技术债。
   - **清障/恢复串行派单**：`InboundService` / `OutboundService` / `RelocationService` 前置标记 `WaitingForClearance` 且事务内逐条保存保证子任务 `Id` 严格递增；`WcsEngine.DispatchQueuedTasksAsync` 强制同父任务同类型（`Clearance`/`Restore`）前序全部 `Completed` 后才出发下一车；`LoadBlockedCargoCellsAsync` 豁免未执行 `Queued` 恢复任务目标空库位防止外层预锁误拦里层恢复。
@@ -68,6 +72,7 @@
 - 设备模拟器状态持久化计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-10-simulator-state-persistence.md`（已完成）
 - 入库输送线载货穿梭车防撞门禁计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-11-inbound-conveyor-loaded-shuttle-guard.md`（已完成）
 - 清障恢复串行化、缓冲位精确绑定、出库驶离输送线与冲突即刻空闲让道计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-14-clearance-ordering-buffer-binding-leave-conveyor-yield.md`（已完成）
+- 移库路径编码、关联父任务号及同源 `#数字` 展示修复计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-15-move-order-location-buffer-and-parent-task-code-display.md`（已完成）
 
 ## 待办 / 已延后的技术债（演进备忘）
 
