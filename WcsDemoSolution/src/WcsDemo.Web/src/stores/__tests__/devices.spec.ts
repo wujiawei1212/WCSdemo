@@ -213,6 +213,7 @@ describe('useDeviceStore 实时设备与告警状态', () => {
     activeRealtime.handlers.get('RelocationCreated')?.forEach((fn) =>
       fn({
         parentTaskId: 11,
+        parentTaskNo: 'T-11',
         childTaskId: 12,
         childTaskNo: 'T-12',
         taskType: 'Clearance',
@@ -222,6 +223,22 @@ describe('useDeviceStore 实时设备与告警状态', () => {
       }),
     )
     expect(store.alerts[0].title).toBe('清障任务创建：T-12')
+    expect(store.alerts[0].detail).toBe('A-1-1 → B-1-1（父任务 T-11）')
+
+    activeRealtime.handlers.get('RelocationCreated')?.forEach((fn) =>
+      fn({
+        parentTaskId: 11,
+        parentTaskNo: null,
+        childTaskId: 13,
+        childTaskNo: 'T-13',
+        taskType: 'Restore',
+        sourceCode: 'B-1-1',
+        targetCode: 'A-1-1',
+        occurredAt: '2026-11-30T10:03:20Z',
+      }),
+    )
+    expect(store.alerts[0].title).toBe('恢复任务创建：T-13')
+    expect(store.alerts[0].detail).toBe('B-1-1 → A-1-1（父任务 #11）')
 
     // 第一次 stopRealtime 仍有 1 个订阅者，监听保持活跃
     store.stopRealtime()

@@ -245,7 +245,7 @@ export const useDeviceStore = defineStore('devices', () => {
           recordAlert({
             level: 'info',
             title: `${ev.taskType === 'Restore' ? '恢复任务创建' : '清障任务创建'}：${ev.childTaskNo}`,
-            detail: `${ev.sourceCode} → ${ev.targetCode}（父任务 #${ev.parentTaskId}）`,
+            detail: `${ev.sourceCode} → ${ev.targetCode}（父任务 ${ev.parentTaskNo || `#${ev.parentTaskId}`}）`,
             taskNo: ev.childTaskNo,
             occurredAt: ev.occurredAt,
           })

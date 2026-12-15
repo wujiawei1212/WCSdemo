@@ -240,8 +240,13 @@ async function handleSaveItem(): Promise<void> {
   }
 }
 
-function formatTxNode(locCode: string | null, bufferId: number | null): string {
+function formatTxNode(
+  locCode: string | null,
+  bufferId: number | null,
+  bufferCode?: string | null,
+): string {
   if (locCode) return locCode
+  if (bufferCode) return bufferCode
   if (bufferId != null) return `缓冲位 #${bufferId}`
   return '--'
 }
@@ -293,17 +298,17 @@ onMounted(() => void loadAll())
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="所在库位 / 暂存位" min-width="180">
+          <el-table-column label="所在库位 / 暂存位" min-width="220">
             <template #default="{ row }">
               <span v-if="row.locationCode">{{ row.locationCode }}</span>
               <el-tag v-else-if="row.stagingBufferId != null" size="small" type="warning">
-                缓冲位 #{{ row.stagingBufferId }}（原库位 #{{ row.originalLocationId }}）
+                {{ row.stagingBufferCode || `缓冲位 #${row.stagingBufferId}` }}（原库位 {{ row.originalLocationCode || (row.originalLocationId != null ? `#${row.originalLocationId}` : '--') }}）
               </el-tag>
               <span v-else>--</span>
             </template>
           </el-table-column>
-          <el-table-column label="清障关联任务" width="115">
-            <template #default="{ row }">{{ row.stagedByTaskId ? `#${row.stagedByTaskId}` : '--' }}</template>
+          <el-table-column label="清障关联任务" width="195" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.stagedByTaskNo || (row.stagedByTaskId ? `#${row.stagedByTaskId}` : '--') }}</template>
           </el-table-column>
           <el-table-column label="操作" width="110" fixed="right">
             <template #default="{ row }">
@@ -351,8 +356,8 @@ onMounted(() => void loadAll())
           <el-table-column prop="quantity" label="数量" width="75" />
           <el-table-column label="位置变更" min-width="185">
             <template #default="{ row }">
-              {{ formatTxNode(row.fromLocationCode, row.fromBufferId) }} →
-              {{ formatTxNode(row.toLocationCode, row.toBufferId) }}
+              {{ formatTxNode(row.fromLocationCode, row.fromBufferId, row.fromBufferCode) }} →
+              {{ formatTxNode(row.toLocationCode, row.toBufferId, row.toBufferCode) }}
             </template>
           </el-table-column>
           <el-table-column prop="orderNo" label="关联单号" width="150">
@@ -472,8 +477,8 @@ onMounted(() => void loadAll())
         </el-table-column>
         <el-table-column label="变更">
           <template #default="{ row }">
-            {{ formatTxNode(row.fromLocationCode, row.fromBufferId) }} →
-            {{ formatTxNode(row.toLocationCode, row.toBufferId) }}
+            {{ formatTxNode(row.fromLocationCode, row.fromBufferId, row.fromBufferCode) }} →
+            {{ formatTxNode(row.toLocationCode, row.toBufferId, row.toBufferCode) }}
           </template>
         </el-table-column>
         <el-table-column label="时间" width="160">

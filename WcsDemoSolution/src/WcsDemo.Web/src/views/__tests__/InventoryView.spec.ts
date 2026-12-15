@@ -96,8 +96,11 @@ describe('InventoryView 库存、流水、库位与物料管理页', () => {
         column: null,
         layer: null,
         stagingBufferId: 2,
+        stagingBufferCode: 'BUF-L1-R3-C3',
         originalLocationId: 10,
+        originalLocationCode: 'R1-C02-L1',
         stagedByTaskId: 88,
+        stagedByTaskNo: 'TSK-OUT-088',
         batchNo: '20261208',
         inboundAt: '2026-12-08T08:30:00Z',
       },
@@ -117,7 +120,9 @@ describe('InventoryView 库存、流水、库位与物料管理页', () => {
         toLocationId: null,
         toLocationCode: null,
         fromBufferId: null,
+        fromBufferCode: null,
         toBufferId: 2,
+        toBufferCode: 'BUF-L1-R3-C3',
         orderNo: 'MOV-88',
         occurredAt: '2026-11-30T10:00:00Z',
       },
@@ -146,9 +151,15 @@ describe('InventoryView 库存、流水、库位与物料管理页', () => {
     const wrapper = mountView()
     await flushPromises()
 
+    // 容器与流水均返回真实编码时优先展示编码
     expect(wrapper.text()).toContain('CNT-STAGED-1')
     expect(wrapper.text()).toContain('清障暂存')
-    expect(wrapper.text()).toContain('缓冲位 #2')
+    expect(wrapper.text()).toContain('BUF-L1-R3-C3')
+    expect(wrapper.text()).toContain('原库位 R1-C02-L1')
+    expect(wrapper.text()).toContain('TSK-OUT-088')
+    expect(wrapper.text()).not.toContain('缓冲位 #2')
+    expect(wrapper.text()).not.toContain('原库位 #10')
+    expect(wrapper.text()).not.toContain('#88')
     expect(wrapper.text()).toContain('批次')
     expect(wrapper.text()).toContain('入库时间')
     expect(wrapper.text()).toContain('20261208')
@@ -419,5 +430,58 @@ describe('InventoryView 库存、流水、库位与物料管理页', () => {
       status: null,
       batchNo: '20261208',
     })
+  })
+
+  it('缺少真实编码字段时安全回退展示占位 ID 而不崩溃', async () => {
+    vi.mocked(inventoryApi.listContainersApi).mockResolvedValue([
+      {
+        id: 9,
+        barcode: 'CNT-FALLBACK-1',
+        itemId: 1,
+        sku: 'SKU-01',
+        itemName: '核心部件',
+        quantity: 2,
+        status: 'Staged',
+        locationId: null,
+        locationCode: null,
+        row: null,
+        column: null,
+        layer: null,
+        stagingBufferId: 3,
+        originalLocationId: 15,
+        stagedByTaskId: 99,
+        batchNo: '20261209',
+        inboundAt: '2026-12-09T08:30:00Z',
+      },
+    ])
+    vi.mocked(inventoryApi.listInventoryTransactionsApi).mockResolvedValue([
+      {
+        id: 9,
+        type: 'Restore',
+        itemId: 1,
+        sku: 'SKU-01',
+        itemName: '核心部件',
+        quantity: 2,
+        containerId: 9,
+        containerBarcode: 'CNT-FALLBACK-1',
+        fromLocationId: null,
+        fromLocationCode: null,
+        toLocationId: 15,
+        toLocationCode: null,
+        fromBufferId: 3,
+        toBufferId: 4,
+        orderNo: 'MOV-99',
+        occurredAt: '2026-12-09T09:00:00Z',
+      },
+    ])
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('CNT-FALLBACK-1')
+    expect(wrapper.text()).toContain('缓冲位 #3（原库位 #15）')
+    expect(wrapper.text()).toContain('#99')
+    expect(wrapper.text()).toContain('缓冲位 #3')
+    expect(wrapper.text()).toContain('缓冲位 #4')
   })
 })
