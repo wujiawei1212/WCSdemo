@@ -1,4 +1,9 @@
 <script setup lang="ts">
+/**
+ * 仿真与调度参数配置弹窗组件。
+ * 数据流：弹窗打开时拉取服务端持久化参数回填表单；保存后后台模拟器将在 5 秒内热重载生效，无需重启。
+ * 权限边界：非 Admin 角色仅可打开弹窗只读查看，表单控件禁用且隐藏保存按钮。
+ */
 import { reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getSimulationSettingApi, updateSimulationSettingApi } from '@/api/settings'
@@ -6,11 +11,13 @@ import { useAuth } from '@/composables/useAuth'
 import type { UpdateSimulationSettingRequest } from '@/types/wcs'
 
 const props = defineProps<{
+  /** 弹窗显隐双向绑定值 */
   modelValue: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
+  /** 参数保存成功后通知父视图刷新 */
   (e: 'saved'): void
 }>()
 
@@ -36,6 +43,7 @@ const form = reactive<UpdateSimulationSettingRequest>({
   autoConfirmOutboundPickup: true,
 })
 
+/** 拉取当前仿真参数并填充表单 */
 async function loadSetting(): Promise<void> {
   loading.value = true
   try {
@@ -47,6 +55,7 @@ async function loadSetting(): Promise<void> {
       liftSecondsPerLayer: data.liftSecondsPerLayer,
       batteryDrainPerCell: data.batteryDrainPerCell,
       forkBatteryDrain: data.forkBatteryDrain,
+      // 对历史版本或空值字段提供与后端一致的默认兜底，避免表单绑定出现 undefined
       standbyBatteryDrainPerMinute: data.standbyBatteryDrainPerMinute ?? 1,
       chargeRatePerSecond: data.chargeRatePerSecond,
       targetChargeLevel: data.targetChargeLevel,
@@ -72,10 +81,12 @@ watch(
   { immediate: true },
 )
 
+/** 提交保存仿真与调度参数（仅 Admin 可执行） */
 async function handleSave(): Promise<void> {
   if (!isAdmin.value) return
   saving.value = true
   try {
+    // 展开浅拷贝发送请求体，避免直接序列化 Vue reactive 代理对象
     await updateSimulationSettingApi({ ...form })
     ElMessage.success('仿真与调度参数已保存（模拟器将在 5 秒内自动热重载）')
     emit('saved')

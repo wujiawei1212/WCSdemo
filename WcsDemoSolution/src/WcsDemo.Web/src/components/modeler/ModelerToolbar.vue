@@ -1,10 +1,19 @@
 <script setup lang="ts">
+/**
+ * 仓库建模器顶部工具栏组件。
+ * 职责：承载画布编辑工具切换、撤销/重做、尺寸调整、模板重置、JSON 导入/导出、版本历史、发布入口，
+ * 以及楼层切换、跨层复制、联通双向同步和实时校验状态摘要展示。
+ * 权限边界：非 Admin 角色仅可使用 select/pan 工具、切换楼层、导出 JSON 与打开版本历史；
+ * 其余编辑、导入 JSON（仅 Admin）、重置与发布操作均禁用。
+ */
 import { computed, watch } from 'vue'
 import { useLayoutStore, type EditorTool } from '@/stores/layout'
 import type { GridCellKind } from '@/types/layout'
 
 const props = defineProps<{
+  /** 当前登录用户是否具备 Admin 角色 */
   isAdmin: boolean
+  /** 可选外部受控楼层；未传时回退读取 store.activeLayer */
   activeLayer?: number
 }>()
 
@@ -20,6 +29,7 @@ const store = useLayoutStore()
 
 const currentLayer = computed(() => props.activeLayer ?? store.activeLayer)
 
+// 离开第 1 层时同步复位输送线画笔，防止在高层仍以 paint-conveyor 状态误触发绘制
 watch(
   currentLayer,
   (layer) => {
@@ -44,6 +54,7 @@ const tools: Array<{ key: EditorTool; label: string; hint?: string }> = [
   { key: 'connect', label: '联通线' },
 ]
 
+/** 判断工具按钮禁用状态：非 Admin 仅放行查看工具，且输送线画笔限定仅第 1 层可用 */
 function isToolDisabled(toolKey: EditorTool): boolean {
   if (!props.isAdmin && toolKey !== 'select' && toolKey !== 'pan') {
     return true
@@ -76,6 +87,7 @@ const layerList = computed(() =>
   Array.from({ length: store.draft.layers }, (_, i) => i + 1),
 )
 
+// 必须同时满足 Admin 权限、零拓扑校验错误且非发布中状态才允许发布布局
 const publishDisabled = computed(
   () => !props.isAdmin || store.validationIssues.length > 0 || store.publishing,
 )

@@ -1,11 +1,18 @@
 <script setup lang="ts">
+/**
+ * 建模器底部实时拓扑与设备校验面板组件。
+ * 数据流：接收来自 layoutValidator 的校验错误列表并展示通过/错误计数；
+ * 用户点击任意错误项时触发 'focus-issue' 事件，由父级建模器视图切换楼层并定位选中对应网格或设备。
+ */
 import type { LayoutValidationIssue } from '@/utils/layoutValidator'
 
 defineProps<{
+  /** 当前布局草稿的实时校验问题列表（空数组表示全部通过） */
   issues: LayoutValidationIssue[]
 }>()
 
 const emit = defineEmits<{
+  /** 点击错误项时请求父视图跳转并高亮定位问题坐标或设备 */
   (e: 'focus-issue', issue: LayoutValidationIssue): void
 }>()
 </script>

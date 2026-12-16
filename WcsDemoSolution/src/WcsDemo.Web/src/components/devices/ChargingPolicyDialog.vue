@@ -1,4 +1,10 @@
 <script setup lang="ts">
+/**
+ * 穿梭车充电策略配置弹窗组件。
+ * 数据流：弹窗打开时拉取全局及单车策略列表，按 initialDeviceId（缺省为全局 '__GLOBAL__'）初始化作用域与表单；
+ * 切换作用范围时同步回填对应策略，保存后触发 'saved' 事件并关闭弹窗。
+ * 权限边界：所有已登录角色均可打开弹窗查看并切换作用范围下拉框，仅 Admin 角色可修改策略并提交保存。
+ */
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
@@ -10,13 +16,17 @@ import { useAuth } from '@/composables/useAuth'
 import type { ChargingPolicyDto, ChargingPriority } from '@/types/wcs'
 
 const props = defineProps<{
+  /** 弹窗显隐双向绑定值 */
   modelValue: boolean
+  /** 初始聚焦的穿梭车设备编号；为空时默认定位到全局策略 */
   initialDeviceId?: string | null
+  /** 可选的单车覆写设备编号列表 */
   shuttleIds: string[]
 }>()
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
+  /** 策略保存成功后通知父组件刷新设备/配置视图 */
   (e: 'saved'): void
 }>()
 
@@ -24,6 +34,7 @@ const { isAdmin } = useAuth()
 const loading = ref(false)
 const saving = ref(false)
 const policies = ref<ChargingPolicyDto[]>([])
+// '__GLOBAL__' 为全局策略哨兵值；其余值对应具体穿梭车的 deviceId
 const targetScope = ref<string>('__GLOBAL__')
 
 const form = reactive({
@@ -42,6 +53,10 @@ const scopeOptions = computed(() => [
   ...props.shuttleIds.map((id) => ({ label: `单车覆写：${id}`, value: id })),
 ])
 
+/**
+ * 将指定作用域的策略数据回填到表单。
+ * 若单车尚未配置独立覆写，则回退展示全局默认策略作为编辑基线。
+ */
 function applyPolicyForScope(scope: string): void {
   const matched =
     scope === '__GLOBAL__'
@@ -58,6 +73,7 @@ function applyPolicyForScope(scope: string): void {
   form.chargeTaskPriority = matched.chargeTaskPriority
 }
 
+/** 从服务端拉取全部充电策略并初始化当前选中作用域 */
 async function loadPolicies(): Promise<void> {
   loading.value = true
   try {
@@ -83,8 +99,10 @@ watch(targetScope, (scope) => {
   applyPolicyForScope(scope)
 })
 
+/** 校验阈值单调区间与空闲延时合法性，并提交全局或单车覆写策略 */
 async function handleSave(): Promise<void> {
   if (!isAdmin.value) return
+  // 电量阈值必须保持严格分层单调关系，避免调度状态机在低电保护、可打断抢占与闲时补电之间发生触发交叉
   const thresholds = [
     form.criticalBatteryThreshold,
     form.lowBatteryThreshold,
@@ -106,6 +124,7 @@ async function handleSave(): Promise<void> {
     )
     return
   }
+  // 0 表示穿梭车空闲后立即触发补电，正整数表示需持续空闲指定分钟数后再触发
   if (
     typeof form.idleChargeDelayMinutes !== 'number' ||
     !Number.isInteger(form.idleChargeDelayMinutes) ||

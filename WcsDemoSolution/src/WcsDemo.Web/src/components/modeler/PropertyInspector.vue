@@ -1,10 +1,20 @@
 <script setup lang="ts">
+/**
+ * 建模器右侧属性检查器组件。
+ * 职责与数据流：按画布当前选中状态切换三种检视面板：
+ * 1. 选中网格单元：修改网格类型（Conveyor 仅第 1 层可选）、四向联通掩码及充电桩/缓冲位元数据；
+ * 2. 选中设备：修改设备编号、TCP 端口、排/列/楼层（Conveyor 固定第 1 层，Lift 贯穿全层）、穿梭车初始电量或删除设备；
+ * 3. 无选中对象：编辑仓库名称并展示尺寸与统计概览。
+ * 交互不变量：文本与滑块字段先绑定本地 *Draft 变量，在 @change 提交时再写入 store，避免逐字输入向撤销栈灌入碎片记录。
+ * 权限边界：readOnly 为 true 时所有表单输入与删除操作均禁用。
+ */
 import { computed, ref, watch } from 'vue'
 import { useLayoutStore } from '@/stores/layout'
 import type { GridCellKind, LayoutDeviceModel } from '@/types/layout'
 import { DIRECTION_LIST, formatLocationCode } from '@/utils/connectivityCodec'
 
 defineProps<{
+  /** 是否为只读模式（非 Admin 角色时为 true） */
   readOnly: boolean
 }>()
 
@@ -49,12 +59,14 @@ const locationCount = computed(
   () => store.draft.cells.filter((c) => c.kind === 'Location').length,
 )
 
+// 本地草稿缓存：隔离输入过程中的未确认文本，待 @change 提交后再入撤销栈
 const stationCodeDraft = ref('')
 const bufferCodeDraft = ref('')
 const deviceIdDraft = ref('')
 const warehouseNameDraft = ref('')
 const batteryDraft = ref(100)
 
+// 当选中坐标/设备切换或外部执行撤销/重做/版本载入时，重新对齐本地草稿状态
 watch(
   () =>
     [
@@ -119,6 +131,7 @@ function commitBufferCapacity(val: number | undefined): void {
   store.updateBufferMeta(buf.layer, buf.row, buf.column, { capacity: val })
 }
 
+/** 统一校验并提交设备的数值型属性更新，拦截清空输入框产生的 undefined/NaN */
 function commitDevicePatch(
   patchFor: (val: number) => Partial<Pick<LayoutDeviceModel, 'port' | 'row' | 'column' | 'layer'>>,
   val: number | undefined,
@@ -144,6 +157,7 @@ function commitDeviceLayer(val: number | undefined): void {
   commitDevicePatch((layer) => ({ layer }), val)
 }
 
+/** 提交充电桩编号；若裁剪后为空串则回滚为 store 原值，防止生成无编号桩位 */
 function commitStationCode(val: string | number): void {
   const station = selectedStation.value
   if (!station) return
@@ -158,6 +172,7 @@ function commitStationCode(val: string | number): void {
   }
 }
 
+/** 提交缓冲位编号；若裁剪后为空串则回滚为 store 原值 */
 function commitBufferCode(val: string | number): void {
   const buf = selectedBuffer.value
   if (!buf) return
@@ -172,6 +187,7 @@ function commitBufferCode(val: string | number): void {
   }
 }
 
+/** 提交设备编号重命名；空串时回滚，变更时由 store 同步维护选中标识 */
 function commitDeviceId(val: string | number): void {
   const dev = store.selectedDeviceModel
   if (!dev) return
@@ -208,6 +224,7 @@ function hasDirection(flag: number): boolean {
   return Boolean(c && (c.connectivity & flag) !== 0)
 }
 
+/** 翻转当前选中格指定方向的联通位掩码（若开启双向同步，store 会联动邻格反向位） */
 function toggleDir(flag: number): void {
   const c = store.selectedCellModel
   if (!c) return

@@ -1,4 +1,9 @@
 <script setup lang="ts">
+/**
+ * 应用主布局壳层组件（左侧可折叠导航栏 + 顶部状态栏 + 路由内容区）。
+ * 数据流与权限边界：基于 useAuth() 暴露的当前用户角色过滤 APP_NAV_GROUPS 菜单分组，
+ * 自动隐藏当前角色无权访问的路由入口及空分组，并在顶栏展示当前路由标题、角色徽标与退出登录按钮。
+ */
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Expand, Fold, SwitchButton } from '@element-plus/icons-vue'
@@ -10,6 +15,7 @@ const router = useRouter()
 const { displayName, primaryRole, hasAnyRole, logoutAndRedirect } = useAuth()
 const collapsed = ref(false)
 
+/** 按当前角色过滤可见导航菜单，并剔除过滤后无子项的分组 */
 const visibleGroups = computed(() =>
   APP_NAV_GROUPS.map((group) => ({
     ...group,
@@ -25,6 +31,7 @@ const roleTagType = computed(() => {
   return 'info'
 })
 
+/** 切换导航路由（忽略当前已激活路径，避免重复推入相同历史记录） */
 function handleSelect(path: string): void {
   if (path !== route.path) {
     void router.push(path)

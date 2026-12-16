@@ -1,18 +1,31 @@
 <script setup lang="ts">
+/**
+ * 布局版本历史与回滚抽屉组件。
+ * 数据流：展示服务端已发布的布局版本列表并高亮当前生效版本（currentVersion）。
+ * 权限边界：所有角色均可点击「载入画布预览」将指定版本载入本地草稿比对；
+ * 仅 Admin 角色对非当前生效版本可见并触发「回滚至此版本」（服务端仅允许在空仓状态下回滚）。
+ */
 import type { LayoutVersionSummary } from '@/types/layout'
 import { formatBeijingDateTimeChinese } from '@/utils/formatters'
 
 defineProps<{
+  /** 抽屉显隐双向绑定值 */
   modelValue: boolean
+  /** 已发布版本摘要列表 */
   versions: LayoutVersionSummary[]
+  /** 当前线上生效版本号 */
   currentVersion: number | null
+  /** 是否具备 Admin 权限（控制回滚按钮可见性） */
   isAdmin: boolean
+  /** 载入或回滚请求进行中状态 */
   loading: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'update:modelValue', visible: boolean): void
+  /** 请求将指定历史版本载入建模器画布预览 */
   (e: 'load-version', versionNumber: number): void
+  /** 请求将线上生效布局回滚至指定版本 */
   (e: 'rollback-version', versionNumber: number): void
 }>()
 

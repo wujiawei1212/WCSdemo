@@ -1,4 +1,14 @@
 <script setup lang="ts">
+/**
+ * 仓库二维画布核心组件（基于 WarehouseKonvaRenderer 封装）。
+ * 双模式复用：
+ * - 建模编辑模式（mode === 'editor'）：支持画笔连续涂抹、框选填充、橡皮擦、公共边/相邻格拖拽联通、
+ *   设备元件拖入（'application/wcs-device-kind'）与设备同层拖拽移位；
+ * - 只读监控模式（mode === 'monitor'）：禁用全部编辑手势，叠加库位占用/锁定/预留状态、设备实时运行态及预约路径。
+ * 视口交互：
+ * - 支持中键、Alt+左键、Space+左键或抓手工具直接平移，以及监控模式/选择工具下的左键平移（基于位移阈值区分点选与拖拽）；
+ * - 支持鼠标滚轮围绕当前指针锚点缩放（zoomViewportAroundPoint），并通过 ResizeObserver 响应容器尺寸变化。
+ */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { DeviceKind, GridCellKind, LayoutCellModel, LayoutDeviceModel } from '@/types/layout'
 import type { EditorTool, SelectedCellCoord } from '@/stores/layout'
@@ -23,20 +33,28 @@ import {
 
 const props = withDefaults(
   defineProps<{
+    /** 画布运行模式：'editor'（建模编辑）或 'monitor'（只读监控） */
     mode: CanvasMode
     rows: number
     columns: number
+    /** 当前展示楼层（1-based） */
     layer: number
     cells: LayoutCellModel[]
     devices: LayoutDeviceModel[]
+    /** 建模模式下的当前激活工具 */
     tool?: EditorTool
     selectedCell?: SelectedCellCoord | null
     selectedDeviceId?: string | null
+    /** 实时拓扑校验不通过的网格键集合（格式为 layer:row:column） */
     invalidCellKeys?: Set<string>
     readOnly?: boolean
+    /** 监控模式叠加层：库位占用/锁定/预留状态 */
     locationOverlays?: CanvasLocationOverlay[]
+    /** 监控模式叠加层：实时设备状态与坐标 */
     liveDevices?: CanvasLiveDevice[]
+    /** 监控模式叠加层：路径预约边/格 */
     reservations?: CanvasReservationOverlay[]
+    /** 是否绘制预约路径叠加层 */
     showReservations?: boolean
   }>(),
   {
@@ -63,6 +81,7 @@ const emit = defineEmits<{
   (e: 'drop-new-device', payload: { kind: DeviceKind; row: number; column: number }): void
 }>()
 
+/** 待决左键平移上下文：按下时先记录起点，位移超过 PAN_DRAG_THRESHOLD_PX 后才晋升为正式平移，否则松手按点选处理 */
 interface PendingPanState {
   startX: number
   startY: number
@@ -84,10 +103,13 @@ let resizeObserver: ResizeObserver | null = null
 let isPointerDown = false
 let directPanStart: { x: number; y: number; offsetX: number; offsetY: number } | null = null
 let pendingPan: PendingPanState | null = null
+// 避免同一 MouseEvent 在舞台监听器与 window 监听器之间被重复消费
 let lastHandledPanMoveEvent: MouseEvent | null = null
+// 平移拖拽结束后的同一事件周期内屏蔽 Konva 设备 click 回调，防止平移松手误选中设备
 let suppressNextDeviceClick = false
 let suppressClickTimer: number | null = null
 let windowPanListening = false
+// 连续涂抹去重键（`${row}:${column}`），避免指针在同一格内微移时重复提交画笔撤销记录
 let lastPaintedKey = ''
 let connectAnchor: { row: number; column: number } | null = null
 
@@ -104,6 +126,7 @@ const legendItems = Object.entries(CELL_KIND_META).map(([key, meta]) => ({
   ...meta,
 }))
 
+/** 判断键盘事件目标是否处于可编辑控件内，避免在输入框中按空格时误触发画布抓手 */
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   const tagName = target.tagName
@@ -137,6 +160,7 @@ function syncViewport(): void {
   renderer?.setViewport(viewport.value)
 }
 
+/** 将最新画布状态全量提交至 Konva 渲染器 */
 function redraw(): void {
   if (!renderer) return
   renderer.setViewport(viewport.value)
@@ -160,6 +184,7 @@ function redraw(): void {
   })
 }
 
+/** 计算并应用居中适配当前容器尺寸的视口参数 */
 function fitToContainer(): void {
   const el = containerRef.value
   if (!el) return
@@ -168,6 +193,7 @@ function fitToContainer(): void {
   syncViewport()
 }
 
+/** 围绕指定锚点（默认容器中心）按增量缩放视口，保持锚点对应的世界坐标在屏幕位置不变 */
 function zoomBy(delta: number, anchor?: { x: number; y: number }): void {
   const el = containerRef.value
   const rect = el?.getBoundingClientRect()
@@ -184,6 +210,7 @@ function zoomBy(delta: number, anchor?: { x: number; y: number }): void {
   syncViewport()
 }
 
+/** 滚轮事件拦截：围绕鼠标指针在画布内的相对坐标做锚点缩放 */
 function handleWheel(evt: WheelEvent): void {
   evt.preventDefault()
   const el = containerRef.value
@@ -211,6 +238,7 @@ function clearSuppressClickTimer(): void {
   }
 }
 
+// 延后到下一宏任务清除抑制标记，保证同一次松手触发的 Konva click 回调能读取到抑制态
 function scheduleClearSuppressClick(): void {
   clearSuppressClickTimer()
   suppressClickTimer = window.setTimeout(() => {
@@ -250,6 +278,7 @@ function cancelPanState(): void {
   detachWindowPanListeners()
 }
 
+/** 立即进入平移状态（用于中键、Alt+拖拽、Space+左键或抓手工具） */
 function startDirectPan(evt: MouseEvent): void {
   evt.preventDefault()
   clearSuppressClickTimer()
@@ -265,6 +294,7 @@ function startDirectPan(evt: MouseEvent): void {
   attachWindowPanListeners()
 }
 
+/** 处理平移拖拽移动：区分直接平移与待决平移（超越阈值后晋升为平移并抑制设备点击） */
 function handlePanMove(evt: MouseEvent): void {
   if (evt === lastHandledPanMoveEvent) return
   lastHandledPanMoveEvent = evt
@@ -303,6 +333,7 @@ function handlePanMove(evt: MouseEvent): void {
   }
 }
 
+/** 结束平移手势：若待决平移未越过位移阈值且起手不在设备上，则按点选网格语义派发 select-cell */
 function handlePanEnd(): void {
   if (directPanStart) {
     directPanStart = null
@@ -349,6 +380,7 @@ function handleWindowKeyUp(evt: KeyboardEvent): void {
   isSpacePressed.value = false
 }
 
+// 窗口失焦（如 Alt+Tab 切出）时重置空格与平移态，防止切回后按键或拖拽状态卡死
 function handleWindowBlur(): void {
   isSpacePressed.value = false
   if (directPanStart || pendingPan || isPanning.value) {
@@ -356,6 +388,13 @@ function handleWindowBlur(): void {
   }
 }
 
+/**
+ * 在捕获阶段统一分流画布指针按下事件：
+ * 1. 直接平移触发器（中键 / Alt+左键 / Space+左键 / 抓手工具）优先接管并阻断冒泡；
+ * 2. 建模器 select 工具命中设备时直接交由 Konva 接管设备选中与拖拽；
+ * 3. 监控/只读模式或 select 工具其余区域进入待决平移（轻点选格、拖拽平移）；
+ * 4. 其余建模绘制工具（联通、框选填充、画笔、橡皮擦）进入编辑绘制态。
+ */
 function handlePointerDown(evt: MouseEvent): void {
   clearSuppressClickTimer()
   suppressNextDeviceClick = false
@@ -410,6 +449,7 @@ function handlePointerDown(evt: MouseEvent): void {
   lastPaintedKey = ''
 
   if (props.tool === 'connect') {
+    // 若直接点在相邻格公共边上则立即翻转该边联通；否则记下起始格等待拖拽跨越相邻格
     const edge = pixelToEdge(pt.x, pt.y, props.rows, props.columns)
     if (edge) {
       emit('toggle-edge', edge)
@@ -431,6 +471,7 @@ function handlePointerDown(evt: MouseEvent): void {
   }
 }
 
+/** 按当前激活画笔或橡皮擦工具向目标网格派发变更（同格拖拽去重） */
 function applyBrushAt(row: number, column: number): void {
   const key = `${row}:${column}`
   if (lastPaintedKey === key) return
@@ -446,6 +487,7 @@ function applyBrushAt(row: number, column: number): void {
   }
 }
 
+/** 处理画布指针移动：优先推进平移，其次更新框选预览、相邻格拖拽联通或连续涂抹 */
 function handlePointerMove(evt: MouseEvent): void {
   if (directPanStart || pendingPan) {
     handlePanMove(evt)
@@ -465,6 +507,7 @@ function handlePointerMove(evt: MouseEvent): void {
   }
 
   if (props.tool === 'connect' && connectAnchor) {
+    // 仅当指针跨越到曼哈顿距离为 1 的正交邻格时切换公共边，并推进锚点以支持连续划线
     const dRow = cell.row - connectAnchor.row
     const dCol = cell.column - connectAnchor.column
     if (Math.abs(dRow) + Math.abs(dCol) === 1) {
@@ -510,6 +553,7 @@ function handleStageMouseLeave(): void {
 
 const VALID_DEVICE_KINDS = new Set<DeviceKind>(['Shuttle', 'Conveyor', 'Lift'])
 
+/** 处理从元件箱拖入画布的设备放置事件，仅接受已白名单校验的设备类型 */
 function handleDrop(evt: DragEvent): void {
   if (props.mode !== 'editor' || props.readOnly) return
   const kind = evt.dataTransfer?.getData('application/wcs-device-kind')
@@ -521,6 +565,7 @@ function handleDrop(evt: DragEvent): void {
   emit('drop-new-device', { kind: kind as DeviceKind, row: cell.row, column: cell.column })
 }
 
+/** 探测当前环境是否支持 Canvas 2D（避免 jsdom 单测环境中实例化 Konva 报错） */
 function supportsCanvas2d(): boolean {
   try {
     const testCanvas = document.createElement('canvas')
@@ -549,6 +594,7 @@ onMounted(() => {
     redraw()
   }
 
+  // 容器尺寸变化时同步更新 Konva Stage 宽高并重绘，适应侧栏折叠与弹性布局变更
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => {
       const r = el.getBoundingClientRect()
@@ -559,6 +605,7 @@ onMounted(() => {
   }
 })
 
+// 仓库行列尺寸变更后重新计算居中适配视口，避免网格缩放越界或偏离视区
 watch(
   () => [props.rows, props.columns],
   () => {
@@ -588,6 +635,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  // 卸载时回收全局键盘/失焦监听、平移定时器和 Konva Stage 实例，防止事件与显存泄漏
   window.removeEventListener('keydown', handleWindowKeyDown)
   window.removeEventListener('keyup', handleWindowKeyUp)
   window.removeEventListener('blur', handleWindowBlur)

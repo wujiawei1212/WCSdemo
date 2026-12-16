@@ -1,10 +1,17 @@
 <script setup lang="ts">
+/**
+ * 建模器左侧设备元件箱组件。
+ * 数据流：从 useLayoutStore() 读取草稿设备列表及当前选中网格/楼层，提供设备卡片拖拽至画布与一键快速添加，
+ * 点击已放置设备列表项可直接定位并选中对应设备。
+ * 权限边界：当 readOnly 为 true（非 Admin 只读浏览）时禁用元件拖拽与「+ 添加」操作，仅保留已放置设备查看与点选定位。
+ */
 import { ElMessage } from 'element-plus'
 import { useLayoutStore } from '@/stores/layout'
 import type { DeviceKind } from '@/types/layout'
 import { findAvailableConveyorBoundaryCoord } from '@/utils/layoutTemplates'
 
 defineProps<{
+  /** 是否为只读模式（非 Admin 角色时为 true） */
   readOnly: boolean
 }>()
 
@@ -16,10 +23,16 @@ const paletteItems: Array<{ kind: DeviceKind; name: string; desc: string; color:
   { kind: 'Conveyor', name: '输送线', desc: '端口 5201+ · 仅第 1 层边界 · 出入库出入口', color: '#0f766e' },
 ]
 
+/** 写入自定义拖拽数据类型，供 WarehouseCanvas.handleDrop 解析并创建对应设备 */
 function onDragStart(evt: DragEvent, kind: DeviceKind): void {
   evt.dataTransfer?.setData('application/wcs-device-kind', kind)
 }
 
+/**
+ * 快速添加设备至当前选中格（未选中时默认 R1-C1）。
+ * 对输送线强制约束在第 1 层边界可用格：若当前在其他楼层或选中格不在第 1 层可用边界上，
+ * 自动切回第 1 层并查找最近可用边界格落位，随后通过轻提示告知用户实际落点。
+ */
 function quickAdd(kind: DeviceKind): void {
   if (kind === 'Conveyor') {
     const wasOtherLayer = store.activeLayer !== 1

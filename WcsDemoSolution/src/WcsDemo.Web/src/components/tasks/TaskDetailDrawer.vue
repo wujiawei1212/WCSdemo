@@ -1,4 +1,10 @@
 <script setup lang="ts">
+/**
+ * 搬运任务详情抽屉组件。
+ * 数据流与交互：抽屉打开或 task.id 切换时并发拉取当前任务的设备分段步骤，
+ * 以及当前任务与直接子任务（清障/恢复链）的事件记录，按时间升序聚合为完整调度时间线；
+ * 支持展示真实父任务号并通过 select-task 事件在父/子任务之间跳转检视。
+ */
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { listTaskEventsApi, listTaskStepsApi } from '@/api/tasks'
@@ -24,13 +30,17 @@ interface TimelineEntry {
 }
 
 const props = defineProps<{
+  /** 抽屉显隐双向绑定值 */
   modelValue: boolean
+  /** 当前查看的目标任务；为空时抽屉内容为空 */
   task: TransferTaskDto | null
+  /** 已加载的任务列表，用于解析父/子任务关联与跳转目标 */
   allTasks: TransferTaskDto[]
 }>()
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
+  /** 点击父任务或清障/恢复子任务按钮时请求父视图切换当前查看任务 */
   (e: 'select-task', task: TransferTaskDto): void
 }>()
 
@@ -38,6 +48,7 @@ const loading = ref(false)
 const steps = ref<TaskStepDto[]>([])
 const timeline = ref<TimelineEntry[]>([])
 
+// 递增请求序号，用于在快速切换任务或关闭抽屉时丢弃已过期的异步响应，防止旧数据回写
 let activeRequestId = 0
 
 const parentTask = computed(() => {
@@ -50,6 +61,10 @@ const childTasks = computed(() => {
   return props.allTasks.filter((t) => t.parentTaskId === props.task!.id)
 })
 
+/**
+ * 优先使用后端直出的真实父任务号 parentTaskNo（避免分页或过滤导致 allTasks 未包含父任务时丢失编号），
+ * 其次从 allTasks 查找，最后才退化为内部 ID 占位。
+ */
 const parentTaskNoDisplay = computed(() => {
   if (!props.task) return null
   return props.task.parentTaskNo ?? parentTask.value?.taskNo ?? (props.task.parentTaskId ? `#${props.task.parentTaskId}` : null)
@@ -59,12 +74,14 @@ function stepStatusMeta(status: TaskStepStatus) {
   return TASK_STEP_STATUS_META[status] ?? { label: status, type: 'info' as TagType }
 }
 
+/** 并发拉取当前任务步骤及主/子任务事件流，并按发生时间升序合并时间线 */
 async function loadDetails(): Promise<void> {
   if (!props.task) return
   const requestId = ++activeRequestId
   loading.value = true
   try {
     const current = props.task
+    // 将当前任务与所有直接子任务的事件合并到同一时间线，还原完整的清障/恢复因果顺序
     const relatedTasks = [current, ...childTasks.value]
     const [stepList, ...eventLists] = await Promise.all([
       listTaskStepsApi(current.id),
@@ -132,6 +149,7 @@ watch(
       void loadDetails()
       return
     }
+    // 抽屉关闭或无选中任务时主动使在途请求失效，避免关闭后异步返回重新触发 loading 或覆盖列表
     activeRequestId++
     loading.value = false
     if (!props.task) {
