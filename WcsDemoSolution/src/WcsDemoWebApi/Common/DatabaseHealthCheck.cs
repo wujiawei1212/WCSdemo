@@ -6,6 +6,7 @@ namespace WcsDemoWebApi.Common;
 /// <summary>轻量数据库连通性健康检查。</summary>
 public sealed class DatabaseHealthCheck(WcsDbContext dbContext) : IHealthCheck
 {
+    /// <summary>通过 EF Core <c>CanConnectAsync</c> 探测数据库连接是否可用。</summary>
     public async Task<HealthCheckResult> CheckHealthAsync(
         HealthCheckContext context,
         CancellationToken cancellationToken = default)

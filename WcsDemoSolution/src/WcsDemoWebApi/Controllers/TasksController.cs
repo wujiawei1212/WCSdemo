@@ -20,6 +20,7 @@ public sealed class TasksController(
     IWcsControlService wcsControl) : ControllerBase
 {
     /// <summary>搬运任务响应视图。</summary>
+    /// <remarks><c>ParentTaskNo</c> 为向后兼容的可选展示字段，用于将避让/清障/恢复子任务关联回主搬运任务号。</remarks>
     public sealed record TransferTaskResponse(
         long Id,
         string TaskNo,
@@ -67,7 +68,7 @@ public sealed class TasksController(
         string Detail,
         DateTime OccurredAt);
 
-    /// <summary>按状态与任务类型查询搬运任务列表。</summary>
+    /// <summary>按状态与任务类型查询搬运任务列表（单次限制 1–500 条）。</summary>
     [HttpGet]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<TransferTaskResponse>>>> List(
         [FromQuery] TransferTaskStatus? status = null,
@@ -154,6 +155,7 @@ public sealed class TasksController(
         if (tasks.Count == 0)
             return [];
 
+        // 优先复用当前结果集内已查出的 TaskNo 映射，仅对跨页或超出截断上限的父任务主键执行一次批量回查，避免 N+1 查询。
         var taskNoById = tasks.ToDictionary(t => t.Id, t => t.TaskNo);
         var missingParentIds = tasks
             .Where(t => t.ParentTaskId.HasValue && !taskNoById.ContainsKey(t.ParentTaskId.Value))

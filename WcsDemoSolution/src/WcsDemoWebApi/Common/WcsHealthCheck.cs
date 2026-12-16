@@ -6,6 +6,8 @@ namespace WcsDemoWebApi.Common;
 /// <summary>WCS 引擎、设备连接与预约队列健康检查。</summary>
 public sealed class WcsHealthCheck(IWcsEngineControl engineControl) : IHealthCheck
 {
+    /// <summary>采集 WCS 引擎运行时快照并返回健康等级与诊断指标。</summary>
+    /// <remarks>未加载布局或部分设备离线仅返回 <c>Degraded</c> 而非 <c>Unhealthy</c>，避免短暂设备重连触发容器误重启。</remarks>
     public Task<HealthCheckResult> CheckHealthAsync(
         HealthCheckContext context,
         CancellationToken cancellationToken = default)

@@ -54,6 +54,7 @@ public sealed class LayoutsController(
     }
 
     /// <summary>校验并发布新布局版本（仅管理员）。</summary>
+    /// <remarks>发布成功后会触发 WCS 引擎热重载布局拓扑，并通过 SignalR 通知所有在线大屏刷新。</remarks>
     [HttpPost("publish")]
     [Authorize(Policy = AuthPolicies.AdminOnly)]
     public async Task<ActionResult<ApiResponse<PublishedLayoutView>>> Publish(
@@ -62,6 +63,7 @@ public sealed class LayoutsController(
     {
         var published = await layoutService.PublishAsync(
             request, User.Identity?.Name, cancellationToken);
+        // 先通知调度引擎加载新版本拓扑，再向前端广播布局发布事件。
         await engineControl.RequestLayoutReloadAsync(cancellationToken);
         await monitorNotifier.NotifyLayoutPublishedAsync(
             new LayoutPublishedEvent(published.WarehouseId, published.CurrentVersionNumber, published.PublishedAt),
@@ -70,6 +72,7 @@ public sealed class LayoutsController(
     }
 
     /// <summary>回滚至指定历史布局版本并设为当前生效版本（仅管理员）。</summary>
+    /// <remarks>回滚后同样会触发 WCS 引擎热重载并广播 <c>LayoutPublished</c> 事件。</remarks>
     [HttpPost("rollback/{version:int}")]
     [Authorize(Policy = AuthPolicies.AdminOnly)]
     public async Task<ActionResult<ApiResponse<PublishedLayoutView>>> Rollback(
@@ -86,12 +89,17 @@ public sealed class LayoutsController(
     }
 
     /// <summary>供 DeviceSimulator ApiLayoutSource 轮询拉取的裸 JSON 契约接口。</summary>
+    /// <remarks>
+    /// 模拟器为独立进程，不走用户 JWT 登录，因此标注 <c>[AllowAnonymous]</c>；
+    /// 当配置了 <c>SimulatorAuth:ApiKey</c> 时，要求请求头 <c>X-Simulator-Key</c> 通过恒定时间校验。
+    /// </remarks>
     [HttpGet("simulator")]
     [AllowAnonymous]
     public async Task<ActionResult<SimulatorLayoutExportDto>> ExportForSimulator(
         CancellationToken cancellationToken)
     {
         var expectedKey = simulatorKeyOptions.Value.ApiKey;
+        // 配置为空时允许本地开发直连；非空时强制校验 X-Simulator-Key 防止未授权拉取内部设备端口拓扑。
         if (!string.IsNullOrWhiteSpace(expectedKey))
         {
             if (!Request.Headers.TryGetValue("X-Simulator-Key", out var provided)
@@ -106,6 +114,7 @@ public sealed class LayoutsController(
         return Ok(export);
     }
 
+    // 先做 SHA-256 定长摘要再恒定时间比对，避免直接比较变长字符串暴露密钥长度或时序侧信道。
     private static bool FixedTimeEquals(string actual, string expected)
     {
         var actualHash = SHA256.HashData(Encoding.UTF8.GetBytes(actual));

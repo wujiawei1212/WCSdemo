@@ -11,6 +11,7 @@ namespace WcsDemoWebApi.Common;
 /// </summary>
 public sealed class BeijingDateTimeJsonConverter : JsonConverter<DateTime>
 {
+    /// <summary>读取 JSON 日期时间字符串并按显式时区或北京时间语义归一化。</summary>
     public override DateTime Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
         if (reader.TokenType == JsonTokenType.String)
@@ -18,6 +19,7 @@ public sealed class BeijingDateTimeJsonConverter : JsonConverter<DateTime>
             var raw = reader.GetString();
             if (!string.IsNullOrWhiteSpace(raw))
             {
+                // 仅当文本包含显式时区后缀时才按 DateTimeOffset 跨时区换算，避免把无时区本地输入误当成 UTC。
                 if (HasExplicitTimeZone(raw)
                     && DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto))
                 {
@@ -34,11 +36,13 @@ public sealed class BeijingDateTimeJsonConverter : JsonConverter<DateTime>
         return BeijingTime.Normalize(reader.GetDateTime());
     }
 
+    /// <summary>强制附加 +08:00 偏移输出，防止客户端将 Unspecified DateTime 误解为浏览器本地时区或 UTC。</summary>
     public override void Write(Utf8JsonWriter writer, DateTime value, JsonSerializerOptions options)
     {
         writer.WriteStringValue(BeijingTime.ToOffset(value));
     }
 
+    // 只检查时间分隔符之后的部分，防止日期段中的 '-' 被误识别为负时区偏移。
     private static bool HasExplicitTimeZone(string raw)
     {
         var tIndex = raw.IndexOf('T');
@@ -57,9 +61,11 @@ public sealed class BeijingDateTimeJsonConverter : JsonConverter<DateTime>
 /// </summary>
 public sealed class BeijingDateTimeOffsetJsonConverter : JsonConverter<DateTimeOffset>
 {
+    /// <summary>读取 JSON 中的 <see cref="DateTimeOffset"/> 并转换为 +08:00 偏移。</summary>
     public override DateTimeOffset Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
         reader.GetDateTimeOffset().ToOffset(BeijingTime.Offset);
 
+    /// <summary>将 <see cref="DateTimeOffset"/> 统一按 +08:00 偏移写入 JSON。</summary>
     public override void Write(Utf8JsonWriter writer, DateTimeOffset value, JsonSerializerOptions options) =>
         writer.WriteStringValue(value.ToOffset(BeijingTime.Offset));
 }

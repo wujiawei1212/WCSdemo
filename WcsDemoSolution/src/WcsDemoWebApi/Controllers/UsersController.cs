@@ -21,6 +21,7 @@ public sealed class UsersController(
     IOperationLogRepository operationLogRepository,
     IUnitOfWork unitOfWork) : ControllerBase
 {
+    /// <summary>用户摘要响应视图。</summary>
     public sealed record UserSummaryResponse(
         string Id,
         string UserName,
@@ -29,6 +30,7 @@ public sealed class UsersController(
         DateTime CreatedAt,
         IReadOnlyList<string> Roles);
 
+    /// <summary>创建用户请求。</summary>
     public sealed record CreateUserRequest(
         string UserName,
         string Password,
@@ -36,12 +38,16 @@ public sealed class UsersController(
         IReadOnlyList<string> Roles,
         string? Email = null);
 
+    /// <summary>更新用户基础信息与启停状态请求。</summary>
     public sealed record UpdateUserRequest(string DisplayName, bool IsActive);
 
+    /// <summary>重置用户角色集合请求。</summary>
     public sealed record UpdateUserRolesRequest(IReadOnlyList<string> Roles);
 
+    /// <summary>管理员重置用户密码请求。</summary>
     public sealed record ResetUserPasswordRequest(string NewPassword);
 
+    /// <summary>查询全部系统用户及其角色列表（仅管理员）。</summary>
     [HttpGet]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<UserSummaryResponse>>>> List(
         CancellationToken cancellationToken)
@@ -60,6 +66,7 @@ public sealed class UsersController(
         return Ok(ApiResponse<IReadOnlyList<UserSummaryResponse>>.Ok(result));
     }
 
+    /// <summary>创建新用户并分配初始角色（仅管理员）。</summary>
     [HttpPost]
     public async Task<ActionResult<ApiResponse<UserSummaryResponse>>> Create(
         [FromBody] CreateUserRequest request,
@@ -107,6 +114,7 @@ public sealed class UsersController(
             ApiResponse<UserSummaryResponse>.Ok(ToSummary(user, roles)));
     }
 
+    /// <summary>更新用户显示名或启用/停用状态（仅管理员）。</summary>
     [HttpPut("{id}")]
     public async Task<ActionResult<ApiResponse<UserSummaryResponse>>> Update(
         string id,
@@ -123,6 +131,7 @@ public sealed class UsersController(
         if (displayName.Length > 64)
             throw new DomainException("显示名长度不能超过 64");
 
+        // 防止当前管理员误停用自身账号导致失去管理入口。
         var currentUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (user.Id == currentUserId && !request.IsActive)
             throw new DomainException("不能停用当前登录账号");
@@ -144,6 +153,7 @@ public sealed class UsersController(
         return Ok(ApiResponse<UserSummaryResponse>.Ok(ToSummary(user, roles)));
     }
 
+    /// <summary>全量替换用户所属角色（仅管理员）。</summary>
     [HttpPut("{id}/roles")]
     public async Task<ActionResult<ApiResponse<UserSummaryResponse>>> UpdateRoles(
         string id,
@@ -154,6 +164,7 @@ public sealed class UsersController(
             ?? throw new KeyNotFoundException($"用户 {id} 不存在");
 
         var targetRoles = ValidateRoles(request.Roles);
+        // 防止当前管理员剥夺自身 Admin 权限导致系统陷入无管理员可用状态。
         var currentUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (user.Id == currentUserId && !targetRoles.Contains(AppRoles.Admin, StringComparer.Ordinal))
             throw new DomainException("不能移除当前登录管理员自身的 Admin 角色");
@@ -180,6 +191,7 @@ public sealed class UsersController(
         return Ok(ApiResponse<UserSummaryResponse>.Ok(ToSummary(user, targetRoles)));
     }
 
+    /// <summary>强制重置指定用户的登录密码（仅管理员）。</summary>
     [HttpPut("{id}/password")]
     public async Task<ActionResult<ApiResponse<string>>> ResetPassword(
         string id,

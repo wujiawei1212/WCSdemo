@@ -41,7 +41,7 @@ public sealed class SettingsController(ISettingsService settingsService) : Contr
         bool AutoConfirmOutboundPickup = true,
         double StandbyBatteryDrainPerMinute = 1.0);
 
-    /// <summary>充电策略响应视图。</summary>
+    /// <summary>充电策略响应视图（<c>DeviceId</c> 为空表示全局默认策略，非空表示单车覆写策略）。</summary>
     public sealed record ChargingPolicyResponse(
         long Id,
         string? DeviceId,

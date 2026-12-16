@@ -25,6 +25,10 @@ public sealed class MoveOrdersController(
     public sealed record CreateMoveOrderRequest(long ContainerId, long TargetLocationId);
 
     /// <summary>移库单明细响应视图。</summary>
+    /// <remarks>
+    /// <c>SourceLocationCode</c>、<c>SourceBufferCode</c>、<c>TargetLocationCode</c>、<c>TargetBufferCode</c>
+    /// 为向后兼容的可选展示编码；当历史布局重建导致主键失效时，单行移库单会自动从关联任务回溯编码。
+    /// </remarks>
     public sealed record MoveOrderLineResponse(
         long Id,
         long ContainerId,
@@ -38,6 +42,7 @@ public sealed class MoveOrdersController(
         string? TargetBufferCode = null);
 
     /// <summary>移库单响应视图。</summary>
+    /// <remarks><c>ParentTaskNo</c> 为向后兼容的可选展示字段，用于将清障/恢复移库单关联回触发它的主搬运任务号。</remarks>
     public sealed record MoveOrderResponse(
         long Id,
         string OrderNo,
@@ -59,7 +64,7 @@ public sealed class MoveOrdersController(
         return Ok(ApiResponse<IReadOnlyList<MoveOrderResponse>>.Ok(result));
     }
 
-    /// <summary>创建并立即启动业务移库单。</summary>
+    /// <summary>创建并立即启动业务移库单（操作员及以上）。</summary>
     [HttpPost]
     [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
     public async Task<ActionResult<ApiResponse<MoveOrderResponse>>> Create(

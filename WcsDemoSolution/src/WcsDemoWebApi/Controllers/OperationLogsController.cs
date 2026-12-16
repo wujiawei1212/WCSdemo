@@ -12,6 +12,7 @@ namespace WcsDemoWebApi.Controllers;
 [Authorize(Policy = AuthPolicies.ViewerOrAbove)]
 public sealed class OperationLogsController(IOperationLogRepository operationLogRepository) : ControllerBase
 {
+    /// <summary>系统操作审计日志响应视图。</summary>
     public sealed record OperationLogResponse(
         long Id,
         string Category,
@@ -19,6 +20,7 @@ public sealed class OperationLogsController(IOperationLogRepository operationLog
         string? UserName,
         DateTime OccurredAt);
 
+    /// <summary>按时间倒序查询最近系统操作日志（单次限制 1–500 条）。</summary>
     [HttpGet]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<OperationLogResponse>>>> ListRecent(
         [FromQuery] int take = 100,

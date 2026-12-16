@@ -4,14 +4,16 @@ using WcsDemo.Domain.Common;
 
 namespace WcsDemoWebApi.Common;
 
-/// <summary>全局异常处理器，统一输出 RFC 7807 ProblemDetails。</summary>
+/// <summary>全局异常处理器，统一将领域及框架异常映射为 RFC 7807 ProblemDetails 响应。</summary>
 public sealed class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logger) : IExceptionHandler
 {
+    /// <summary>捕获未处理异常，按异常类型映射 HTTP 状态码并输出含 <c>traceId</c> 的 ProblemDetails。</summary>
     public async ValueTask<bool> TryHandleAsync(
         HttpContext httpContext,
         Exception exception,
         CancellationToken cancellationToken)
     {
+        // 按异常语义区分客户端错误（4xx）与服务端未预期故障（500）。
         var (status, title) = exception switch
         {
             DomainException => (StatusCodes.Status400BadRequest, "业务规则校验失败"),
@@ -31,6 +33,7 @@ public sealed class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logge
         {
             Status = status,
             Title = title,
+            // 5xx 异常对外部调用方隐藏内部异常堆栈与消息细节，避免敏感实现信息泄露。
             Detail = status >= 500 ? "服务器处理请求时发生异常，请查看日志" : exception.Message,
             Instance = httpContext.Request.Path,
         };

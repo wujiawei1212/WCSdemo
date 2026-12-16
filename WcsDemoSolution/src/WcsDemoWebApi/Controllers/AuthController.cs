@@ -20,8 +20,10 @@ public sealed class AuthController(
     IOperationLogRepository operationLogRepository,
     IUnitOfWork unitOfWork) : ControllerBase
 {
+    /// <summary>账号密码登录请求。</summary>
     public sealed record LoginRequest(string UserName, string Password);
 
+    /// <summary>登录成功响应，包含 JWT 访问令牌与角色列表。</summary>
     public sealed record LoginResponse(
         string Token,
         DateTime ExpiresAt,
@@ -29,6 +31,7 @@ public sealed class AuthController(
         string DisplayName,
         IReadOnlyList<string> Roles);
 
+    /// <summary>当前登录用户信息响应视图。</summary>
     public sealed record CurrentUserResponse(
         string Id,
         string UserName,
@@ -36,12 +39,14 @@ public sealed class AuthController(
         bool IsActive,
         IReadOnlyList<string> Roles);
 
+    /// <summary>校验用户名与密码并签发 JWT 访问令牌。</summary>
     [AllowAnonymous]
     [HttpPost("login")]
     public async Task<ActionResult<ApiResponse<LoginResponse>>> Login(
         [FromBody] LoginRequest request,
         CancellationToken cancellationToken)
     {
+        // 对账号不存在与密码错误返回统一文案，避免暴露有效用户名枚举信息。
         if (string.IsNullOrWhiteSpace(request.UserName) || string.IsNullOrWhiteSpace(request.Password))
             throw new UnauthorizedAccessException("用户名或密码错误");
 
@@ -72,10 +77,12 @@ public sealed class AuthController(
             roles)));
     }
 
+    /// <summary>获取当前已认证用户的最新档案与角色信息。</summary>
     [Authorize]
     [HttpGet("me")]
     public async Task<ActionResult<ApiResponse<CurrentUserResponse>>> Me()
     {
+        // 优先按令牌 NameIdentifier（用户主键）回查，再回退用户名，确保实时读取最新的启用状态与角色变更。
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         var user = !string.IsNullOrWhiteSpace(userId)
             ? await userManager.FindByIdAsync(userId)

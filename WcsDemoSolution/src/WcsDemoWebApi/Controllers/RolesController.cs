@@ -13,8 +13,10 @@ namespace WcsDemoWebApi.Controllers;
 [Authorize(Policy = AuthPolicies.AdminOnly)]
 public sealed class RolesController(RoleManager<IdentityRole> roleManager) : ControllerBase
 {
+    /// <summary>系统角色摘要响应视图。</summary>
     public sealed record RoleResponse(string Id, string Name);
 
+    /// <summary>查询系统全部可用角色列表（仅管理员）。</summary>
     [HttpGet]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<RoleResponse>>>> List(
         CancellationToken cancellationToken)

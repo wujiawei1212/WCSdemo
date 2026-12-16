@@ -53,7 +53,7 @@ public sealed class LocationsController(
         return Ok(ApiResponse<LocationResponse>.Ok(ToResponse(location)));
     }
 
-    /// <summary>启用已禁用的库位。</summary>
+    /// <summary>启用已禁用的库位（操作员及以上）。</summary>
     [HttpPost("{id:long}/enable")]
     [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
     public async Task<ActionResult<ApiResponse<LocationResponse>>> Enable(
@@ -64,7 +64,7 @@ public sealed class LocationsController(
         return Ok(ApiResponse<LocationResponse>.Ok(ToResponse(location), $"库位 {location.Code} 已启用"));
     }
 
-    /// <summary>禁用空闲库位。</summary>
+    /// <summary>禁用空闲库位（操作员及以上）。</summary>
     [HttpPost("{id:long}/disable")]
     [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
     public async Task<ActionResult<ApiResponse<LocationResponse>>> Disable(
@@ -76,6 +76,7 @@ public sealed class LocationsController(
     }
 
     /// <summary>人工介入修改库位信息（容器条码/物料/数量）与状态（操作员及以上）。</summary>
+    /// <remarks>用于现场盘点纠偏或异常人工恢复；更新提交后会立即唤醒 WCS 调度循环重新评估受影响任务。</remarks>
     [HttpPut("{id:long}")]
     [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
     public async Task<ActionResult<ApiResponse<LocationResponse>>> UpdateManually(
@@ -84,6 +85,7 @@ public sealed class LocationsController(
         CancellationToken cancellationToken)
     {
         var location = await locationService.UpdateManuallyAsync(id, request, User.Identity?.Name, cancellationToken);
+        // 人工释放或改写库位占用后主动唤醒调度循环，避免挂起任务等待定时轮询才恢复。
         engineControl.NotifyWakeup("LocationManualUpdated");
         return Ok(ApiResponse<LocationResponse>.Ok(ToResponse(location), $"库位 {location.Code} 已手动更新"));
     }

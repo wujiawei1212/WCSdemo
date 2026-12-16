@@ -17,6 +17,9 @@ public sealed class InboundOrdersController(IInboundService inboundService) : Co
     public sealed record CreateInboundOrderLineRequest(long ItemId, int Quantity);
 
     /// <summary>创建入库单请求。</summary>
+    /// <param name="OrderNo">可选入库单号；为空时由服务端自动生成。</param>
+    /// <param name="Lines">入库单明细列表（至少一条）。</param>
+    /// <param name="SourceConveyorId">可选指定入库输送线设备编号；为空时自动分配默认入口。</param>
     public sealed record CreateInboundOrderRequest(
         string? OrderNo,
         IReadOnlyList<CreateInboundOrderLineRequest> Lines,
@@ -50,13 +53,14 @@ public sealed class InboundOrdersController(IInboundService inboundService) : Co
         return Ok(ApiResponse<IReadOnlyList<InboundOrderResponse>>.Ok(result));
     }
 
-    /// <summary>创建入库单。</summary>
+    /// <summary>创建入库单（操作员及以上）。</summary>
     [HttpPost]
     [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
     public async Task<ActionResult<ApiResponse<InboundOrderResponse>>> Create(
         [FromBody] CreateInboundOrderRequest request,
         CancellationToken cancellationToken)
     {
+        // 在模型绑定后提前拦截空明细/空条目并抛出 DomainException，确保统一返回 400 ProblemDetails。
         if (request.Lines is null || request.Lines.Count == 0)
             throw new DomainException("入库单明细不能为空");
         if (request.Lines.Any(l => l is null))
@@ -87,7 +91,7 @@ public sealed class InboundOrdersController(IInboundService inboundService) : Co
         return Ok(ApiResponse<InboundOrderResponse>.Ok(ToResponse(order)));
     }
 
-    /// <summary>开始收货并分配目标库位与生成入库任务。</summary>
+    /// <summary>开始收货并分配目标库位与生成入库任务（操作员及以上）。</summary>
     [HttpPost("{orderNo}/receive")]
     [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
     public async Task<ActionResult<ApiResponse<InboundOrderResponse>>> Receive(
@@ -98,7 +102,7 @@ public sealed class InboundOrdersController(IInboundService inboundService) : Co
         return Ok(ApiResponse<InboundOrderResponse>.Ok(ToResponse(order), $"入库单 {order.OrderNo} 已开始收货"));
     }
 
-    /// <summary>取消入库单。</summary>
+    /// <summary>取消入库单（操作员及以上）。</summary>
     [HttpPost("{orderNo}/cancel")]
     [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
     public async Task<ActionResult<ApiResponse<InboundOrderResponse>>> Cancel(

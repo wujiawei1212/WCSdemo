@@ -15,6 +15,7 @@ public sealed class DevicesController(IWcsControlService wcsControl) : Controlle
 {
     /// <summary>人工覆盖输送线站台状态请求 DTO。</summary>
     public sealed record UpdateConveyorStateRequest(DeviceRunState State, bool IsLoaded);
+
     /// <summary>查询全部设备实时状态。</summary>
     [HttpGet]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<DeviceViewDto>>>> List(
@@ -43,6 +44,7 @@ public sealed class DevicesController(IWcsControlService wcsControl) : Controlle
     }
 
     /// <summary>人工向设备发送清故障指令（操作员及以上）。</summary>
+    /// <remarks>清故障操作需校验操作员及以上权限并记录操作人审计日志，由控制服务校验设备当前是否允许清故障。</remarks>
     [HttpPost("{deviceId}/clear-fault")]
     [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
     public async Task<ActionResult<ApiResponse<object?>>> ClearFault(
@@ -65,6 +67,7 @@ public sealed class DevicesController(IWcsControlService wcsControl) : Controlle
     }
 
     /// <summary>按输送线设备编号人工确认出库货物已搬离（操作员及以上）。</summary>
+    /// <remarks>用于手动出库确认模式下解除出库口占用并推进关联出库搬运任务完成。</remarks>
     [HttpPost("{deviceId}/confirm-pickup")]
     [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
     public async Task<ActionResult<ApiResponse<TasksController.TransferTaskResponse>>> ConfirmPickup(
@@ -78,6 +81,7 @@ public sealed class DevicesController(IWcsControlService wcsControl) : Controlle
     }
 
     /// <summary>人工恢复单台设备为当前布局默认状态（操作员及以上）。</summary>
+    /// <remarks>用于异常人工恢复，由控制服务校验设备是否仍关联活动任务以免破坏在途调度状态。</remarks>
     [HttpPost("{deviceId}/reset")]
     [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
     public async Task<ActionResult<ApiResponse<DeviceViewDto>>> ResetDevice(
@@ -89,6 +93,7 @@ public sealed class DevicesController(IWcsControlService wcsControl) : Controlle
     }
 
     /// <summary>人工修改输送线站台状态与载货标志（操作员及以上）。</summary>
+    /// <remarks>仅用于人工恢复被错误占用的输送线站台，由控制服务校验目标设备类型及在途任务保护边界。</remarks>
     [HttpPut("{deviceId}/conveyor-state")]
     [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
     public async Task<ActionResult<ApiResponse<DeviceViewDto>>> UpdateConveyorState(

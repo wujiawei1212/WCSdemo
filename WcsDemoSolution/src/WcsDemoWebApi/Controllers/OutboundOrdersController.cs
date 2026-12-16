@@ -50,13 +50,14 @@ public sealed class OutboundOrdersController(IOutboundService outboundService) :
         return Ok(ApiResponse<IReadOnlyList<OutboundOrderResponse>>.Ok(result));
     }
 
-    /// <summary>创建出库单。</summary>
+    /// <summary>创建出库单（操作员及以上）。</summary>
     [HttpPost]
     [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
     public async Task<ActionResult<ApiResponse<OutboundOrderResponse>>> Create(
         [FromBody] CreateOutboundOrderRequest request,
         CancellationToken cancellationToken)
     {
+        // 在模型绑定后提前拦截空明细/空条目并抛出 DomainException，确保统一返回 400 ProblemDetails。
         if (request.Lines is null || request.Lines.Count == 0)
             throw new DomainException("出库单明细不能为空");
         if (request.Lines.Any(l => l is null))
@@ -86,7 +87,7 @@ public sealed class OutboundOrdersController(IOutboundService outboundService) :
         return Ok(ApiResponse<OutboundOrderResponse>.Ok(ToResponse(order)));
     }
 
-    /// <summary>执行整托库存匹配并预留源库位。</summary>
+    /// <summary>执行整托库存匹配并预留源库位（操作员及以上）。</summary>
     [HttpPost("{orderNo}/allocate")]
     [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
     public async Task<ActionResult<ApiResponse<OutboundOrderResponse>>> Allocate(
@@ -97,7 +98,7 @@ public sealed class OutboundOrdersController(IOutboundService outboundService) :
         return Ok(ApiResponse<OutboundOrderResponse>.Ok(ToResponse(order), $"出库单 {order.OrderNo} 已完成整托分配"));
     }
 
-    /// <summary>开始拣货并生成出库搬运任务。</summary>
+    /// <summary>开始拣货并生成出库搬运任务（操作员及以上）。</summary>
     [HttpPost("{orderNo}/pick")]
     [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
     public async Task<ActionResult<ApiResponse<OutboundOrderResponse>>> StartPicking(
@@ -108,7 +109,7 @@ public sealed class OutboundOrdersController(IOutboundService outboundService) :
         return Ok(ApiResponse<OutboundOrderResponse>.Ok(ToResponse(order), $"出库单 {order.OrderNo} 已开始拣货"));
     }
 
-    /// <summary>取消出库单。</summary>
+    /// <summary>取消出库单（操作员及以上）。</summary>
     [HttpPost("{orderNo}/cancel")]
     [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
     public async Task<ActionResult<ApiResponse<OutboundOrderResponse>>> Cancel(

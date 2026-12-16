@@ -32,7 +32,7 @@ public sealed class ItemsController(IItemService itemService) : ControllerBase
         return Ok(ApiResponse<IReadOnlyList<ItemResponse>>.Ok(result));
     }
 
-    /// <summary>创建物料主数据。</summary>
+    /// <summary>创建物料主数据（操作员及以上）。</summary>
     [HttpPost]
     [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
     public async Task<ActionResult<ApiResponse<ItemResponse>>> Create(
@@ -62,7 +62,7 @@ public sealed class ItemsController(IItemService itemService) : ControllerBase
         return Ok(ApiResponse<ItemResponse>.Ok(ToResponse(item)));
     }
 
-    /// <summary>更新物料名称与规格。</summary>
+    /// <summary>更新物料名称与规格（操作员及以上）。</summary>
     [HttpPut("{id:long}")]
     [Authorize(Policy = AuthPolicies.OperatorOrAbove)]
     public async Task<ActionResult<ApiResponse<ItemResponse>>> Update(

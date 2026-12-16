@@ -15,6 +15,11 @@ namespace WcsDemoWebApi.Controllers;
 public sealed class InventoryController(IInventoryService inventoryService) : ControllerBase
 {
     /// <summary>按物料 SKU、物料编号、容器状态或批次号筛选容器列表。</summary>
+    /// <param name="sku">可选物料 SKU 精确筛选。</param>
+    /// <param name="itemId">可选物料主键筛选。</param>
+    /// <param name="status">可选容器状态筛选。</param>
+    /// <param name="batchNo">可选批次号；支持带 <c>-</c> 或 <c>/</c> 分隔符的兼容格式（如 <c>2026-12-16</c>），将由服务层规范化为 <c>yyyyMMdd</c> 后匹配。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
     [HttpGet("containers")]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<ContainerView>>>> ListContainers(
         [FromQuery] string? sku = null,
@@ -38,7 +43,7 @@ public sealed class InventoryController(IInventoryService inventoryService) : Co
         return Ok(ApiResponse<ContainerView>.Ok(container));
     }
 
-    /// <summary>查询库存变动流水（可按容器筛选）。</summary>
+    /// <summary>查询库存变动流水（可按容器筛选，单次限制 1–500 条）。</summary>
     [HttpGet("transactions")]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<InventoryTransactionView>>>> ListTransactions(
         [FromQuery] long? containerId = null,
