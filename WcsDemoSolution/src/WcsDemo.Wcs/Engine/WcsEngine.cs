@@ -24,8 +24,13 @@ namespace WcsDemo.Wcs.Engine;
 
 /// <summary>
 /// WCS 单调度循环引擎：串行消费设备通道事件、推进分段空间预约、
-/// 处理 60 秒超时改道与 30 秒步骤超时、低电量充电与充满离桩、布局热重载与重启恢复。
+/// 处理超时改道与步骤超时、低电量充电与充满离桩、出库离输送线、空闲让道、布局热重载与重启恢复。
 /// </summary>
+/// <remarks>
+/// 除标注为跨线程安全的 <see cref="ConcurrentQueue{T}"/>、<c>Volatile</c> 字段与 <see cref="_snapshotFlushGate"/> 外，
+/// 所有内部集合（<see cref="_activeTasks"/>、<see cref="_shuttleIdleSince"/> 等）及预约表、状态仓库的写操作
+/// 均严格在 <see cref="ExecuteAsync"/> 单调度循环线程内串行执行，无需额外业务锁。
+/// </remarks>
 public sealed class WcsEngine : BackgroundService, IWcsEngineControl
 {
     private readonly IServiceScopeFactory _scopeFactory;
@@ -41,33 +46,42 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
     private readonly WcsOptions _options;
     private readonly ILogger<WcsEngine> _logger;
 
+    /// <summary>人工确认出库搬离的跨线程请求载体，由单调度循环消费并回填 <see cref="Completion"/>。</summary>
     private sealed record ConfirmPickupRequest(
         long TaskId,
         string? OperatorName,
         TaskCompletionSource<bool> Completion);
 
+    /// <summary>人工复位设备的跨线程请求载体，由单调度循环消费并回填 <see cref="Completion"/>。</summary>
     private sealed record ResetDeviceRequest(
         string DeviceId,
         TaskCompletionSource<bool> Completion);
 
+    /// <summary>人工覆盖输送线运行/载货状态的跨线程请求载体，由单调度循环消费并回填 <see cref="Completion"/>。</summary>
     private sealed record UpdateConveyorStateRequest(
         string DeviceId,
         DeviceRunState State,
         bool IsLoaded,
         TaskCompletionSource<bool> Completion);
 
+    /// <summary>移动等待超时处理结果，决定本拍是否继续推进新路径或已切换提升机。</summary>
     private enum MoveTimeoutOutcome
     {
+        /// <summary>未到超时阈值或本次未恢复/改道（含原地续等与达上限失败）。</summary>
         NotHandled,
+        /// <summary>原路径快检通过或改道成功，已刷新移动会话等待下一拍推进。</summary>
         ResumedOrRerouted,
+        /// <summary>接近提升机无路可绕时已原子改选并切换至备用空闲提升机。</summary>
         HoistSwitched,
     }
 
+    // 自动辅助任务优先级与让道保护参数：让道优先级高于离输送线，且单任务每轮等待周期限制让道触发上限与探测冷却，防止死循环刷单
     private const int LeaveConveyorTaskPriority = 65;
     private const int YieldTaskPriority = 100;
     private const int MaxYieldTriggersPerTask = 3;
     private static readonly TimeSpan YieldProbeCooldown = TimeSpan.FromSeconds(1);
 
+    // 以下集合与状态标记仅归属 ExecuteAsync 单调度循环线程串行读写，外部线程禁止直接访问
     private readonly Dictionary<long, TaskExecutionContext> _activeTasks = new();
     private readonly Dictionary<string, DateTimeOffset> _shuttleIdleSince = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _notifiedLowBatteryTasks = new(StringComparer.Ordinal);
@@ -76,11 +90,14 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
     private readonly HashSet<string> _pendingLeaveConveyorShuttles = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _notifiedConveyorStandbyUnavailable = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _suppressedAutoLeaveConveyorShuttles = new(StringComparer.OrdinalIgnoreCase);
+
+    // 以下队列与信号量用于 API/停机线程向单调度循环投递人工指令或协调停机末次快照落库
     private readonly ConcurrentQueue<ConfirmPickupRequest> _confirmPickupQueue = new();
     private readonly ConcurrentQueue<ResetDeviceRequest> _resetDeviceQueue = new();
     private readonly ConcurrentQueue<UpdateConveyorStateRequest> _conveyorStateQueue = new();
     private readonly SemaphoreSlim _snapshotFlushGate = new(1, 1);
 
+    // 跨线程读写的布局快照与运行期标志（_topology / _initialized / _engineRunning / _activeTaskCount / _reloadRequested 通过 volatile 或 Volatile 同步）
     private volatile WcsGridTopology? _topology;
     private bool _initialized;
     private bool _engineRunning;
@@ -93,6 +110,8 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
     private DateTimeOffset _topologyLoadedAt;
     private DateTimeOffset _lastSnapshotFlushAt;
     private DateTimeOffset _lastBatteryWarnAt;
+
+    /// <summary>初始化 WCS 单循环调度引擎实例。</summary>
 
     public WcsEngine(
         IServiceScopeFactory scopeFactory,
@@ -122,8 +141,10 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         _logger = logger;
     }
 
+    /// <summary>向引擎事件通道投递即时唤醒事件，促使调度循环提前醒来。</summary>
     public void NotifyWakeup(string reason) => _clientManager.PostWakeup(reason);
 
+    /// <summary>标记待重载布局并唤醒调度循环在单线程内执行热重载。</summary>
     public Task RequestLayoutReloadAsync(CancellationToken cancellationToken = default)
     {
         Volatile.Write(ref _reloadRequested, true);
@@ -131,6 +152,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return Task.CompletedTask;
     }
 
+    /// <summary>将出库人工确认搬离请求投递至单调度循环串行执行并等待结果。</summary>
     public async Task<bool> ConfirmConveyorPickupAsync(
         long taskId,
         string? operatorName = null,
@@ -154,6 +176,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return await tcs.Task.WaitAsync(cancellationToken);
     }
 
+    /// <summary>将设备人工复位请求投递至单调度循环串行执行并等待结果。</summary>
     public async Task<bool> ResetDeviceAsync(
         string deviceId,
         CancellationToken cancellationToken = default)
@@ -175,6 +198,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return await tcs.Task.WaitAsync(cancellationToken);
     }
 
+    /// <summary>将输送线状态人工覆盖请求投递至单调度循环串行执行并等待结果。</summary>
     public async Task<bool> UpdateConveyorStateAsync(
         string deviceId,
         DeviceRunState state,
@@ -198,6 +222,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return await tcs.Task.WaitAsync(cancellationToken);
     }
 
+    /// <summary>采集当前引擎初始化、连接数、活跃任务数与空间预约数等运行时健康快照。</summary>
     public WcsHealthSnapshot GetHealthSnapshot()
     {
         var topology = _topology;
@@ -212,6 +237,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             topology?.LayoutVersionNumber);
     }
 
+    /// <summary>WCS 引擎主后台循环：串行执行事件消费、人工指令处理、布局热重载与单拍调度，并在退出时排空待处理人工请求。</summary>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (!_options.Enabled)
@@ -284,6 +310,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>停止引擎后台循环后，在 <see cref="_snapshotFlushGate"/> 保护下执行一次全量设备快照落库。</summary>
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         await base.StopAsync(cancellationToken);
@@ -303,6 +330,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>排空设备事件通道中的所有待处理消息并按类型顺序分发处理。</summary>
     private async Task DrainEventsAsync(CancellationToken ct)
     {
         while (_clientManager.Events.TryRead(out var ev))
@@ -343,6 +371,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>执行单拍调度周期：检查恢复、步骤超时、活跃任务推进、排队派单、电池与离输送线策略评估及脏快照落库。</summary>
     private async Task TickAsync(CancellationToken ct)
     {
         var now = _timeProvider.GetUtcNow();
@@ -362,6 +391,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         await FlushDirtySnapshotsAsync(forceAll: false, ct);
     }
 
+    /// <summary>加载或热重载当前激活仓库布局，重置运行时状态、恢复 <c>WaitingPickup</c> 输送线锁并同步设备 TCP 连接。</summary>
     private async Task TryLoadOrReloadTopologyAsync(bool force, CancellationToken ct)
     {
         _lastLayoutCheckAt = _timeProvider.GetUtcNow();
@@ -412,6 +442,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             version.VersionNumber, endpoints.Length);
     }
 
+    /// <summary>处理设备断线事件：清理辅助状态与预约，保留轿厢内穿梭车的轿厢物理锁，并将受影响在途步骤判失败。</summary>
     private async Task HandleDeviceDisconnectedAsync(DeviceDisconnectedEvent ev, CancellationToken ct)
     {
         var snapshot = _stateStore.MarkDisconnected(ev.DeviceId);
@@ -420,6 +451,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         _notifiedConveyorStandbyUnavailable.Remove(ev.DeviceId);
         _suppressedAutoLeaveConveyorShuttles.Remove(ev.DeviceId);
         _reservations.ReleaseAllForDevice(ev.DeviceId);
+        // 穿梭车断线时若仍在提升机轿厢内，必须补回轿厢独占锁防止提升机被其他穿梭车误占用
         if (snapshot is { Kind: DeviceKind.Shuttle, InHoist: true } && !string.IsNullOrWhiteSpace(snapshot.HoistId))
         {
             var activeTaskId = _activeTasks.Values
@@ -443,6 +475,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>处理设备上行状态上报：更新内存快照，同步空闲计时/离输送线资格与物理占位/轿厢/充电桩预约，并推送监控变更。</summary>
     private async Task HandleStatusReportedAsync(DeviceStatusReportedEvent ev, CancellationToken ct)
     {
         var runtime = _stateStore.ApplyStatusReport(ev.Status);
@@ -504,6 +537,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                         && (runtime.State == DeviceRunState.Charging
                             || runtime.ChargingState is DeviceChargingState.Charging or DeviceChargingState.FullyCharged);
 
+                    // 仅当穿梭车未执行非充电业务任务且正在充电站充电/已充满时保留充电站锁，其余情况释放旧桩锁
                     if (isChargingOrFullOnStation)
                     {
                         _reservations.TryAcquireChargingStation(runtime.DeviceId, null, coord, out _);
@@ -540,6 +574,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         await _notifier.NotifyDeviceStatusChangedAsync(ToStatusEvent(runtime), ct);
     }
 
+    /// <summary>处理设备接收指令回执：将对应步骤置为运行中并通知前端。</summary>
     private async Task HandleTaskAcceptedAsync(DeviceTaskAcceptedEvent ev, CancellationToken ct)
     {
         TaskExecutionContext? ctx = null;
@@ -574,6 +609,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             BeijingTime.FromDateTimeOffset(_timeProvider.GetUtcNow())), ct);
     }
 
+    /// <summary>处理设备步骤完成回执：推进步骤状态、更新阶段/移动滑动窗口或跨层子状态机并释放已完成阶段锁。</summary>
     private async Task HandleTaskCompletedAsync(DeviceTaskCompletedEvent ev, CancellationToken ct)
     {
         TaskExecutionContext? ctx = null;
@@ -695,6 +731,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>在单步移动完成时推进路径滑动窗口、清理已完成格方向锁并在抵达目标格时释放多余前瞻窗口。</summary>
     private void AdvanceMoveSessionOnStepCompleted(
         TaskExecutionContext ctx,
         string shuttleId,
@@ -730,6 +767,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>处理设备步骤执行失败回执，连带释放任务资源并标记任务失败。</summary>
     private async Task HandleTaskFailedAsync(DeviceTaskFailedEvent ev, CancellationToken ct)
     {
         var ctx = _activeTasks.Values.FirstOrDefault(c =>
@@ -740,6 +778,10 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         await FailStepAndTaskAsync(ctx, ev.ErrorCode, ev.Message, ct);
     }
 
+    /// <summary>
+    /// 在拓扑加载及设备就绪后恢复数据库中遗留的 <c>Executing</c> 任务：
+    /// 先恢复 <c>WaitingPickup</c> 出库口锁，再将未完成的旧步骤标为 <c>WCS_RESTART</c> 失败并重建执行上下文。
+    /// </summary>
     private async Task RecoverExecutingTasksIfReadyAsync(CancellationToken ct)
     {
         var topology = _topology;
@@ -854,6 +896,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             _recoveryPending = false;
     }
 
+    /// <summary>扫描所有活跃任务的在途步骤，对超过 <c>StepTimeoutSeconds</c> 未收到完成回执的步骤触发超时失败。</summary>
     private async Task CheckInFlightTimeoutsAsync(DateTimeOffset now, CancellationToken ct)
     {
         var timeout = TimeSpan.FromSeconds(Math.Max(1, _options.StepTimeoutSeconds));
@@ -867,6 +910,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>单元测试辅助入口：直接向引擎注册一个活跃任务执行上下文。</summary>
     internal void RegisterActiveTaskForTest(TaskExecutionContext ctx)
     {
         _activeTasks[ctx.TaskId] = ctx;
@@ -874,9 +918,11 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         Volatile.Write(ref _activeTaskCount, _activeTasks.Count);
     }
 
+    /// <summary>判定穿梭车是否处于可下发新阶段指令的空闲或充电态（含从充电中切出）。</summary>
     private static bool IsShuttleReadyForStageDispatch(DeviceRuntimeState shuttleState) =>
         shuttleState.State is DeviceRunState.Idle or DeviceRunState.Charging;
 
+    /// <summary>判定任务是否已进入不可安全中断的跨层乘梯阶段（进梯、轿厢内等待/升降或出梯）。</summary>
     private static bool IsCommittedToHoistRide(TaskExecutionContext ctx) =>
         ctx.CurrentStage is ShuttleExitHoistStage
         || (ctx.CurrentStage is HoistTransferStage
@@ -885,6 +931,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 or HoistTransferSubState.MovingLift
                 or HoistTransferSubState.ExitingHoist);
 
+    /// <summary>判定闲时补电任务当前是否可立即安全抢占取消（无在途步骤、未进入乘梯提交态且穿梭车不在轿厢内/非 Busy）。</summary>
     private bool CanCancelIdleChargeNow(TaskExecutionContext ctx)
     {
         if (ctx.TaskType != TransferTaskType.IdleCharge
@@ -898,6 +945,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return st is null || (!st.InHoist && st.State != DeviceRunState.Busy);
     }
 
+    /// <summary>遍历当前活跃任务快照，逐个推进阶段状态机。</summary>
     private async Task AdvanceActiveTasksAsync(DateTimeOffset now, CancellationToken ct)
     {
         if (_topology is null)
@@ -909,6 +957,10 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>
+    /// 在单拍内循环推进单个活跃任务直至存在阻塞在途步骤、阶段未发生跃迁或任务完结：
+    /// 处理闲时补电抢占、出库送达后转 <c>WaitingPickup</c> 或完成收尾，以及阶段队列出队。
+    /// </summary>
     private async Task AdvanceTaskAsync(TaskExecutionContext ctx, DateTimeOffset now, CancellationToken ct)
     {
         while (_activeTasks.ContainsKey(ctx.TaskId))
@@ -922,10 +974,12 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                     return;
                 }
 
+                // 若已提交跨层乘梯，必须放行本轮状态机继续完成进/升降/出梯，避免穿梭车被困在轿厢内
                 if (!IsCommittedToHoistRide(ctx))
                     return;
             }
 
+            // ApproachingAndCallingLift 允许穿梭车沿同层接近与提升机空箱呼梯双侧独立在途并发
             var allowConcurrentAdvance = ctx.CurrentStage is HoistTransferStage
                 && ctx.HoistSubState == HoistTransferSubState.ApproachingAndCallingLift;
 
@@ -977,6 +1031,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>按当前 <see cref="TaskExecutionContext.CurrentStage"/> 类型分发至对应阶段处理器并校验设备/端口锁门禁。</summary>
     private async Task ProcessCurrentStageAsync(TaskExecutionContext ctx, DateTimeOffset now, CancellationToken ct)
     {
         switch (ctx.CurrentStage)
@@ -995,6 +1050,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 if (hasInFlightOnConveyor)
                     return;
 
+                // 入库前先检查输送线本身与口上载货穿梭车防撞，确认无阻后再申请端口锁，避免占锁等待引发死锁
                 if (conveyor.IsInbound && state.IsLoaded)
                 {
                     await RecordWaitingAsync(
@@ -1088,6 +1144,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 if (state.State == DeviceRunState.Busy)
                     return;
 
+                // 出库放货上输送线前须确认台面为空并抢占输送线口锁（放货后继续保留至确认搬离）
                 if (!fork.IsFetch && !string.IsNullOrWhiteSpace(fork.ConveyorId))
                 {
                     var conveyorState = _stateStore.TryGet(fork.ConveyorId);
@@ -1174,6 +1231,14 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>
+    /// 推进跨层提升机换乘 5 步子状态机：
+    /// <c>WaitingHoistAcquire</c>（先抢轿厢锁再呼梯与移动）→
+    /// <c>ApproachingAndCallingLift</c>（穿梭车趋近等候格与提升机空梯呼梯并发）→
+    /// <c>EnteringHoist</c>（1 格进梯）→
+    /// <c>WaitingLiftAcquire</c>（锁目标出梯格与井道后载车升降）→
+    /// <c>ExitingHoist</c>（1 格出梯至目标层外侧格）。
+    /// </summary>
     private async Task ProcessHoistTransferStageAsync(
         TaskExecutionContext ctx,
         HoistTransferStage hoist,
@@ -1483,6 +1548,9 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>
+    /// 申请跨层目标层井道口与外侧出梯格预约；若原定 <c>TargetExitCoord</c> 被占，则动态尝试同提升机在目标层的其他可用邻格并按需补齐后续同层移动。
+    /// </summary>
     private async Task<(bool Acquired, HoistTransferStage ResolvedHoist, string? ConflictResourceKey)> TryAcquireTargetExitForHoistAsync(
         TaskExecutionContext ctx,
         HoistTransferStage hoist,
@@ -1543,6 +1611,10 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return (false, hoist, conflictResourceKey);
     }
 
+    /// <summary>
+    /// 当源层外侧等候格被他车物理占用超时时，优先切换至同一提升机同层距离最近的可达空闲等候格；
+    /// 若同梯全部等候格均不可用且提升机无在途指令，则回退尝试切换至备用空闲提升机。
+    /// </summary>
     private async Task<(bool Handled, bool Switched, HoistTransferStage UpdatedHoist)> TryHandleSourceWaitingBlockedTimeoutAsync(
         TaskExecutionContext ctx,
         HoistTransferStage hoist,
@@ -1657,6 +1729,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return (false, false, hoist);
     }
 
+    /// <summary>等待提升机或前往等候格超时时，探测其他空闲且轿厢可用的备用提升机并原子切换轿厢锁。</summary>
     private async Task<bool> TryReselectHoistOnWaitTimeoutAsync(
         TaskExecutionContext ctx,
         HoistTransferStage hoist,
@@ -1747,6 +1820,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return true;
     }
 
+    /// <summary>切换提升机或改选出梯格导致落点变化时，在阶段队列前端补插一段同层移动以衔接原目标格。</summary>
     private static void EnsurePostHoistMoveIfNeeded(
         TaskExecutionContext ctx,
         GridCoord previousExitCoord,
@@ -1768,6 +1842,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             ctx.StageQueue.Enqueue(stage);
     }
 
+    /// <summary>下发穿梭车 1 格驶入提升机轿厢指令（绑定轿厢资源键）。</summary>
     private Task DispatchEnterHoistAsync(
         TaskExecutionContext ctx,
         HoistTransferStage hoist,
@@ -1783,6 +1858,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             hoist.SourceAccess,
             ct);
 
+    /// <summary>处理独立同层移动阶段，抵达目标格后清空当前阶段。</summary>
     private async Task ProcessShuttleMoveStageAsync(
         TaskExecutionContext ctx,
         ShuttleMoveStage move,
@@ -1792,6 +1868,11 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         await AdvanceShuttleMoveTowardAsync(ctx, move, clearStageOnArrival: true, now, ct);
     }
 
+    /// <summary>
+    /// 推进穿梭车同层按格移动：回收物理占位与校验会话对齐、按需寻路、检查前瞻窗口内输送线互斥、
+    /// 申请移动窗口、冲突时释放未用窗口并触发即时让道/超时改道，最后下发下一格 <c>MoveTo</c>。
+    /// </summary>
+    /// <returns>若本拍发生跨层提升机原子切换则返回 <see langword="true"/>，调用方应中止后续推进。</returns>
     private async Task<bool> AdvanceShuttleMoveTowardAsync(
         TaskExecutionContext ctx,
         ShuttleMoveStage move,
@@ -2025,6 +2106,11 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return false;
     }
 
+    /// <summary>
+    /// 处理同层移动等待超时：依次执行原路畅通快检、目标格被占保护（豁免可让道空闲车与已失败挡路车）、
+    /// Tier 1（全量占用避障）/Tier 2（仅物理占位避障）两级改道、接近提升机无路可绕时原子切梯，
+    /// 并在启用失败上限且达到 <c>RerouteLimit</c> 时中止任务转人工介入。
+    /// </summary>
     private async Task<MoveTimeoutOutcome> TryHandleMoveWaitTimeoutAsync(
         TaskExecutionContext ctx,
         ShuttleMoveStage move,
@@ -2201,6 +2287,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return MoveTimeoutOutcome.NotHandled;
     }
 
+    /// <summary>单步推进或出梯成功后清空本等待周期绑定的让道任务与冷却/失败记录。</summary>
     private static void ResetYieldStateForWaitCycle(TaskExecutionContext ctx)
     {
         ctx.ActiveYieldTaskId = null;
@@ -2324,6 +2411,11 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             ct: ct);
     }
 
+    /// <summary>
+    /// 校验当前任务是否允许继续发起新一轮让道探测：
+    /// 若已绑定让道任务仍在排队/执行则跳过；若失败/取消则将挡路车加入 <c>FailedYieldBlockerIds</c> 避免反复触发；
+    /// 并受每任务触发次数上限与探测冷却时间约束。
+    /// </summary>
     private async Task<bool> CanProceedYieldProbeAsync(
         TaskExecutionContext ctx,
         DateTimeOffset now,
@@ -2360,6 +2452,9 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return true;
     }
 
+    /// <summary>
+    /// 校验挡路穿梭车是否满足让道资格，若尚无活跃让道任务则筛选同层安全避让格并创建高优先级 <see cref="TransferTaskType.Yield"/> 任务。
+    /// </summary>
     private async Task TryCreateOrBindYieldForBlockerAsync(
         TaskExecutionContext ctx,
         WcsGridTopology topology,
@@ -2492,6 +2587,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             ctx.TaskNo, canonicalBlockerId, taskNo, sourceCode, targetCode);
     }
 
+    /// <summary>纯内存快检挡路穿梭车是否满足让道基础资格（在线已上报、同层空闲无载货非轿厢、无活跃任务且无移动窗口）。</summary>
     private bool IsEligibleIdleYieldShuttleInMemory(
         WcsGridTopology topology,
         string blockerId,
@@ -2534,6 +2630,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return true;
     }
 
+    /// <summary>在内存资格校验基础上进一步查询数据库，确认挡路穿梭车不存在排队或执行中的遗留任务。</summary>
     private async Task<bool> IsEligibleIdleYieldShuttleAsync(
         WcsGridTopology topology,
         string blockerId,
@@ -2553,6 +2650,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             topology, blockerId, queuedTasks.Concat(executingTasks), stepRepo, ct);
     }
 
+    /// <summary>检查数据库活跃任务表中是否已有定向或最近执行步骤关联到指定穿梭车。</summary>
     private static async Task<bool> HasPendingOrExecutingTaskForShuttleAsync(
         WcsGridTopology topology,
         string blockerId,
@@ -2580,6 +2678,11 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return false;
     }
 
+    /// <summary>
+    /// 按优先级派发数据库 <c>Queued</c> 任务：
+    /// 依次执行清障/恢复父子串行门禁、过期辅助任务自动取消、入库源输送线可用门禁、
+    /// 断点恢复重连保护、空闲/充电可中断选车与 <c>IdleCharge</c> 抢占，最后建上下文并首拍推进。
+    /// </summary>
     private async Task DispatchQueuedTasksAsync(DateTimeOffset now, CancellationToken ct)
     {
         var topology = _topology;
@@ -2848,6 +2951,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                         continue;
                     }
 
+                    // 已有活跃任务的闲时补电车若尚不能立刻安全取消，标为延迟抢占等待乘梯完成后再接新单
                     if (selection.Tier == ShuttleSelectionTier.IdleChargeEnRoute)
                     {
                         if (queuedIdleChargeTasksByShuttle.TryGetValue(selection.ShuttleId, out var queuedIdleTask)
@@ -2918,6 +3022,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                     _shuttleIdleSince.Remove(shuttleId);
                 }
 
+                // 若选中可中断充电车辆，必须先成功下发停止充电指令才允许任务启动，失败则留队下拍重试
                 if (selection?.Tier == ShuttleSelectionTier.InterruptibleCharging)
                 {
                     if (!await _clientManager.SendStopChargingAsync(shuttleId, ct))
@@ -2959,6 +3064,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                 if (inboundSourceConveyorId is not null)
                     claimedInboundConveyors.Add(inboundSourceConveyorId);
 
+                // 业务任务或人工新派辅助任务启动后解除对应的自动抑制标记，允许后续恢复自动策略评估
                 _notifiedLowBatteryTasks.Remove(task.TaskNo);
                 _pendingLeaveConveyorShuttles.Remove(shuttleId);
                 _notifiedConveyorStandbyUnavailable.Remove(shuttleId);
@@ -2994,6 +3100,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>评估全部穿梭车电量与连续空闲状态，按策略自动生成低电量充电、闲时补电或充满离桩任务。</summary>
     private async Task EvaluateBatteryPoliciesAsync(CancellationToken ct)
     {
         var topology = _topology;
@@ -3042,6 +3149,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         var activeChargeShuttles = new HashSet<string>(activeAuxiliaryTaskShuttles, StringComparer.OrdinalIgnoreCase);
         foreach (var suppressed in _suppressedAutoBatteryTasks)
         {
+            // 若闲时补电曾被抑制但电量继续跌破低电量硬阈值，仍允许放行升级触发常规 Charge
             if (suppressed.Type == TransferTaskType.IdleCharge)
             {
                 var st = _stateStore.TryGet(suppressed.DeviceId);
@@ -3139,6 +3247,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             _clientManager.PostWakeup("BatteryPolicy");
     }
 
+    /// <summary>若指定穿梭车当前停留在输送线格且不在轿厢内，登记为待自动驶离输送线候选。</summary>
     private void MarkShuttlePendingLeaveConveyorIfAtConveyor(string shuttleId)
     {
         var topology = _topology;
@@ -3153,6 +3262,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>收集指定层上除排除车辆外所有在线且不在轿厢内的穿梭车当前坐标，供让道与离输送线避让评估使用。</summary>
     private HashSet<GridCoord> CollectOtherActiveShuttlesOnLayer(
         WcsGridTopology topology,
         int layer,
@@ -3176,6 +3286,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return coords;
     }
 
+    /// <summary>为出库完结后停留在输送线上的空闲空载穿梭车筛选不阻断输送线的安全待命格并生成 <c>LeaveConveyor</c> 任务。</summary>
     private async Task EvaluateConveyorLeaveAsync(CancellationToken ct)
     {
         var topology = _topology;
@@ -3280,6 +3391,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             _clientManager.PostWakeup("ConveyorLeave");
     }
 
+    /// <summary>刷新每台穿梭车在非充电位上的连续空闲起始时间戳，供闲时补电阈值计时。</summary>
     private void UpdateShuttleIdleTimers(
         WcsGridTopology topology,
         DateTimeOffset now,
@@ -3315,6 +3427,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>持久化新建 <see cref="TaskStep"/> 获取自增主键构造关联标识，下发设备指令并登记在途步骤。</summary>
     private async Task DispatchStepAsync(
         TaskExecutionContext ctx,
         string deviceId,
@@ -3328,6 +3441,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         var argsJson = JsonSerializer.Serialize(args, ProtocolJson.Options);
         var segmentIndex = ctx.NextSegmentIndex++;
 
+        // 先落库生成自增 stepId 以保证 correlationId 唯一且断线/失败时有步骤记录可回溯
         long stepId;
         using (var scope = _scopeFactory.CreateScope())
         {
@@ -3355,6 +3469,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         var correlationId = $"step-{stepId}";
         var dispatchedAt = _timeProvider.GetUtcNow();
         var inFlight = new InFlightStep(stepId, deviceId, correlationId, command, dispatchedAt);
+        // 先登记在途步骤再判发送失败，确保 FailStepAndTaskAsync 能统一将本步骤标为 Failed
         var sent = await _clientManager.SendTaskRequestAsync(deviceId, correlationId, command, args, ct);
         ctx.AddInFlight(inFlight);
         if (!sent)
@@ -3369,6 +3484,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             BeijingTime.FromDateTimeOffset(dispatchedAt)), ct);
     }
 
+    /// <summary>完成活跃任务：释放多余窗口与残余输送线锁、在充电站保留桩锁、持久化完结并触发 WMS 回调与通知。</summary>
     private async Task CompleteActiveTaskAsync(TaskExecutionContext ctx, CancellationToken ct)
     {
         _activeTasks.Remove(ctx.TaskId);
@@ -3416,6 +3532,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             MarkShuttlePendingLeaveConveyorIfAtConveyor(ctx.AssignedShuttleId);
     }
 
+    /// <summary>安全取消被业务任务抢占的闲时补电任务，按当前物理位置清理窗口/提升机/充电站锁并通知监控。</summary>
     private async Task CancelIdleChargeTaskAsync(
         TaskExecutionContext ctx,
         string reason,
@@ -3492,6 +3609,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             ctx.TaskNo, ctx.AssignedShuttleId, effectiveReason);
     }
 
+    /// <summary>将当前在途步骤及任务统一标为失败，按设备实际状态释放/保留空间锁，对自动辅助任务登记防重刷抑制并回调 WMS。</summary>
     private async Task FailStepAndTaskAsync(
         TaskExecutionContext ctx,
         string errorCode,
@@ -3575,6 +3693,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         _logger.LogWarning("任务 {TaskNo} 失败：{ErrorCode} - {Detail}", ctx.TaskNo, errorCode, detail);
     }
 
+    /// <summary>将已超时的在途步骤标为 <c>Timeout</c>，随后统一转入任务失败清理流程。</summary>
     private async Task TimeoutStepAndFailTaskAsync(
         TaskExecutionContext ctx,
         DateTimeOffset now,
@@ -3609,6 +3728,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         await FailStepAndTaskAsync(ctx, "STEP_TIMEOUT", "设备执行步骤超时", ct);
     }
 
+    /// <summary>在尚未构建执行上下文前直接将派单/恢复失败的任务标为失败并触发自动策略抑制与回调。</summary>
     private async Task MarkTaskFailedDirectAsync(
         IServiceProvider sp,
         TransferTask task,
@@ -3627,6 +3747,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             errorCode, BeijingTime.FromDateTimeOffset(_timeProvider.GetUtcNow())), ct);
     }
 
+    /// <summary>自动电池或离输送线任务失败后记录设备级抑制键，防止调度循环每拍无限重复生成同类失败任务。</summary>
     private void SuppressAutoBatteryTask(string deviceId, TransferTaskType taskType, string errorCode)
     {
         if (string.IsNullOrWhiteSpace(deviceId))
@@ -3655,6 +3776,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>当设备条件变化（如离开/到达充电站或电量越过阈值）时解除已失效的自动电池任务抑制。</summary>
     private void ClearResolvedBatterySuppressions(
         WcsGridTopology topology,
         ChargingPolicy globalPolicy,
@@ -3692,8 +3814,12 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             or TransferTaskType.LeaveConveyor
             or TransferTaskType.Yield;
 
+    /// <summary>统一设备编号的去空白与大写规范化键格式。</summary>
     private static string NormalizeDeviceKey(string deviceId) => deviceId.Trim().ToUpperInvariant();
 
+    /// <summary>
+    /// 登记资源等待事件与前端节流推送（同类冲突每 5 秒刷新一次），并严格保证同一等待周期内仅首次进入时记录起始时间。
+    /// </summary>
     private async Task RecordWaitingAsync(
         TaskExecutionContext ctx,
         string deviceId,
@@ -3737,6 +3863,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>清空当前阶段的资源等待计时与最近冲突资源键。</summary>
     private static void ClearWaiting(TaskExecutionContext ctx)
     {
         ctx.ResourceWaitSince = null;
@@ -3744,12 +3871,14 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         ctx.LastWaitNotifyAt = null;
     }
 
+    /// <summary>创建独立作用域加载当前载货寻路障碍格集合。</summary>
     private async Task<HashSet<GridCoord>> LoadBlockedCargoCellsAsync(CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
         return await LoadBlockedCargoCellsAsync(scope.ServiceProvider, ct);
     }
 
+    /// <summary>汇总载货寻路不可穿过的货格：Occupied/Reserved/Locked 库位（豁免未启动恢复任务预锁空库位）、Staged 缓存位及载货输送线格。</summary>
     private async Task<HashSet<GridCoord>> LoadBlockedCargoCellsAsync(IServiceProvider sp, CancellationToken ct)
     {
         var locationRepo = sp.GetRequiredService<ILocationRepository>();
@@ -3817,6 +3946,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return blocked;
     }
 
+    /// <summary>加载全局与单设备充电策略配置。</summary>
     private static async Task<(ChargingPolicy Global, IReadOnlyDictionary<string, ChargingPolicy> PerDevice)> LoadPoliciesAsync(
         IServiceProvider sp,
         CancellationToken ct)
@@ -3830,6 +3960,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return (global, perDevice);
     }
 
+    /// <summary>读取仿真参数中的等待超时与改道次数上限配置。</summary>
     private async Task<(int WaitTimeoutSeconds, int RerouteLimit)> LoadSimulationThresholdsAsync(CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
@@ -3838,6 +3969,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return setting is null ? (60, 1) : (setting.WaitTimeoutSeconds, setting.RerouteLimit);
     }
 
+    /// <summary>读取是否开启出库送达后自动确认搬离的仿真配置。</summary>
     private async Task<bool> LoadAutoConfirmOutboundPickupAsync(CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
@@ -3846,6 +3978,9 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return setting?.AutoConfirmOutboundPickup ?? true;
     }
 
+    /// <summary>
+    /// 出库货物送达出库口且关闭自动确认时：移出活跃任务释放穿梭车，以出库口编号续持输送线独占锁并转入 <c>WaitingPickup</c>，随后立刻尝试派发排队任务。
+    /// </summary>
     private async Task TransitionTaskToWaitingPickupAsync(
         TaskExecutionContext ctx,
         DateTimeOffset now,
@@ -3917,6 +4052,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         await DispatchQueuedTasksAsync(now, ct);
     }
 
+    /// <summary>在单调度循环内顺序排空并处理所有跨线程投递的人工介入队列。</summary>
     private async Task ProcessManualCommandsAsync(CancellationToken ct)
     {
         await ProcessConfirmPickupRequestsAsync(ct);
@@ -3924,6 +4060,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         await ProcessConveyorStateRequestsAsync(ct);
     }
 
+    /// <summary>处理人工确认出库搬离请求：推进任务完结、释放出库口锁、回调 WMS 并触发后续调度。</summary>
     private async Task ProcessConfirmPickupRequestsAsync(CancellationToken ct)
     {
         while (_confirmPickupQueue.TryDequeue(out var req))
@@ -3992,6 +4129,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>处理人工设备复位请求：中止关联活跃任务、按设备类型清理预约与绑定、下发复位指令并即时刷库推送。</summary>
     private async Task ProcessResetDeviceRequestsAsync(CancellationToken ct)
     {
         while (_resetDeviceQueue.TryDequeue(out var req))
@@ -4092,6 +4230,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>处理人工覆盖输送线运行/载货状态请求（校验作业中与待搬离拦截条件后同步模拟器与状态仓库）。</summary>
     private async Task ProcessConveyorStateRequestsAsync(CancellationToken ct)
     {
         while (_conveyorStateQueue.TryDequeue(out var req))
@@ -4154,6 +4293,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>判断活跃任务上下文是否绑定或正在使用指定设备（含穿梭车、已选定提升机、持有输送线及在途步骤）。</summary>
     private static bool IsTaskAssociatedWithDevice(TaskExecutionContext ctx, string deviceId)
     {
         if (string.Equals(ctx.AssignedShuttleId, deviceId, StringComparison.OrdinalIgnoreCase))
@@ -4181,6 +4321,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         };
     }
 
+    /// <summary>引擎停止时排空未及消费的人工请求队列并返回 <see langword="false"/>，避免调用方永久挂起。</summary>
     private void DrainPendingManualRequests()
     {
         while (_confirmPickupQueue.TryDequeue(out var pending))
@@ -4191,6 +4332,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             pendingConv.Completion.TrySetResult(false);
     }
 
+    /// <summary>启动或重载布局时为所有处于 <c>WaitingPickup</c> 的出库任务重建出库口独占锁，防止新入库/出库抢占未搬离站台。</summary>
     private async Task RestoreWaitingPickupConveyorLocksAsync(IServiceProvider sp, CancellationToken ct)
     {
         var taskRepo = sp.GetRequiredService<ITransferTaskRepository>();
@@ -4207,6 +4349,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>恢复跨重启或断点续传任务时，若恢复后阶段仍需持有源/目标输送线口锁则同步恢复上下文中的锁。</summary>
     private void RestoreRecoveredConveyorPortLock(
         TransferTask task,
         IReadOnlyList<ExecutionStage> stages,
@@ -4233,6 +4376,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>按时间间隔节流并在 <see cref="_snapshotFlushGate"/> 互斥保护下将脏设备状态快照持久化到数据库。</summary>
     private async Task FlushDirtySnapshotsAsync(bool forceAll, CancellationToken ct, bool ignoreInterval = false)
     {
         var now = _timeProvider.GetUtcNow();
@@ -4253,6 +4397,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         }
     }
 
+    /// <summary>在持锁状态下执行设备状态快照批量 Upsert（需调用方已获取 <see cref="_snapshotFlushGate"/>）。</summary>
     private async Task FlushDirtySnapshotsCoreAsync(bool forceAll, CancellationToken ct, bool ignoreInterval = false)
     {
         var now = _timeProvider.GetUtcNow();
@@ -4355,6 +4500,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
         return false;
     }
 
+    /// <summary>从任务历史步骤中按分段序号倒序查找最近一次分配执行的穿梭车编号。</summary>
     private static string? ResolveMostRecentShuttleId(WcsGridTopology topology, IReadOnlyList<TaskStep> steps)
     {
         if (steps.Count == 0)
@@ -4371,6 +4517,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
             .FirstOrDefault(id => shuttleIds.Contains(id));
     }
 
+    /// <summary>将运行时设备状态投影为前端 SignalR 推送事件。</summary>
     private static DeviceStatusChangedEvent ToStatusEvent(DeviceRuntimeState s) => new(
         s.DeviceId,
         s.Kind,
