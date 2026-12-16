@@ -28,6 +28,9 @@ public static class WmsLayoutValidator
             (GridDirection.West, GridDirection.East, 0, -1),
         ];
 
+    /// <summary>校验布局草稿的尺寸、双向联通对称性、特殊格约束、设备一致性与库位可达性，并返回归一化结果。</summary>
+    /// <param name="draft">待校验的仓库布局草稿。</param>
+    /// <returns>按坐标与端口归一化排序后的合法布局数据。</returns>
     public static ValidatedLayout Validate(LayoutDraft draft)
     {
         if (draft is null)
@@ -114,6 +117,7 @@ public static class WmsLayoutValidator
         LayoutDraft draft,
         IReadOnlyDictionary<GridCoord, LayoutCellDraft> cellMap)
     {
+        // 强制双向联通对称，防止穿梭车在拓扑中走入单向死胡同或跨出网格边界
         foreach (var cell in cellMap.Values)
         {
             foreach (var (direction, opposite, rowOffset, colOffset) in DirectionRules)
@@ -147,6 +151,7 @@ public static class WmsLayoutValidator
         LayoutDraft draft,
         IReadOnlyDictionary<GridCoord, LayoutCellDraft> cellMap)
     {
+        // 每层必须至少配置 1 个充电桩，保证穿梭车不会因跨层受限而耗尽电量无法补电
         for (var layer = 1; layer <= draft.Layers; layer++)
         {
             var stationCount = cellMap.Values.Count(c =>
@@ -159,6 +164,7 @@ public static class WmsLayoutValidator
         {
             if (cell.Kind == GridCellKind.Conveyor)
             {
+                // 输送线仅允许布设在 1 层外围边界，作为外部出入库接驳口
                 if (cell.Layer != 1)
                 {
                     throw new DomainException(
@@ -377,6 +383,7 @@ public static class WmsLayoutValidator
             if (!liftCoords.Add((lift.Row, lift.Column)))
                 throw new DomainException($"提升机 {lift.DeviceId} 与其他提升机占用同一井道坐标 R{lift.Row}-C{lift.Column}");
 
+            // 提升机井道必须从 1 层贯通至顶层，确保任意两层之间可通过同一 (Row, Column) 换层
             for (var layer = 1; layer <= draft.Layers; layer++)
             {
                 var coord = new GridCoord(layer, lift.Row, lift.Column);
@@ -396,6 +403,7 @@ public static class WmsLayoutValidator
                     $"井道口格 L{cell.Layer}-R{cell.Row}-C{cell.Column} 无对应提升机");
             }
 
+            // 禁止孤立井道或仅联通其他井道口，保证穿梭车在每层都能进出井道
             if (!HasConnectedNonHoistNeighbor(cell, cellMap))
             {
                 throw new DomainException(
@@ -495,6 +503,7 @@ public static class WmsLayoutValidator
 
         if (hasConveyors)
         {
+            // 有输送线时必须保证从第 1 层输送线经水平过道与提升机井道可到达全仓所有库位
             var conveyorStarts = graph.GetConveyorCoords(1);
             var reachable = graph.GetEmptyShuttleReachableAcrossLayers(conveyorStarts);
             foreach (var locCell in orderedCells.Where(c => c.Kind == GridCellKind.Location))
@@ -510,6 +519,7 @@ public static class WmsLayoutValidator
             return;
         }
 
+        // 无输送线但配置了提升机时，校验每层库位至少可从本层井道口出发到达
         for (var layer = 1; layer <= draft.Layers; layer++)
         {
             var hoistStarts = graph.GetHoistAccessCoords(layer);

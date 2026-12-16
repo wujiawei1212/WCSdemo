@@ -13,34 +13,41 @@ namespace WcsDemo.Wms.Services;
 /// <summary>出库单业务服务：创建、整托分配、拣货下发与取消。</summary>
 public interface IOutboundService
 {
+    /// <summary>创建出库单；单号为空时自动生成并校验明细物料存在性。</summary>
     Task<OutboundOrder> CreateAsync(
         string? orderNo,
         IReadOnlyList<OrderLineInput> lines,
         string? operatorName = null,
         CancellationToken ct = default);
 
+    /// <summary>按出库分配策略为全单明细执行原子整托库存预留。</summary>
     Task<OutboundOrder> AllocateAsync(
         string orderNo,
         string? operatorName = null,
         CancellationToken ct = default);
 
+    /// <summary>开始拣货：在事务内为全部明细分配输送线、批量规划清障并生成出库及前置清障任务。</summary>
     Task<OutboundOrder> StartPickingAsync(
         string orderNo,
         string? operatorName = null,
         CancellationToken ct = default);
 
+    /// <summary>取消出库单；若处于已分配状态则同步释放已预留源库位的预留标记。</summary>
     Task<OutboundOrder> CancelAsync(
         string orderNo,
         string? operatorName = null,
         CancellationToken ct = default);
 
+    /// <summary>按出库单号查询出库单详情（含明细）。</summary>
     Task<OutboundOrder?> GetByNoAsync(string orderNo, CancellationToken ct = default);
 
+    /// <summary>按状态筛选查询出库单列表。</summary>
     Task<IReadOnlyList<OutboundOrder>> ListAsync(
         OutboundOrderStatus? status = null,
         CancellationToken ct = default);
 }
 
+/// <summary>出库单业务服务实现。</summary>
 public sealed class OutboundService(
     IOutboundOrderRepository outboundOrders,
     IItemRepository items,
@@ -246,6 +253,7 @@ public sealed class OutboundService(
                 new OperationLog("OutboundOrder", $"出库单 {order.OrderNo} 开始拣货，生成 {sourceLocations.Count} 个出库任务", operatorName),
                 innerCt);
 
+            // 先保存主任务以获取自增 Id，再关联清障子任务
             await unitOfWork.SaveChangesAsync(innerCt);
 
             await OrderServiceHelper.ScheduleClearancesAsync(relocation, unitOfWork, tasksWithClearance, operatorName, innerCt);

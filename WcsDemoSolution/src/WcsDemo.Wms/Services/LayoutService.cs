@@ -15,25 +15,32 @@ namespace WcsDemo.Wms.Services;
 /// <summary>仓库布局管理服务：发布、版本查询、回滚与模拟器布局导出。</summary>
 public interface ILayoutService
 {
+    /// <summary>获取当前生效的已发布布局视图；尚未发布过布局时返回 <see langword="null"/>。</summary>
     Task<PublishedLayoutView?> GetCurrentLayoutAsync(CancellationToken ct = default);
 
+    /// <summary>列出默认仓库的全部历史布局版本摘要。</summary>
     Task<IReadOnlyList<LayoutVersionSummary>> ListVersionsAsync(CancellationToken ct = default);
 
+    /// <summary>按版本号查询指定布局快照的详细视图。</summary>
     Task<PublishedLayoutView?> GetVersionAsync(int versionNumber, CancellationToken ct = default);
 
+    /// <summary>校验草稿、生成新布局版本并重建库位/设备/充电桩/缓冲位实例。</summary>
     Task<PublishedLayoutView> PublishAsync(
         LayoutDraft draft,
         string? operatorName = null,
         CancellationToken ct = default);
 
+    /// <summary>将当前生效布局回滚至指定历史版本，并按该版本快照重建库位实例。</summary>
     Task<PublishedLayoutView> RollbackAsync(
         int versionNumber,
         string? operatorName = null,
         CancellationToken ct = default);
 
+    /// <summary>导出当前生效布局与仿真/全局充电参数，供设备模拟器初始化或热加载使用。</summary>
     Task<SimulatorLayoutExportDto?> ExportForSimulatorAsync(CancellationToken ct = default);
 }
 
+/// <summary>仓库布局管理服务实现。</summary>
 public sealed class LayoutService(
     ILayoutRepository layouts,
     ILocationRepository locations,
@@ -147,6 +154,7 @@ public sealed class LayoutService(
                 innerCt);
             await unitOfWork.SaveChangesAsync(innerCt);
 
+            // 必须先保存版本与缓冲位以获取持久化后的真实 BufferPosition.Id，再映射返回给前端
             result = new PublishedLayoutView(
                 warehouse.Id,
                 warehouse.Name,
@@ -277,12 +285,14 @@ public sealed class LayoutService(
 
     private async Task EnsureWarehouseIdleAsync(string action, CancellationToken ct)
     {
+        // 发布/回滚会重建 Locations 表并重置自增主键，存在在库/暂存容器或活跃任务时禁止操作以免外键失配
         if (await containers.AnyActiveAsync(ct) || await tasks.AnyActiveAsync(ct))
             throw new InvalidOperationException($"存在在库/暂存容器或未完成任务，禁止{action}");
     }
 
     private async Task<int> RebuildLocationsAsync(IReadOnlyList<GridCell> gridCells, CancellationToken ct)
     {
+        // 先清空并 SaveChanges 提交删除，避免同编码（Code）新库位插入时触发唯一索引冲突
         await locations.RemoveAllAsync(ct);
         await unitOfWork.SaveChangesAsync(ct);
 

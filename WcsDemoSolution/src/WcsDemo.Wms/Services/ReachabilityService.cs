@@ -22,34 +22,40 @@ public sealed record ReachabilityPlanResult(
 /// <summary>WMS 载货可达性校验与 0-1 BFS 清障规划服务。</summary>
 public interface IReachabilityService
 {
+    /// <summary>判断入库目标库位在无需任何清障的前提下是否可从输送线直接到达。</summary>
     Task<bool> IsLocationDirectlyReachableForInboundAsync(
         Location target,
         GridCoord? conveyorCoord = null,
         CancellationToken ct = default);
 
+    /// <summary>为单个入库或出库目标库位规划可达路径与所需的前置清障步骤。</summary>
     Task<ReachabilityPlanResult> PlanForInboundOrOutboundAsync(
         Location target,
         IReadOnlySet<long>? extraBlockedLocationIds = null,
         GridCoord? conveyorCoord = null,
         CancellationToken ct = default);
 
+    /// <summary>批量为同一单据的多个出入库目标库位规划可达性与清障（批内共享缓冲位占用与已锁定阻挡状态）。</summary>
     Task<IReadOnlyList<ReachabilityPlanResult>> PlanBatchForInboundOrOutboundAsync(
         IReadOnlyList<Location> targets,
         IReadOnlySet<long>? extraBlockedLocationIds = null,
         IReadOnlyList<GridCoord?>? conveyorCoords = null,
         CancellationToken cancellationToken = default);
 
+    /// <summary>为同层或跨层移库规划两段式可达路径（入口→源库位，源库位/目标层井道口→目标库位）及所需清障步骤。</summary>
     Task<ReachabilityPlanResult> PlanForMoveAsync(
         Location source,
         Location target,
         CancellationToken ct = default);
 
+    /// <summary>判断暂存在指定缓冲位的容器当前是否可无障碍返回原库位。</summary>
     Task<bool> CanRestoreFromBufferAsync(
         long bufferPositionId,
         Location originalLocation,
         IReadOnlySet<long>? extraBlockedLocationIds = null,
         CancellationToken ct = default);
 
+    /// <summary>判断暂存在指定缓冲位的容器在排除即将腾空容器后，是否可无障碍返回原库位（供 LIFO 批量恢复规划使用）。</summary>
     Task<bool> CanRestoreFromBufferAsync(
         long bufferPositionId,
         Location originalLocation,
@@ -58,6 +64,7 @@ public interface IReachabilityService
         CancellationToken ct = default);
 }
 
+/// <summary>WMS 载货可达性校验与 0-1 BFS 清障规划服务实现。</summary>
 public sealed class ReachabilityService(
     ILayoutRepository layouts,
     ILocationRepository locations,
@@ -116,6 +123,7 @@ public sealed class ReachabilityService(
 
             PlanForConveyorAndLocation(state, conveyorCoord, target, steps);
 
+            // 将已规划库位视作后续明细不可穿越的障碍；若原为空闲库位（入库目标）则标记 ExtraBlocked 以禁止后续任务将其当作可清障在库托盘
             state.BlockedLocationIds.Add(target.Id);
             if (target.Status == LocationStatus.Free)
                 state.ExtraBlockedLocationIds.Add(target.Id);
@@ -223,7 +231,7 @@ public sealed class ReachabilityService(
         var bufferCoord = new GridCoord(buffer.Layer, buffer.Row, buffer.Column);
         var originalCoord = ToCoord(originalLocation);
 
-        // 排除当前容器所在的起始缓冲位，仍避让其他被占用缓冲位
+        // 排除当前容器所在的起始缓冲位，仍避让其他未被标记为“即将腾空”的已占用缓冲位
         var blockedBuffersWithoutSelf = new HashSet<long>(state.BlockedBufferIds);
         blockedBuffersWithoutSelf.Remove(bufferPositionId);
 
@@ -493,6 +501,7 @@ public sealed class ReachabilityService(
         var targetCoord = ToCoord(target);
         (GridCoord ConveyorHoist, GridCoord TargetHoist)? bestPair = null;
         var bestTotalBlockers = int.MaxValue;
+        // 遍历所有贯通同一井道的配对提升机，择优选择两段清障总数最少的井道口
         foreach (var pair in pairedHoists)
         {
             var seg1 = state.Graph.FindMinBlockerChain(
@@ -641,11 +650,12 @@ public sealed class ReachabilityService(
         if (steps.Count >= MaxClearanceSteps)
             return PlanFailure.MaxStepsExceeded;
 
-        // 取路径最靠近入口的第一个阻挡库位，实现由近及远清障
+        // 取路径最靠近入口的第一个阻挡库位，实现由外向里清障（先清外层，才能腾出通路清里层）
         var blockerLocId = chain[0];
         var (blockerLoc, container) = ResolveClearableBlockerOrThrow(state, blockerLocId);
         var blockerCoord = ToCoord(blockerLoc);
 
+        // 载货段受阻前，必须确认空车本身可以从入口（输送线或同层提升机井道口）驶抵该阻挡库位取货
         if (!state.Graph.CanEmptyShuttleReach(emptyReachStarts, blockerCoord))
             throw new DomainException($"空车无法到达阻挡库位 {blockerLoc.Code}");
 
@@ -661,6 +671,7 @@ public sealed class ReachabilityService(
 
             searchAttempts++;
 
+            // 试探将该阻挡容器暂存至当前候选缓冲位，并临时更新阻挡集合与缓冲位占用后递归规划剩余路径
             var wasBufferBlocked = state.BlockedBufferIds.Contains(buffer.Id);
             state.BlockedLocationIds.Remove(blockerLocId);
             state.BufferOccupancy[buffer.Id]++;

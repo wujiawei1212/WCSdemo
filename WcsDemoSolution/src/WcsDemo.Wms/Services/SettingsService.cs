@@ -7,6 +7,14 @@ using WcsDemo.Domain.System.Repositories;
 namespace WcsDemo.Wms.Services;
 
 /// <summary>充电策略更新请求。</summary>
+/// <param name="LowBatteryThreshold">低电量阈值（%），任务间隙触发常规充电。</param>
+/// <param name="CriticalBatteryThreshold">紧急低电量阈值（%），低于该值立即触发高优充电。</param>
+/// <param name="TargetChargeLevel">目标充满电量（%），更新全局策略时同步至仿真参数。</param>
+/// <param name="AllowChargeDuringTask">是否允许执行任务中途插空充电。</param>
+/// <param name="ChargeTaskPriority">充电任务优先级策略。</param>
+/// <param name="ChargeInterruptibleThreshold">允许中断充电接取高优任务的最低电量阈值（%）。</param>
+/// <param name="IdleChargeTriggerThreshold">闲时补电电量阈值（%）。</param>
+/// <param name="IdleChargeDelayMinutes">设备连续空闲触发闲时充电的等待分钟数。</param>
 public sealed record ChargingPolicyUpdate(
     double LowBatteryThreshold,
     double CriticalBatteryThreshold,
@@ -18,6 +26,21 @@ public sealed record ChargingPolicyUpdate(
     int IdleChargeDelayMinutes = 10);
 
 /// <summary>全局仿真参数更新请求。</summary>
+/// <param name="TravelSecondsPerCell">穿梭车水平移动单格耗时（秒）。</param>
+/// <param name="ForkSecondsPerOperation">货叉单次取/放货动作耗时（秒）。</param>
+/// <param name="ConveyorSecondsPerSegment">输送线单段传输耗时（秒）。</param>
+/// <param name="LiftSecondsPerLayer">提升机跨单层升降耗时（秒）。</param>
+/// <param name="BatteryDrainPerCell">穿梭车每移动一格耗电量（%）。</param>
+/// <param name="ForkBatteryDrain">货叉单次取/放货耗电量（%）。</param>
+/// <param name="ChargeRatePerSecond">充电桩每秒充电速率（%/秒）。</param>
+/// <param name="TargetChargeLevel">充电目标电量（%），更新时会校验并同步全局充电策略。</param>
+/// <param name="StatusReportIntervalSeconds">设备状态上报周期（秒）。</param>
+/// <param name="RandomFailureRate">随机故障注入概率（0–1）。</param>
+/// <param name="FailOnTaskNumber">指定第 N 个任务注入故障（0 表示关闭）。</param>
+/// <param name="WaitTimeoutSeconds">设备避让/等待超时时间（秒）。</param>
+/// <param name="RerouteLimit">单任务最大重路由次数上限。</param>
+/// <param name="AutoConfirmOutboundPickup">出库到达输送线后是否自动确认取货。</param>
+/// <param name="StandbyBatteryDrainPerMinute">穿梭车非充电待机耗电速率（%/分钟）。</param>
 public sealed record SimulationSettingUpdate(
     double TravelSecondsPerCell,
     double ForkSecondsPerOperation,
@@ -38,29 +61,36 @@ public sealed record SimulationSettingUpdate(
 /// <summary>充电策略与全局仿真参数管理服务。</summary>
 public interface ISettingsService
 {
+    /// <summary>获取全局默认充电策略；首次读取时自动按当前仿真目标电量初始化。</summary>
     Task<ChargingPolicy> GetGlobalChargingPolicyAsync(CancellationToken ct = default);
 
+    /// <summary>列出全部充电策略（包含全局策略与设备级覆盖策略）。</summary>
     Task<IReadOnlyList<ChargingPolicy>> ListChargingPoliciesAsync(CancellationToken ct = default);
 
+    /// <summary>更新全局充电策略，并双向同步 <see cref="SimulationSetting.TargetChargeLevel"/>。</summary>
     Task<ChargingPolicy> UpdateGlobalChargingPolicyAsync(
         ChargingPolicyUpdate update,
         string? operatorName = null,
         CancellationToken ct = default);
 
+    /// <summary>新增或更新指定设备的专属充电策略。</summary>
     Task<ChargingPolicy> UpsertDeviceChargingPolicyAsync(
         string deviceId,
         ChargingPolicyUpdate update,
         string? operatorName = null,
         CancellationToken ct = default);
 
+    /// <summary>获取全局仿真参数；首次读取时自动与全局充电目标电量对齐并持久化。</summary>
     Task<SimulationSetting> GetSimulationSettingAsync(CancellationToken ct = default);
 
+    /// <summary>更新全局仿真参数，并双向同步全局充电策略的目标电量。</summary>
     Task<SimulationSetting> UpdateSimulationSettingAsync(
         SimulationSettingUpdate update,
         string? operatorName = null,
         CancellationToken ct = default);
 }
 
+/// <summary>充电策略与全局仿真参数管理服务实现。</summary>
 public sealed class SettingsService(
     IChargingPolicyRepository chargingPolicies,
     ISimulationSettingRepository simulationSettings,

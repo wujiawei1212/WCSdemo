@@ -17,6 +17,7 @@ public sealed record OrderLineInput(long ItemId, int Quantity);
 /// <summary>入库/出库服务共享辅助方法。</summary>
 internal static class OrderServiceHelper
 {
+    /// <summary>校验单据明细中涉及的物料主数据均存在（按物料主键去重查询）。</summary>
     public static async Task EnsureItemsExistAsync(
         IItemRepository items,
         IEnumerable<OrderLineInput> lines,
@@ -33,6 +34,7 @@ internal static class OrderServiceHelper
         }
     }
 
+    /// <summary>在主任务落库取得主键后，批量为其编排前置清障子任务并提交持久化。</summary>
     public static async Task ScheduleClearancesAsync(
         IRelocationService relocation,
         IUnitOfWork unitOfWork,
@@ -53,6 +55,7 @@ internal static class OrderServiceHelper
 /// <summary>入库单业务服务：创建、收货分配与取消。</summary>
 public interface IInboundService
 {
+    /// <summary>创建入库单；单号为空时自动生成，未显式指定输送线且全局仅 1 条输送线时自动绑定。</summary>
     Task<InboundOrder> CreateAsync(
         string? orderNo,
         IReadOnlyList<OrderLineInput> lines,
@@ -60,23 +63,28 @@ public interface IInboundService
         string? operatorName = null,
         CancellationToken ct = default);
 
+    /// <summary>开始收货：在事务内批量分配空闲库位、规划清障路径、锁定库位并下发入库及清障任务。</summary>
     Task<InboundOrder> ReceiveAsync(
         string orderNo,
         string? operatorName = null,
         CancellationToken ct = default);
 
+    /// <summary>取消尚未开始执行或仅存在未派发排队主任务的入库单，并释放已锁定库位。</summary>
     Task<InboundOrder> CancelAsync(
         string orderNo,
         string? operatorName = null,
         CancellationToken ct = default);
 
+    /// <summary>按入库单号查询入库单详情（含明细）。</summary>
     Task<InboundOrder?> GetByNoAsync(string orderNo, CancellationToken ct = default);
 
+    /// <summary>按状态筛选查询入库单列表。</summary>
     Task<IReadOnlyList<InboundOrder>> ListAsync(
         InboundOrderStatus? status = null,
         CancellationToken ct = default);
 }
 
+/// <summary>入库单业务服务实现。</summary>
 public sealed class InboundService(
     IInboundOrderRepository inboundOrders,
     IItemRepository items,
@@ -294,6 +302,7 @@ public sealed class InboundService(
         {
             var orderTasks = await tasks.ListByOrderNoAsync(order.OrderNo, ct);
 
+            // 若任一主任务已开始执行、已完成、处于清障等待或存在清障/恢复子任务，禁止直接取消以免破坏现场一致性
             if (orderTasks.Any(t =>
                     t.Status is TransferTaskStatus.Executing or TransferTaskStatus.Completed
                     || t.WaitingForClearance))

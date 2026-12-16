@@ -13,6 +13,7 @@ namespace WcsDemo.Wms.Services;
 /// <summary>单据与任务编号生成器（严格限制在 32 字符以内，避免高并发/测试循环碰撞）。</summary>
 internal static class OrderNoGenerator
 {
+    /// <summary>生成格式为 <c>{PREFIX}-{yyyyMMddHHmmss}-{8位GUID}</c> 的唯一单据或任务编号。</summary>
     public static string Next(string prefix)
     {
         if (string.IsNullOrWhiteSpace(prefix))
@@ -29,25 +30,31 @@ internal static class OrderNoGenerator
 /// <summary>移库、清障编排与 LIFO 恢复服务。</summary>
 public interface IRelocationService
 {
+    /// <summary>在事务内校验移库可达性、锁定源/目标库位、创建移库单与主任务并生成前置清障任务。</summary>
     Task<MoveOrder> CreateAndStartAsync(
         long containerId,
         long targetLocationId,
         string? operatorName,
         CancellationToken ct = default);
 
+    /// <summary>按移库单号查询移库单详情。</summary>
     Task<MoveOrder?> GetByNoAsync(string orderNo, CancellationToken ct = default);
 
+    /// <summary>按状态筛选查询移库单列表。</summary>
     Task<IReadOnlyList<MoveOrder>> ListAsync(MoveOrderStatus? status = null, CancellationToken ct = default);
 
+    /// <summary>按规划顺序（由外到里）逐条生成清障子任务，并标记父任务等待清障完成后再派单。</summary>
     Task ScheduleClearanceAsync(
         TransferTask parentTask,
         IReadOnlyList<ClearanceStepPlan> clearanceSteps,
         string? operatorName,
         CancellationToken ct = default);
 
+    /// <summary>在父任务完成后，按 LIFO（由里到外）顺序检查并下发暂存容器的恢复任务。</summary>
     Task TryTriggerRestoreAsync(TransferTask parentTask, CancellationToken ct = default);
 }
 
+/// <summary>移库、清障编排与 LIFO 恢复服务实现。</summary>
 public sealed class RelocationService(
     IMoveOrderRepository moveOrders,
     IContainerRepository containers,
@@ -61,6 +68,7 @@ public sealed class RelocationService(
     IWcsMonitorNotifier? monitorNotifier = null) : IRelocationService
 {
     private const int DefaultMovePriority = 50;
+    // 清障任务优先级在父任务基础上提高 30，确保高于普通出入库/移库主任务
     private const int ClearancePriorityOffset = 30;
     private const int RestorePriority = 70;
     private readonly IWcsMonitorNotifier _monitorNotifier = monitorNotifier ?? NullWcsMonitorNotifier.Instance;
@@ -296,6 +304,7 @@ public sealed class RelocationService(
             await unitOfWork.SaveChangesAsync(ct);
         }
 
+        // 仅在全部恢复任务或故障记录保存后再广播监控通知，避免前端收到未提交的任务 ID
         await NotifyRelocationTasksAsync(parentTask, createdRestoreTasks, TransferTaskType.Restore, ct);
     }
 
@@ -327,6 +336,7 @@ public sealed class RelocationService(
 
     private async Task<Dictionary<long, int>> BuildClearanceLifoRanksAsync(long parentTaskId, CancellationToken ct)
     {
+        // 最后完成清障的容器位于巷道最里侧，恢复时必须最先归位（rank=0），依次由里到外恢复才不会互相挡道
         var childTasks = await tasks.ListChildrenAsync(parentTaskId, ct);
         var completedClearances = childTasks
             .Where(t => t.Type == TransferTaskType.Clearance

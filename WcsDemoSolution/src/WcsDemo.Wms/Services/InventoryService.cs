@@ -31,7 +31,7 @@ public sealed record ContainerView(
     string? OriginalLocationCode = null,
     string? StagedByTaskNo = null);
 
-/// <summary>库存流水只读视图。</summary>
+/// <summary>库存流水只读视图（支持已重建历史库位编码的回溯展示）。</summary>
 public sealed record InventoryTransactionView(
     long Id,
     InventoryTransactionType Type,
@@ -55,6 +55,7 @@ public sealed record InventoryTransactionView(
 /// <summary>库存容器与流水查询服务。</summary>
 public interface IInventoryService
 {
+    /// <summary>按物料、状态与批次号筛选查询在库/暂存/出库容器视图。</summary>
     Task<IReadOnlyList<ContainerView>> ListContainersAsync(
         string? sku = null,
         long? itemId = null,
@@ -62,14 +63,20 @@ public interface IInventoryService
         string? batchNo = null,
         CancellationToken ct = default);
 
+    /// <summary>按主键查询单个容器详情视图。</summary>
     Task<ContainerView?> GetContainerByIdAsync(long id, CancellationToken ct = default);
 
+    /// <summary>查询最近库存流水或指定容器的完整流水记录。</summary>
+    /// <param name="containerId">可选容器主键；为空时按时间倒序取全局最近流水。</param>
+    /// <param name="take">单次最大返回条数（1–500）。</param>
+    /// <param name="ct">取消令牌。</param>
     Task<IReadOnlyList<InventoryTransactionView>> ListTransactionsAsync(
         long? containerId = null,
         int take = 100,
         CancellationToken ct = default);
 }
 
+/// <summary>库存容器与流水查询服务实现。</summary>
 public sealed class InventoryService(
     IContainerRepository containers,
     IItemRepository items,
@@ -283,6 +290,7 @@ public sealed class InventoryService(
             return [];
 
         var matchedTasks = await tasks.ListByOrderNosAsync(fallbackOrderNos, ct);
+        // 仅当 OrderNo 唯一对应 1 条 TransferTask 时才回溯 SourceCode/TargetCode，避免多明细单据错配
         return matchedTasks
             .Where(t => !string.IsNullOrWhiteSpace(t.OrderNo))
             .GroupBy(t => t.OrderNo!, StringComparer.Ordinal)

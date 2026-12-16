@@ -11,6 +11,13 @@ public sealed record LayoutCellDraft(
     GridDirection Connectivity);
 
 /// <summary>布局设备实例草稿。</summary>
+/// <param name="DeviceId">设备唯一编号。</param>
+/// <param name="Kind">设备类型。</param>
+/// <param name="Port">模拟器监听 TCP 端口号。</param>
+/// <param name="Row">初始排坐标（1 基）。</param>
+/// <param name="Column">初始列坐标（1 基）。</param>
+/// <param name="Layer">初始层坐标（1 基）。</param>
+/// <param name="InitialBattery">初始电量（%）；穿梭车未指定时校验阶段默认归一化为 100。</param>
 public sealed record LayoutDeviceDraft(
     string DeviceId,
     DeviceKind Kind,
@@ -27,7 +34,7 @@ public sealed record LayoutChargingStationDraft(
     int Row,
     int Column);
 
-/// <summary>布局缓冲位草稿（已发布视图会填充数据库主键 Id）。</summary>
+/// <summary>布局缓冲位草稿（发布草稿时 <paramref name="Id"/> 为空，已发布视图会填充持久化主键 <c>BufferPosition.Id</c>）。</summary>
 public sealed record LayoutBufferDraft(
     string Code,
     int Layer,
@@ -94,7 +101,7 @@ public sealed record SimulatorDeviceDto(
     int Layer,
     double InitialBattery);
 
-/// <summary>导出至模拟器的充电桩坐标。</summary>
+/// <summary>导出至模拟器的充电桩坐标（注意字段顺序为 Layer, Column, Row 以匹配模拟器 JSON 契约）。</summary>
 public sealed record SimulatorChargingStationDto(int Layer, int Column, int Row);
 
 /// <summary>导出至模拟器的故障注入参数。</summary>

@@ -10,6 +10,13 @@ using WcsDemo.Wms.Grid;
 namespace WcsDemo.Wms.Services;
 
 /// <summary>人工介入修改库位状态与容器信息的请求 DTO。</summary>
+/// <param name="Status">目标库位状态。</param>
+/// <param name="HasContainer">修改后库位是否绑定在库容器；空闲/锁定/禁用态必须为 <see langword="false"/>，占用/预留态必须为 <see langword="true"/>。</param>
+/// <param name="ContainerBarcode">容器条码（有货时必填）。</param>
+/// <param name="ItemId">物料主键（有货时必填）。</param>
+/// <param name="Quantity">容器内物料数量（有货时必填且大于 0）。</param>
+/// <param name="Remark">人工调整备注，同时截取前 64 字符记入库存调整流水单号。</param>
+/// <param name="BatchNo">批次号；空白时新建容器按当前北京时间切日生成，修改既有容器时保留原批次号。</param>
 public sealed record UpdateLocationManualRequest(
     LocationStatus Status,
     bool HasContainer,
@@ -22,29 +29,35 @@ public sealed record UpdateLocationManualRequest(
 /// <summary>库位查询、启禁用、人工恢复编辑与入库分配服务。</summary>
 public interface ILocationService
 {
+    /// <summary>按状态与楼层筛选查询库位列表。</summary>
     Task<IReadOnlyList<Location>> ListAsync(
         LocationStatus? status = null,
         int? layer = null,
         CancellationToken ct = default);
 
+    /// <summary>按主键查询库位。</summary>
     Task<Location?> GetByIdAsync(long id, CancellationToken ct = default);
 
+    /// <summary>启用处于禁用状态的库位。</summary>
     Task<Location> EnableAsync(
         long id,
         string? operatorName = null,
         CancellationToken ct = default);
 
+    /// <summary>禁用空闲库位。</summary>
     Task<Location> DisableAsync(
         long id,
         string? operatorName = null,
         CancellationToken ct = default);
 
+    /// <summary>在事务内人工修正库位状态及其绑定容器，并记录调整流水与操作日志。</summary>
     Task<Location> UpdateManuallyAsync(
         long id,
         UpdateLocationManualRequest request,
         string? operatorName = null,
         CancellationToken ct = default);
 
+    /// <summary>委托入库库位分配策略为指定物料分配目标空库位。</summary>
     Task<Location?> AllocateForInboundAsync(
         long itemId,
         IReadOnlySet<long>? excludedLocationIds = null,
@@ -52,6 +65,7 @@ public interface ILocationService
         CancellationToken ct = default);
 }
 
+/// <summary>库位查询、启禁用、人工恢复编辑与入库分配服务实现。</summary>
 public sealed class LocationService(
     ILocationRepository locations,
     ILocationAllocationStrategy allocationStrategy,
@@ -208,6 +222,7 @@ public sealed class LocationService(
 
                     if (oldItemId != item.Id)
                     {
+                        // 更换物料时拆分为“原物料出库调整 + 新物料入库调整”两条流水，保证分 SKU 账目平衡
                         await transactions.AddAsync(
                             new InventoryTransaction(
                                 InventoryTransactionType.ManualAdjust,
@@ -258,6 +273,7 @@ public sealed class LocationService(
                     else if (!string.Equals(oldBarcode, barcode, StringComparison.Ordinal)
                         || !string.Equals(oldBatchNo, existing.BatchNo, StringComparison.Ordinal))
                     {
+                        // 数量与物料未变但条码或批次号变更时，记录同库位审计流水留痕
                         await transactions.AddAsync(
                             new InventoryTransaction(
                                 InventoryTransactionType.ManualAdjust,

@@ -6,6 +6,7 @@ namespace WcsDemo.Wms.Grid;
 /// <summary>统一库位编码定义。</summary>
 public static class LocationCode
 {
+    /// <summary>按排、列、层格式化标准库位编码（例如 <c>R1-C02-L01</c>）。</summary>
     public static string Format(int row, int column, int layer) =>
         $"R{row}-C{column:D2}-L{layer:D2}";
 }
@@ -14,6 +15,7 @@ public static class LocationCode
 public readonly record struct GridCoord(int Layer, int Row, int Column);
 
 /// <summary>WMS 侧内存网格拓扑：用于可达性校验与 0-1 BFS 清障规划。</summary>
+/// <remarks>基于某一布局快照与当前库位/缓冲位主键构建，属于不可变拓扑视图；库存或库位变化需由调用方维护阻挡集合或重建实例。</remarks>
 public sealed class WmsGridGraph
 {
     private readonly Dictionary<GridCoord, GridCell> _cells;
@@ -48,10 +50,13 @@ public sealed class WmsGridGraph
         _conveyorSet = conveyorSet;
     }
 
+    /// <summary>仓库总排数。</summary>
     public int Rows { get; }
 
+    /// <summary>仓库总列数。</summary>
     public int Columns { get; }
 
+    /// <summary>仓库总层数。</summary>
     public int Layers { get; }
 
     /// <summary>从仓库、网格单元、库位与缓冲位集合构建内存拓扑图。</summary>
@@ -104,6 +109,7 @@ public sealed class WmsGridGraph
             conveyorSet);
     }
 
+    /// <summary>获取指定层的提升机井道口坐标列表。</summary>
     public IReadOnlyList<GridCoord> GetHoistAccessCoords(int layer) =>
         _hoistAccessByLayer.TryGetValue(layer, out var list) ? list : [];
 
@@ -121,12 +127,15 @@ public sealed class WmsGridGraph
     public bool IsHoistAccess(GridCoord coord) =>
         _cells.TryGetValue(coord, out var cell) && cell.Kind == GridCellKind.HoistAccess;
 
+    /// <summary>尝试按网格坐标查找对应的库位主键。</summary>
     public bool TryGetLocationId(GridCoord coord, out long locationId) =>
         _locationIdByCoord.TryGetValue(coord, out locationId);
 
+    /// <summary>尝试按网格坐标查找对应的缓冲位主键。</summary>
     public bool TryGetBufferId(GridCoord coord, out long bufferId) =>
         _bufferIdByCoord.TryGetValue(coord, out bufferId);
 
+    /// <summary>枚举指定格按双向联通掩码可水平直达的相邻坐标。</summary>
     public IEnumerable<GridCoord> GetNeighbors(GridCoord coord)
     {
         if (!_cells.TryGetValue(coord, out var cell))
@@ -155,6 +164,10 @@ public sealed class WmsGridGraph
     }
 
     /// <summary>空车视角（不避让有货库位）BFS 寻路，用于布局可达校验与清障车前往阻挡格校验；永不借道同层 HoistAccess。</summary>
+    /// <param name="starts">允许出发的起点坐标集合。</param>
+    /// <param name="target">目标坐标。</param>
+    /// <param name="allowHoistAccessGoal">是否允许终点本身为提升机井道口格（跨层换乘前段需设为 <see langword="true"/>）。</param>
+    /// <returns>存在合法路径时返回 <see langword="true"/>。</returns>
     public bool CanEmptyShuttleReach(
         IReadOnlyList<GridCoord> starts,
         GridCoord target,
@@ -196,7 +209,11 @@ public sealed class WmsGridGraph
         return false;
     }
 
-    /// <summary>空车视角（不避让有货库位）同层 BFS 最短步数；坐标不存在或不可达时返回 null；永不借道同层 HoistAccess。</summary>
+    /// <summary>空车视角（不避让有货库位）同层 BFS 最短步数；坐标不存在或不可达时返回 <see langword="null"/>；永不借道同层 HoistAccess。</summary>
+    /// <param name="start">起点坐标。</param>
+    /// <param name="target">目标坐标（必须与起点同层）。</param>
+    /// <param name="allowHoistAccessGoal">是否允许终点本身为提升机井道口格。</param>
+    /// <returns>同层最短网格步数；不可达或跨层时返回 <see langword="null"/>。</returns>
     public int? FindEmptyShuttleDistance(
         GridCoord start,
         GridCoord target,
@@ -256,6 +273,7 @@ public sealed class WmsGridGraph
             var (current, canExitHorizontally) = queue.Dequeue();
             var currentIsHoist = IsHoistAccess(current);
 
+            // 仅允许在非井道口格或刚经提升机垂直落层后横向走出，防止同层借道穿出井道口
             if (canExitHorizontally)
             {
                 foreach (var next in GetNeighbors(current))
@@ -276,6 +294,7 @@ public sealed class WmsGridGraph
                     if (layer == current.Layer)
                         continue;
 
+                    // 同一井道 (Row, Column) 在目标层存在配对 HoistAccess 时，垂直跃迁后解锁该层水平走出权限
                     var liftTarget = new GridCoord(layer, current.Row, current.Column);
                     if (IsHoistAccess(liftTarget) && visited.Add(liftTarget))
                     {
@@ -291,8 +310,14 @@ public sealed class WmsGridGraph
     /// <summary>
     /// 0-1 BFS：计算载货穿梭车从 <paramref name="starts"/> 到 <paramref name="target"/>
     /// 最少需要清除的阻挡库位（按从起点到终点顺序返回 LocationId）。
-    /// 起点与终点自身不计为阻挡；有货缓冲位作为中间格时不可穿越；同层永不借道 HoistAccess；返回 null 表示拓扑不可达。
+    /// 起点与终点自身不计为阻挡；有货缓冲位作为中间格时不可穿越；同层永不借道 HoistAccess；返回 <see langword="null"/> 表示拓扑不可达。
     /// </summary>
+    /// <param name="starts">候选起点坐标列表（多入口时同步入队求全局最小清障链）。</param>
+    /// <param name="target">目标网格坐标。</param>
+    /// <param name="blockedLocationIds">当前被视为障碍的库位主键集合。</param>
+    /// <param name="blockedBufferIds">当前已有暂存容器的缓冲位主键集合（不可作为中间格穿越）。</param>
+    /// <param name="allowHoistAccessGoal">是否允许终点本身为提升机井道口格。</param>
+    /// <returns>最优路径上经过的阻挡库位主键序列（空列表表示直接可达）；拓扑不可达时返回 <see langword="null"/>。</returns>
     public IReadOnlyList<long>? FindMinBlockerChain(
         IReadOnlyList<GridCoord> starts,
         GridCoord target,
@@ -338,6 +363,7 @@ public sealed class WmsGridGraph
                 if (next != target && blockedBufferIds.Contains(GetBufferOrZero(next)))
                     continue;
 
+                // 0-1 BFS 双端队列：无阻挡格代价为 0 插入队首，有货阻挡库位代价为 1 插入队尾以保证最少清障数最优
                 var stepCost = next != target && IsBlockedLocation(next, blockedLocationIds) ? 1 : 0;
                 var candidate = currentDist + stepCost;
                 if (dist.TryGetValue(next, out var prevDist) && prevDist <= candidate)

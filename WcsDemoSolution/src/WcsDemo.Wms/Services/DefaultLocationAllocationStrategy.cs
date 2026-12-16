@@ -11,6 +11,7 @@ public sealed class DefaultLocationAllocationStrategy(
     IContainerRepository containers,
     IReachabilityService reachabilityService) : ILocationAllocationStrategy
 {
+    /// <summary>按候选评分排序后，先尝试零清障直达空库位，无直达时再回退到可清障空库位。</summary>
     public async Task<Location?> AllocateAsync(
         long itemId,
         IReadOnlySet<long>? excludedLocationIds = null,
@@ -90,6 +91,7 @@ public sealed class DefaultLocationAllocationStrategy(
         IReadOnlyList<Location> references,
         GridCoord? sourceConveyorCoord)
     {
+        // 有同 SKU 在库时优先贴近同款存放以形成聚集；无在库记录时退回按入库输送线距离排序
         if (references.Count > 0)
             return ComputeMinDistance(candidate, references);
 
@@ -101,6 +103,7 @@ public sealed class DefaultLocationAllocationStrategy(
         if (sourceConveyorCoord is not GridCoord conveyor)
             return 0;
 
+        // 层差权重放大至 100，确保同层空位优先于跨层（减少提升机换层开销）
         return Math.Abs(candidate.Layer - conveyor.Layer) * 100
             + Math.Abs(candidate.Row - conveyor.Row)
             + Math.Abs(candidate.Column - conveyor.Column);
@@ -114,6 +117,7 @@ public sealed class DefaultLocationAllocationStrategy(
         var minDistance = int.MaxValue;
         foreach (var reference in references)
         {
+            // 层差权重放大至 100，优先在同层邻近排/列聚集同 SKU
             var distance = Math.Abs(candidate.Layer - reference.Layer) * 100
                 + Math.Abs(candidate.Row - reference.Row)
                 + Math.Abs(candidate.Column - reference.Column);

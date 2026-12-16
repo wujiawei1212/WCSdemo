@@ -16,6 +16,7 @@ public sealed class DefaultConveyorAllocationStrategy(
     ILayoutRepository layouts,
     ITransferTaskRepository tasks) : IConveyorAllocationStrategy
 {
+    /// <summary>按同层优先、活跃负载最低、空车步数最短及设备编号字典序为出库库位择优分配输送线。</summary>
     public async Task<DeviceInstance> AllocateForOutboundAsync(
         Location sourceLocation,
         IReadOnlyDictionary<string, int>? batchAssignedCounts = null,
@@ -85,6 +86,7 @@ public sealed class DefaultConveyorAllocationStrategy(
         foreach (var conveyor in conveyors)
             loadByConveyor[conveyor.DeviceId] = 0;
 
+        // 将待取货（WaitingPickup）也计入负载：货托尚未离开输送线取货位前仍会占用出入口节拍
         var queuedTasks = await tasks.ListQueuedAsync(ct);
         var executingTasks = await tasks.ListAllAsync(
             status: TransferTaskStatus.Executing,
@@ -96,6 +98,7 @@ public sealed class DefaultConveyorAllocationStrategy(
         AccumulateTaskLoads(loadByConveyor, executingTasks);
         AccumulateTaskLoads(loadByConveyor, waitingPickupTasks);
 
+        // 叠加同一出库单批内前置明细已选中的计数，防止多托出库全挤向同一输送线
         if (batchAssignedCounts is not null)
         {
             foreach (var (deviceId, count) in batchAssignedCounts)

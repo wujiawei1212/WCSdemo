@@ -8,6 +8,7 @@ namespace WcsDemo.Wms.Services;
 /// </summary>
 public sealed class FifoOutboundAllocationStrategy : IOutboundAllocationStrategy
 {
+    /// <summary>按 FIFO 顺序精确匹配整托库存（容器数量必须与明细数量相等，且跳过同单已预留容器与库位）。</summary>
     public OutboundAllocationCandidate? SelectForLine(
         OutboundOrderLine line,
         IReadOnlyList<OutboundAllocationCandidate> candidates,
@@ -19,6 +20,7 @@ public sealed class FifoOutboundAllocationStrategy : IOutboundAllocationStrategy
         ArgumentNullException.ThrowIfNull(usedContainerIds);
         ArgumentNullException.ThrowIfNull(usedLocationIds);
 
+        // 仅支持整托精确匹配（Quantity == line.Quantity），不拆托拣选
         return candidates
             .Where(c =>
                 c.Container.Status == ContainerStatus.InStock

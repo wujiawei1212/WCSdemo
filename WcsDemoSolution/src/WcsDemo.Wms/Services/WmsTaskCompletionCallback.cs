@@ -22,11 +22,13 @@ public sealed class WmsTaskCompletionCallback(
     IRelocationService relocation,
     IUnitOfWork unitOfWork) : ITaskCompletionCallback
 {
+    /// <summary>在事务内处理搬运任务完成回调：更新任务状态、库存/库位/单据落账，并在主任务完成后触发清障容器 LIFO 恢复。</summary>
     public async Task OnTaskCompletedAsync(long transferTaskId, CancellationToken cancellationToken = default)
     {
         var task = await tasks.GetByIdAsync(transferTaskId, cancellationToken)
             ?? throw new KeyNotFoundException($"搬运任务 {transferTaskId} 不存在");
 
+        // 充电、离桩、让路等设备控制类任务不涉及 WMS 库存或库位状态变更，直接跳过
         if (task.Type is TransferTaskType.Charge
             or TransferTaskType.IdleCharge
             or TransferTaskType.LeaveCharger
@@ -68,6 +70,7 @@ public sealed class WmsTaskCompletionCallback(
         }, cancellationToken);
     }
 
+    /// <summary>处理搬运任务失败回调：记录故障事件与日志、同步将关联移库/清障/恢复单置为失败，并保留现场不回滚已完成清障。</summary>
     public async Task OnTaskFailedAsync(
         long transferTaskId,
         string errorCode,
@@ -112,6 +115,7 @@ public sealed class WmsTaskCompletionCallback(
 
     private static void EnsureTaskCompleted(TransferTask task)
     {
+        // 兼容直跳完成（单元测试或快捷仿真）、执行中完成、以及出库待取货（WaitingPickup）人工/自动确认取货三种收敛路径
         if (task.Status == TransferTaskStatus.Queued)
         {
             task.Start();
@@ -299,6 +303,7 @@ public sealed class WmsTaskCompletionCallback(
 
         moveOrder.Complete();
 
+        // 全部清障子任务均已完成时，解除父任务的 WaitingForClearance 门禁，允许 WCS 调度器派发主任务
         var children = await tasks.ListChildrenAsync(parentTaskId, ct);
         var clearanceChildren = children.Where(c => c.Type == TransferTaskType.Clearance).ToList();
         if (clearanceChildren.Count > 0
