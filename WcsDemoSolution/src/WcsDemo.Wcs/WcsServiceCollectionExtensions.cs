@@ -12,6 +12,13 @@ namespace WcsDemo.Wcs;
 /// <summary>WCS 引擎与设备驱动依赖注入扩展。</summary>
 public static class WcsServiceCollectionExtensions
 {
+    /// <summary>
+    /// 注册 WCS 调度引擎、设备通信驱动、内存状态/预约组件及面向 API 的控制服务。
+    /// </summary>
+    /// <remarks>
+    /// <see cref="WcsEngine"/> 同时以单例、<see cref="IWcsEngineControl"/> 与后台托管服务三种角色暴露同一实例，
+    /// 保证 API 控制指令与单调度循环共享同一内存状态。
+    /// </remarks>
     public static IServiceCollection AddWcsEngine(
         this IServiceCollection services,
         IConfiguration configuration)

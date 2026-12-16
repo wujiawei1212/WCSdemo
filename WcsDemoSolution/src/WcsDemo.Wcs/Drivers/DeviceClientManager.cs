@@ -8,18 +8,27 @@ using WcsDemo.Contracts.Protocol.Messages;
 
 namespace WcsDemo.Wcs.Drivers;
 
-/// <summary>管理全部设备 TCP 连接与按设备 Id 路由出站指令。</summary>
+/// <summary>
+/// 管理全部设备 TCP 连接与按设备 Id 路由出站指令。
+/// </summary>
+/// <remarks>
+/// 每台设备拥有独立的 <see cref="TcpDeviceConnection"/> 读写长连接，
+/// 所有入站事件统一写入单个无界 <see cref="Channel{T}"/>，并关闭同步延续（<c>AllowSynchronousContinuations = false</c>），
+/// 防止设备读协程线程直接抢占或阻塞 <c>WcsEngine</c> 单消费循环。
+/// </remarks>
 public sealed class DeviceClientManager : IDeviceClientManager
 {
     private readonly WcsOptions _options;
     private readonly TimeProvider _timeProvider;
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger<DeviceClientManager> _logger;
+    // 单消费者 + 禁止同步延续：确保多设备 TCP 收包线程不会同步回调进入引擎状态机
     private readonly Channel<DeviceChannelEvent> _events = Channel.CreateUnbounded<DeviceChannelEvent>(
         new UnboundedChannelOptions { SingleReader = true, AllowSynchronousContinuations = false });
     private readonly ConcurrentDictionary<string, TcpDeviceConnection> _connections =
         new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>初始化设备连接管理器。</summary>
     public DeviceClientManager(
         IOptions<WcsOptions> options,
         TimeProvider timeProvider,
@@ -31,15 +40,19 @@ public sealed class DeviceClientManager : IDeviceClientManager
         _logger = loggerFactory.CreateLogger<DeviceClientManager>();
     }
 
+    /// <inheritdoc />
     public ChannelReader<DeviceChannelEvent> Events => _events.Reader;
 
+    /// <inheritdoc />
     public void PostWakeup(string reason) =>
         _events.Writer.TryWrite(new EngineWakeupEvent(reason, _timeProvider.GetUtcNow()));
 
+    /// <inheritdoc />
     public async Task SyncDevicesAsync(IReadOnlyList<DeviceEndpoint> endpoints, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
 
+        // 先整体释放旧连接再按新端点建连，避免布局重载端口变更时新旧连接并存串台
         var oldConnections = _connections.Values.ToList();
         _connections.Clear();
         foreach (var old in oldConnections)
@@ -61,6 +74,7 @@ public sealed class DeviceClientManager : IDeviceClientManager
         _logger.LogInformation("设备连接池已同步，共 {Count} 台设备", _connections.Count);
     }
 
+    /// <inheritdoc />
     public Task<bool> SendTaskRequestAsync(
         string deviceId,
         string correlationId,
@@ -80,6 +94,7 @@ public sealed class DeviceClientManager : IDeviceClientManager
         return Task.FromResult(conn.TryEnqueue(envelope));
     }
 
+    /// <inheritdoc />
     public Task<bool> SendClearFaultAsync(
         string deviceId,
         string correlationId,
@@ -97,6 +112,7 @@ public sealed class DeviceClientManager : IDeviceClientManager
         return Task.FromResult(conn.TryEnqueue(envelope));
     }
 
+    /// <inheritdoc />
     public Task<bool> SendStatusQueryAsync(
         string deviceId,
         string correlationId,
@@ -114,6 +130,7 @@ public sealed class DeviceClientManager : IDeviceClientManager
         return Task.FromResult(conn.TryEnqueue(envelope));
     }
 
+    /// <inheritdoc />
     public Task<bool> SendResetDeviceAsync(
         string deviceId,
         CancellationToken cancellationToken = default)
@@ -130,6 +147,7 @@ public sealed class DeviceClientManager : IDeviceClientManager
         return Task.FromResult(conn.TryEnqueue(envelope));
     }
 
+    /// <inheritdoc />
     public Task<bool> SendSetConveyorStateAsync(
         string deviceId,
         DeviceState state,
@@ -148,6 +166,7 @@ public sealed class DeviceClientManager : IDeviceClientManager
         return Task.FromResult(conn.TryEnqueue(envelope));
     }
 
+    /// <inheritdoc />
     public Task<bool> SendStopChargingAsync(
         string deviceId,
         CancellationToken cancellationToken = default)
@@ -164,12 +183,15 @@ public sealed class DeviceClientManager : IDeviceClientManager
         return Task.FromResult(conn.TryEnqueue(envelope));
     }
 
+    /// <inheritdoc />
     public bool IsConnected(string deviceId) =>
         _connections.TryGetValue(deviceId, out var conn) && conn.IsConnected;
 
+    /// <inheritdoc />
     public int GetConnectedCount() =>
         _connections.Values.Count(c => c.IsConnected);
 
+    /// <summary>释放全部设备 TCP 连接并关闭统一事件通道写入端。</summary>
     public async ValueTask DisposeAsync()
     {
         var list = _connections.Values.ToList();

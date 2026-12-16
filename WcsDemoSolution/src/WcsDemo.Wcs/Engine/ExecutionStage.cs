@@ -86,9 +86,10 @@ public sealed record InFlightStep(
     string Command,
     DateTimeOffset DispatchedAt);
 
-/// <summary>内存中的分段移动会话（对应设计 5.8.3）。</summary>
+/// <summary>内存中的分段移动会话（按逐格/滑动窗口下发同层移动指令并跟踪等待态）。</summary>
 public sealed class MoveSession
 {
+    /// <summary>创建同层分段移动会话。</summary>
     public MoveSession(
         string deviceId,
         GridCoord target,
@@ -101,26 +102,35 @@ public sealed class MoveSession
         RemainingPath = new List<GridCoord>(fullPath);
     }
 
+    /// <summary>执行移动的穿梭车设备编号。</summary>
     public string DeviceId { get; }
 
+    /// <summary>本段移动的目标坐标。</summary>
     public GridCoord Target { get; }
 
+    /// <summary>本段移动是否处于载货状态（决定改道时是否避让有货库位）。</summary>
     public bool IsLoaded { get; }
 
+    /// <summary>当前剩余未完成路径（索引 0 为车辆当前已确认物理位置）。</summary>
     public List<GridCoord> RemainingPath { get; set; }
 
+    /// <summary>是否正因前方空间资源冲突而处于等待状态。</summary>
     public bool IsWaiting { get; set; }
 
+    /// <summary>开始等待资源的时间戳（用于判定是否触发改道或让道）。</summary>
     public DateTimeOffset? WaitingSince { get; set; }
 
+    /// <summary>当前导致阻塞的空间预约资源键。</summary>
     public string? WaitingResourceKey { get; set; }
 
+    /// <summary>最近一次向前端推送等待事件的时间（用于节流防刷屏）。</summary>
     public DateTimeOffset? LastWaitingNotifyAt { get; set; }
 }
 
 /// <summary>WcsEngine 内存中维护的单个运行中任务上下文。</summary>
 public sealed class TaskExecutionContext
 {
+    /// <summary>初始化任务运行时执行上下文。</summary>
     public TaskExecutionContext(
         long taskId,
         string taskNo,
@@ -135,36 +145,49 @@ public sealed class TaskExecutionContext
         StageQueue = new Queue<ExecutionStage>(stages);
     }
 
+    /// <summary>搬运任务数据库主键。</summary>
     public long TaskId { get; }
 
+    /// <summary>搬运任务业务编号。</summary>
     public string TaskNo { get; }
 
+    /// <summary>搬运任务类型。</summary>
     public TransferTaskType TaskType { get; }
 
+    /// <summary>分配执行本任务的穿梭车设备编号。</summary>
     public string AssignedShuttleId { get; }
 
+    /// <summary>尚未开始执行的后续阶段队列。</summary>
     public Queue<ExecutionStage> StageQueue { get; }
 
+    /// <summary>当前正在推进的执行阶段。</summary>
     public ExecutionStage? CurrentStage { get; set; }
 
+    /// <summary>当前同层移动阶段对应的分段移动会话。</summary>
     public MoveSession? ActiveMoveSession { get; set; }
 
+    /// <summary>跨层阶段（<see cref="HoistTransferStage"/>）当前的 6 态子状态。</summary>
     public HoistTransferSubState HoistSubState { get; set; }
 
     /// <summary>当前任务在途步骤集合（按 CorrelationId 索引，支持同一任务同时驱动穿梭车与提升机）。</summary>
     public Dictionary<string, InFlightStep> InFlightSteps { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>当前是否存在任意尚未收到终态回报的在途设备指令。</summary>
     public bool HasAnyInFlight => InFlightSteps.Count > 0;
 
+    /// <summary>判断指定设备在本任务下是否已有在途指令（防止同设备并发重复下发）。</summary>
     public bool HasInFlightForDevice(string deviceId) =>
         InFlightSteps.Values.Any(s => string.Equals(s.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>按关联号查找在途指令记录。</summary>
     public bool TryGetInFlightByCorrelation(string correlationId, out InFlightStep step) =>
         InFlightSteps.TryGetValue(correlationId, out step!);
 
+    /// <summary>登记一条新下发的在途设备指令。</summary>
     public void AddInFlight(InFlightStep step) =>
         InFlightSteps[step.CorrelationId] = step;
 
+    /// <summary>移除并返回已完结（完成/失败/超时）的在途指令记录。</summary>
     public bool RemoveInFlight(string correlationId, out InFlightStep? removed)
     {
         if (InFlightSteps.Remove(correlationId, out var step))
@@ -177,14 +200,19 @@ public sealed class TaskExecutionContext
         return false;
     }
 
+    /// <summary>任务步骤落库使用的下一个递增段序号。</summary>
     public int NextSegmentIndex { get; set; }
 
+    /// <summary>非移动类阶段（如等待提升机/输送线口）开始等待资源的时间戳。</summary>
     public DateTimeOffset? ResourceWaitSince { get; set; }
 
+    /// <summary>非移动类阶段当前等待的资源标识键。</summary>
     public string? ResourceWaitKey { get; set; }
 
+    /// <summary>最近一次推送资源等待通知的时间（用于节流）。</summary>
     public DateTimeOffset? LastWaitNotifyAt { get; set; }
 
+    /// <summary>累计改道成功次数（记录历史调度调整次数）。</summary>
     public int RerouteCount { get; set; }
 
     /// <summary>本次任务执行周期内改道失败次数（不含改道成功与切梯成功）。</summary>

@@ -12,11 +12,15 @@ public sealed class SpaceReservationManager
     private readonly Lock _gate = new();
     private readonly Dictionary<ReservationResourceKey, ReservationEntry> _reservations = new();
 
+    /// <summary>初始化空间预约管理器。</summary>
     public SpaceReservationManager(TimeProvider timeProvider)
     {
         _timeProvider = timeProvider;
     }
 
+    /// <summary>
+    /// 登记设备当前实际占用的物理格，并清理该设备残留的其他 <see cref="ReservationKind.Physical"/> 物理格。
+    /// </summary>
     public void RegisterPhysicalCell(string deviceId, GridCoord coord, long? taskId = null)
     {
         var key = ReservationResourceKey.Cell(coord);
@@ -36,6 +40,7 @@ public sealed class SpaceReservationManager
 
             if (_reservations.TryGetValue(key, out var existing))
             {
+                // 若目标格当前已被他车预约/占用，不强行覆盖，由状态上报或调度避让继续跟踪
                 if (!string.Equals(existing.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
                     return;
 
@@ -53,6 +58,9 @@ public sealed class SpaceReservationManager
         }
     }
 
+    /// <summary>
+    /// 原子申请“当前格（Physical）+ 前方 N 格（Window）”移动滑动窗口；任一格冲突或相向对冲即全量回退失败。
+    /// </summary>
     public bool TryAcquireMoveWindow(
         string deviceId,
         long taskId,
@@ -112,6 +120,7 @@ public sealed class SpaceReservationManager
                 planned.Add((key, kind, dir));
             }
 
+            // 先完整预检全窗口并暂存待写入项，确保任意一格冲突时不留下半截局部窗口锁
             foreach (var (key, kind, dir) in planned)
             {
                 _reservations[key] = new ReservationEntry(key, deviceId, taskId, kind, dir, now);
@@ -121,6 +130,7 @@ public sealed class SpaceReservationManager
         }
     }
 
+    /// <summary>单步移动推进后释放离开的上一格，并将当前格晋升为 <see cref="ReservationKind.Physical"/> 物理占用。</summary>
     public void AdvanceMoveWindow(string deviceId, GridCoord previousCoord, GridCoord currentCoord, bool clearDirection = false)
     {
         var prevKey = ReservationResourceKey.Cell(previousCoord);
@@ -154,6 +164,7 @@ public sealed class SpaceReservationManager
         }
     }
 
+    /// <summary>释放设备名下除当前物理格之外的所有多余前瞻窗口格（用于改道、让步等待或异常收尾）。</summary>
     public void ReleaseUnusedWindow(string deviceId, GridCoord keepPhysicalCoord)
     {
         var keepKey = ReservationResourceKey.Cell(keepPhysicalCoord);
@@ -346,6 +357,9 @@ public sealed class SpaceReservationManager
         }
     }
 
+    /// <summary>
+    /// 申请提升机井道独占锁（用于空箱呼梯或载车跨层升降），同步校验轿厢与目标层井道口未被非预期车辆占用。
+    /// </summary>
     public bool TryAcquireHoistShaft(
         string hoistId,
         long taskId,
@@ -368,6 +382,7 @@ public sealed class SpaceReservationManager
                 return false;
             }
 
+            // 校验轿厢归属：空箱呼梯时必须为空或属于指定穿梭车，载车升降时必须属于当前乘梯穿梭车
             if (_reservations.TryGetValue(cabinKey, out var cabinHolder)
                 && (allowedShuttleInCabin is null
                     || !string.Equals(cabinHolder.DeviceId, allowedShuttleInCabin, StringComparison.OrdinalIgnoreCase)))
@@ -376,6 +391,7 @@ public sealed class SpaceReservationManager
                 return false;
             }
 
+            // 校验目标层井道口：不允许其他穿梭车抢占目标层出口，防止载车/空箱到达后无法对接
             if (_reservations.TryGetValue(accessKey, out var accessHolder)
                 && !string.Equals(accessHolder.DeviceId, hoistId, StringComparison.OrdinalIgnoreCase)
                 && (allowedShuttleAtTargetAccess is null
@@ -391,7 +407,7 @@ public sealed class SpaceReservationManager
         }
     }
 
-    /// <summary>释放指定提升机的井道锁；指定 expectedTaskId 时仅归属匹配才释放。</summary>
+    /// <summary>释放指定提升机的井道锁；指定 <paramref name="expectedTaskId"/> 时仅归属匹配才释放，防止旧任务误释新任务井道锁。</summary>
     public void ReleaseHoistShaft(string hoistId, long? expectedTaskId = null)
     {
         var shaftKey = ReservationResourceKey.HoistShaft(hoistId);
@@ -428,6 +444,7 @@ public sealed class SpaceReservationManager
         }
     }
 
+    /// <summary>释放跨层接驳锁（轿厢 + 目标层井道口），并可在出梯格同步登记穿梭车新的物理占位。</summary>
     public void ReleaseHoistTransfer(string shuttleId, string hoistId, int targetLayer, GridCoord? keepPhysicalCoord = null)
     {
         var cabinKey = ReservationResourceKey.HoistCabin(hoistId);
@@ -642,6 +659,7 @@ public sealed class SpaceReservationManager
         return result;
     }
 
+    /// <summary>返回除指定设备自身外，当前被占用的精确充电桩坐标集合（供寻路避让）。</summary>
     public HashSet<GridCoord> GetOccupiedChargingStationCoords(string excludeDeviceId)
     {
         lock (_gate)
@@ -656,6 +674,7 @@ public sealed class SpaceReservationManager
         }
     }
 
+    /// <summary>返回其他设备当前持有的全部单元格坐标集合（含物理格与前瞻窗口格）。</summary>
     public HashSet<GridCoord> GetOccupiedCellsByOthers(string excludeDeviceId)
     {
         lock (_gate)
@@ -714,6 +733,7 @@ public sealed class SpaceReservationManager
         }
     }
 
+    /// <summary>检查提升机轿厢是否空闲（或恰好被允许的指定设备预留）。</summary>
     public bool IsHoistCabinFree(string hoistId, string? allowedDeviceId = null)
     {
         var cabinKey = ReservationResourceKey.HoistCabin(hoistId);
@@ -733,6 +753,7 @@ public sealed class SpaceReservationManager
             return !_reservations.ContainsKey(shaftKey);
     }
 
+    /// <summary>释放指定设备持有的全部单元格占位与移动窗口预约。</summary>
     public void ReleasePhysicalCell(string deviceId)
     {
         lock (_gate)
@@ -747,6 +768,7 @@ public sealed class SpaceReservationManager
         }
     }
 
+    /// <summary>释放指定设备持有的非输送线口预约（如断线清理时保留 <see cref="ReservationResourceType.ConveyorPort"/> 业务锁）。</summary>
     public void ReleaseAllForDevice(string deviceId)
     {
         lock (_gate)
@@ -762,12 +784,14 @@ public sealed class SpaceReservationManager
         }
     }
 
+    /// <summary>清空全部内存空间预约（用于布局切换或全量重置）。</summary>
     public void ClearAll()
     {
         lock (_gate)
             _reservations.Clear();
     }
 
+    /// <summary>导出当前活动空间预约的稳定排序只读快照。</summary>
     public IReadOnlyList<ReservationEntry> GetSnapshot()
     {
         lock (_gate)

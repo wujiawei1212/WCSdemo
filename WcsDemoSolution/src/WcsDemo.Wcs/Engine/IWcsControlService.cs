@@ -34,16 +34,22 @@ public sealed record ReservationViewDto(
 /// <summary>面向 API 的设备控制、预约查看与失败任务重发服务。</summary>
 public interface IWcsControlService
 {
+    /// <summary>查询当前布局全部设备的内存实时状态列表。</summary>
     Task<IReadOnlyList<DeviceViewDto>> ListDevicesAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>按设备编号查询单台设备的实时状态视图。</summary>
     Task<DeviceViewDto> GetDeviceAsync(string deviceId, CancellationToken cancellationToken = default);
 
+    /// <summary>查询当前所有活动空间预约条目（含物理占格、移动窗口与独占设备锁）。</summary>
     IReadOnlyList<ReservationViewDto> ListReservations();
 
+    /// <summary>向指定设备发送清故障复位指令，并唤醒调度引擎。</summary>
     Task ClearFaultAsync(string deviceId, string? operatorName = null, CancellationToken cancellationToken = default);
 
+    /// <summary>向指定设备发送主动状态查询报文。</summary>
     Task QueryStatusAsync(string deviceId, CancellationToken cancellationToken = default);
 
+    /// <summary>人工将失败任务重新放回调度队列（同步校验关联单据及库位恢复前置条件）。</summary>
     Task<TransferTask> RequeueTaskAsync(
         long taskId,
         string? operatorName = null,

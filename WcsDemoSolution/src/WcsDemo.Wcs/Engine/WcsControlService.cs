@@ -34,12 +34,14 @@ public sealed class WcsControlService(
     IServiceScopeFactory scopeFactory,
     IUnitOfWork unitOfWork) : IWcsControlService
 {
+    /// <inheritdoc />
     public Task<IReadOnlyList<DeviceViewDto>> ListDevicesAsync(CancellationToken cancellationToken = default)
     {
         IReadOnlyList<DeviceViewDto> list = stateStore.ListAll().Select(ToDto).ToArray();
         return Task.FromResult(list);
     }
 
+    /// <inheritdoc />
     public Task<DeviceViewDto> GetDeviceAsync(string deviceId, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(deviceId))
@@ -51,6 +53,7 @@ public sealed class WcsControlService(
         return Task.FromResult(ToDto(state));
     }
 
+    /// <inheritdoc />
     public IReadOnlyList<ReservationViewDto> ListReservations() =>
         reservations.GetSnapshot()
             .Select(r => new ReservationViewDto(
@@ -63,6 +66,7 @@ public sealed class WcsControlService(
                 r.AcquiredAt.ToOffset(BeijingTime.Offset)))
             .ToArray();
 
+    /// <inheritdoc />
     public async Task ClearFaultAsync(
         string deviceId,
         string? operatorName = null,
@@ -87,6 +91,7 @@ public sealed class WcsControlService(
         engineControl.NotifyWakeup($"ClearFault:{normalized}");
     }
 
+    /// <inheritdoc />
     public async Task QueryStatusAsync(string deviceId, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(deviceId))
@@ -102,6 +107,7 @@ public sealed class WcsControlService(
             throw new InvalidOperationException($"设备 {normalized} 当前离线，无法查询状态");
     }
 
+    /// <inheritdoc />
     public async Task<TransferTask> RequeueTaskAsync(
         long taskId,
         string? operatorName = null,
@@ -116,9 +122,11 @@ public sealed class WcsControlService(
             if (task.Status != TransferTaskStatus.Failed)
                 throw new DomainException($"任务 {task.TaskNo} 当前状态 {task.Status} 不能重新下发");
 
+            // 已由上层单据取消导致的失败任务严禁绕过撤单状态强行重发
             if (string.Equals(task.ErrorCode, "ORDER_CANCELLED", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException($"任务 {task.TaskNo} 关联单据已取消，禁止重新下发");
 
+            // 回位任务（Restore）失败若因原目标库位仍被占用，重发前须确认库位已空闲并重新加锁
             if (string.Equals(task.ErrorCode, "RESTORE_BLOCKED", StringComparison.OrdinalIgnoreCase))
             {
                 var targetLoc = await locations.GetByCodeAsync(task.TargetCode, innerCt)
@@ -136,6 +144,7 @@ public sealed class WcsControlService(
                     moveOrder.Restart();
             }
 
+            // 若父任务尚有未完成的清障子任务，重新入队后应回到 WaitingForClearance 而非直接排队
             var waitingForClearance = false;
             if (task.Type is TransferTaskType.Inbound or TransferTaskType.Outbound or TransferTaskType.Move)
             {
@@ -160,6 +169,7 @@ public sealed class WcsControlService(
         return requeued;
     }
 
+    /// <inheritdoc />
     public async Task<TransferTask> ConfirmTaskPickupAsync(
         long taskId,
         string? operatorName = null,
@@ -200,6 +210,7 @@ public sealed class WcsControlService(
         return task;
     }
 
+    /// <inheritdoc />
     public async Task<TransferTask> ConfirmConveyorPickupAsync(
         string deviceId,
         string? operatorName = null,
@@ -218,6 +229,7 @@ public sealed class WcsControlService(
         return await ConfirmTaskPickupAsync(targetTask.Id, operatorName, cancellationToken);
     }
 
+    /// <inheritdoc />
     public async Task<DeviceViewDto> ResetDeviceAsync(
         string deviceId,
         string? operatorName = null,
@@ -288,6 +300,7 @@ public sealed class WcsControlService(
         return ToDto(restored);
     }
 
+    /// <inheritdoc />
     public async Task<DeviceViewDto> UpdateConveyorStateAsync(
         string deviceId,
         DeviceRunState state,

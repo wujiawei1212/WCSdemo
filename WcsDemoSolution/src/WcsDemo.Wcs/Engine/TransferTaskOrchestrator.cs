@@ -38,6 +38,7 @@ public sealed class TransferTaskOrchestrator
     private readonly DeviceStateStore _stateStore;
     private readonly WcsOptions _options;
 
+    /// <summary>初始化搬运任务编排器。</summary>
     public TransferTaskOrchestrator(
         RoutePlanner routePlanner,
         HoistScheduler hoistScheduler,
@@ -89,6 +90,7 @@ public sealed class TransferTaskOrchestrator
         IReadOnlyDictionary<string, long>? preemptableIdleChargeTasksByShuttle = null,
         IReadOnlySet<string>? preferredDeferredIdleChargeShuttles = null)
     {
+        // 充放电、离桩、离输送线与让道任务均按 OrderNo 固定绑定目标穿梭车，不参与跨车选型打分
         if (task.Type is TransferTaskType.Charge
             or TransferTaskType.LeaveCharger
             or TransferTaskType.IdleCharge
@@ -100,6 +102,8 @@ public sealed class TransferTaskOrchestrator
             var owner = _stateStore.TryGet(task.OrderNo);
             if (owner is null || !owner.IsConnected || !owner.HasReported || owner.Position is null)
                 return null;
+            // Charge/LeaveCharger 需兼容刚进桩处于 Charging 态但仍允许触发离桩或重入的场景；
+            // 而 IdleCharge/LeaveConveyor/Yield 必须排除已在 Charging 态的车辆
             var rejectCharging = task.Type is TransferTaskType.IdleCharge
                 or TransferTaskType.LeaveConveyor
                 or TransferTaskType.Yield;
@@ -205,6 +209,7 @@ public sealed class TransferTaskOrchestrator
                     distanceScore = 100 + hoist.Score;
             }
 
+            // 同档位内电量越高罚分越小，引导调度轻微倾向剩余电量更充沛的穿梭车
             var batteryBonus = (int)((100 - (state.BatteryLevel ?? 100)) / 5);
             int totalScore;
             if (distanceScore.HasValue)
@@ -234,6 +239,7 @@ public sealed class TransferTaskOrchestrator
         return best;
     }
 
+    /// <summary>按任务类型与起始坐标为新接单任务拆解有序执行阶段序列。</summary>
     public IReadOnlyList<ExecutionStage>? BuildStagesForNewTask(
         WcsGridTopology topology,
         TransferTask task,
@@ -571,6 +577,7 @@ public sealed class TransferTaskOrchestrator
             if (toSource is null)
                 return null;
             stages.AddRange(toSource);
+            // Restore 从缓冲位取回（源在缓冲位），Clearance 将货物暂存到缓冲位（目标在缓冲位），二者语义相反
             stages.Add(new ShuttleForkStage(
                 shuttleId, sourceCoord, IsFetch: true,
                 TargetIsBuffer: task.Type == TransferTaskType.Restore));

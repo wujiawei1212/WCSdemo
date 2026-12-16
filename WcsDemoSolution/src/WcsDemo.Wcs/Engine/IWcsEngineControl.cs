@@ -16,8 +16,10 @@ public sealed record WcsHealthSnapshot(
 /// <summary>WebApi 与控制服务调用 WCS 引擎的内部控制契约。</summary>
 public interface IWcsEngineControl
 {
+    /// <summary>向引擎事件通道发送异步唤醒信号，触发下一轮即时调度。</summary>
     void NotifyWakeup(string reason);
 
+    /// <summary>请求引擎在单消费循环内重新加载激活仓库布局并重建拓扑与连接池。</summary>
     Task RequestLayoutReloadAsync(CancellationToken cancellationToken = default);
 
     /// <summary>将出库人工确认搬离请求入队至 WCS 单循环执行；引擎未启用时返回 false。</summary>
@@ -38,5 +40,6 @@ public interface IWcsEngineControl
         bool isLoaded,
         CancellationToken cancellationToken = default);
 
+    /// <summary>读取引擎当前健康与运行统计快照。</summary>
     WcsHealthSnapshot GetHealthSnapshot();
 }

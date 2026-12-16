@@ -10,6 +10,13 @@ public static class HoistTaskPolicy
     /// <summary>
     /// 校验提升机是否满足指定任务类型的发车前置条件。
     /// </summary>
+    /// <param name="kind">提升机任务类型。</param>
+    /// <param name="hoistId">提升机设备编号。</param>
+    /// <param name="expectedShuttleId">预期乘梯或预留该提升机的穿梭车编号（空箱呼梯可传空）。</param>
+    /// <param name="stateStore">内存设备实时状态存储。</param>
+    /// <param name="reservations">内存空间预约管理器。</param>
+    /// <param name="waitReason">不满足条件时输出的具体等待资源键或阻塞原因。</param>
+    /// <returns>满足发车前置条件返回 <c>true</c>，否则返回 <c>false</c>。</returns>
     public static bool CanDispatchLiftMove(
         LiftTaskKind kind,
         string hoistId,
@@ -62,6 +69,7 @@ public static class HoistTaskPolicy
                     return false;
                 }
 
+                // 空箱呼梯允许由尚未入梯但已预先锁定轿厢的 expectedShuttleId 发起，防止被自身锁拦截
                 var allowedHolder = string.IsNullOrWhiteSpace(expectedShuttleId) ? string.Empty : expectedShuttleId;
                 if (!reservations.IsHoistCabinFree(hoistId, allowedHolder))
                 {
@@ -87,6 +95,7 @@ public static class HoistTaskPolicy
                     return false;
                 }
 
+                // 载车升降必须确保轿厢内仅存在预期穿梭车且双方均已空闲就绪，避免错车或半途移动
                 var shuttle = stateStore.TryGet(expectedShuttleId);
                 if (shuttle is null
                     || !shuttle.IsConnected

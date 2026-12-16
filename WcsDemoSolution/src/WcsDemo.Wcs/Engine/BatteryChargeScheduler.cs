@@ -19,26 +19,31 @@ public enum ShuttleWorkEligibility
     InterruptibleCharging,
 }
 
+/// <summary>电量调度单轮评估生成的动作指令基类。</summary>
 public abstract record BatteryAction(string DeviceId);
 
+/// <summary>生成低电量强制自动充电任务指令。</summary>
 public sealed record CreateChargeTaskAction(
     string DeviceId,
     int Priority,
     string SourceCode,
     string TargetStationCode) : BatteryAction(DeviceId);
 
+/// <summary>生成闲时补电任务指令（低优先级，可被业务任务抢占）。</summary>
 public sealed record CreateIdleChargeTaskAction(
     string DeviceId,
     int Priority,
     string SourceCode,
     string TargetStationCode) : BatteryAction(DeviceId);
 
+/// <summary>生成充满离桩至安全待命格的移动任务指令。</summary>
 public sealed record CreateLeaveChargerTaskAction(
     string DeviceId,
     int Priority,
     string SourceStationCode,
     string TargetStandbyCode) : BatteryAction(DeviceId);
 
+/// <summary>本层暂无满足连通性底线的离桩待命格，通知原地等待重试。</summary>
 public sealed record StandbyUnavailableAction(
     string DeviceId,
     int Layer,
@@ -57,6 +62,7 @@ public sealed class BatteryChargeScheduler
     private readonly RoutePlanner _routePlanner;
     private readonly HoistScheduler _hoistScheduler;
 
+    /// <summary>初始化电量与充放电调度器。</summary>
     public BatteryChargeScheduler(
         DeviceStateStore stateStore,
         SpaceReservationManager reservations,
@@ -69,6 +75,7 @@ public sealed class BatteryChargeScheduler
         _hoistScheduler = hoistScheduler;
     }
 
+    /// <summary>解析指定穿梭车生效的充电策略（单车独立覆盖优先于全局默认策略）。</summary>
     public ChargingPolicy ResolvePolicy(
         string deviceId,
         ChargingPolicy globalPolicy,
@@ -85,6 +92,7 @@ public sealed class BatteryChargeScheduler
 
         if (shuttleState.State == DeviceRunState.Charging)
         {
+            // 仅当充电电量严格高于可中断阈值时才允许业务任务打断充电；刚好等于或低于阈值继续充电保底
             if (shuttleState.BatteryLevel is double chargingBattery
                 && chargingBattery > policy.ChargeInterruptibleThreshold)
             {
@@ -107,9 +115,11 @@ public sealed class BatteryChargeScheduler
             : ShuttleWorkEligibility.Unavailable;
     }
 
+    /// <summary>判断穿梭车是否处于可直接承接业务任务的空闲就绪状态。</summary>
     public bool CanAcceptNewWork(DeviceRuntimeState shuttleState, ChargingPolicy policy) =>
         EvaluateWorkEligibility(shuttleState, policy) == ShuttleWorkEligibility.IdleReady;
 
+    /// <summary>将配置中的充电任务优先级映射为调度队列整数权重。</summary>
     public int ToTaskPriority(ChargingPriority priority) => priority switch
     {
         ChargingPriority.Low => 40,
@@ -118,6 +128,9 @@ public sealed class BatteryChargeScheduler
         _ => 95,
     };
 
+    /// <summary>
+    /// 扫描全仓在线空闲穿梭车，按“充满离桩 &amp; 低电量强制充电 &gt; 闲时补电”两轮评估生成电量动作。
+    /// </summary>
     public IReadOnlyList<BatteryAction> EvaluateShuttles(
         WcsGridTopology topology,
         ChargingPolicy globalPolicy,
@@ -305,6 +318,7 @@ public sealed class BatteryChargeScheduler
             }
         }
 
+        // 同层已有可达空桩时不再跨层寻找，避免无谓占用提升机
         if (bestSameLayer is not null)
             return bestSameLayer;
 
@@ -369,6 +383,7 @@ public sealed class BatteryChargeScheduler
                 continue;
 
             var otherState = _stateStore.TryGet(other.DeviceId);
+            // 仅把同层在轨且不在充电桩上的健康穿梭车计入需保持连通性的同伴（在桩车已由 occupiedStations 覆盖）
             if (otherState is { IsConnected: true, HasReported: true, InHoist: false, Position: GridCoord otherPos }
                 && otherPos.Layer == fromCoord.Layer
                 && otherState.State is not (DeviceRunState.Fault or DeviceRunState.Offline)

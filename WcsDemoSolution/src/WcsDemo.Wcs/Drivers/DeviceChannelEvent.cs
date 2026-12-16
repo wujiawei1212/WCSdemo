@@ -2,7 +2,13 @@ using WcsDemo.Contracts.Devices;
 
 namespace WcsDemo.Wcs.Drivers;
 
-/// <summary>WCS 引擎统一事件通道基类（所有 TCP 报文与控制唤醒均汇聚到单消费循环）。</summary>
+/// <summary>
+/// WCS 引擎统一事件通道基类（所有 TCP 报文与控制唤醒均汇聚到单消费循环）。
+/// </summary>
+/// <remarks>
+/// 通过单一无界 <see cref="System.Threading.Channels.Channel{T}"/> 汇聚多条设备连接的并发收包事件，
+/// 使 <c>WcsEngine</c> 无需跨任务/跨设备加锁即可串行推进状态机与空间预约。
+/// </remarks>
 public abstract record DeviceChannelEvent(DateTimeOffset OccurredAt);
 
 /// <summary>设备 TCP 连接建立成功事件。</summary>

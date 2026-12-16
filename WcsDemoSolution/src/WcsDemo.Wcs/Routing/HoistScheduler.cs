@@ -20,6 +20,7 @@ public sealed class HoistScheduler
     private readonly SpaceReservationManager _reservations;
     private readonly DeviceStateStore _stateStore;
 
+    /// <summary>初始化多提升机调度器。</summary>
     public HoistScheduler(
         RoutePlanner routePlanner,
         SpaceReservationManager reservations,
@@ -30,6 +31,22 @@ public sealed class HoistScheduler
         _stateStore = stateStore;
     }
 
+    /// <summary>
+    /// 在全部覆盖源层与目标层的健康提升机中选出综合代价最低的一台，并确定源层外侧等候格与目标层出梯格。
+    /// </summary>
+    /// <param name="topology">当前仓库网格拓扑。</param>
+    /// <param name="shuttleId">申请跨层的穿梭车编号。</param>
+    /// <param name="shuttleCoord">穿梭车当前坐标。</param>
+    /// <param name="sourceLayer">出发层号。</param>
+    /// <param name="targetLayer">目标层号。</param>
+    /// <param name="isLoaded">穿梭车当前或待评估阶段是否处于载货状态。</param>
+    /// <param name="blockedCargoCells">有货库位/输送线阻挡格集合。</param>
+    /// <param name="targetCoord">可选的目标层最终落点，传入时会校验出梯格到该点的连通性与距离。</param>
+    /// <param name="excludeHoistIds">需要排除的提升机编号集合。</param>
+    /// <param name="requireFreeAndIdle">为 <c>true</c> 时仅选择当前空闲、轿厢与井道均未占用的提升机（用于立即抢占）。</param>
+    /// <param name="requireConflictFreeApproach">为 <c>true</c> 时要求穿梭车到源层等候格存在无他车物理占用的可达路径。</param>
+    /// <param name="extraDynamicAvoid">额外避让坐标集合（如跨层切梯时避让阻塞点）。</param>
+    /// <returns>最优提升机选型方案；无任何可用提升机或不可达时返回 <c>null</c>。</returns>
     public HoistSelection? SelectBestHoist(
         WcsGridTopology topology,
         string shuttleId,
@@ -47,6 +64,7 @@ public sealed class HoistScheduler
         ArgumentNullException.ThrowIfNull(topology);
         var occupiedStations = _reservations.GetOccupiedChargingStationCoords(shuttleId);
         var dynamicAvoid = _reservations.GetOccupiedCellsByOthers(shuttleId);
+        // 严格无冲突进梯校验只看他车真实物理占位（忽略短暂窗口），防止已停死车辆堵住等候格仍被误选
         var approachDynamicAvoid = requireConflictFreeApproach
             ? _reservations.GetPhysicalCellsByOthers(shuttleId)
             : dynamicAvoid;
@@ -180,6 +198,7 @@ public sealed class HoistScheduler
             var liftLayer = liftState?.Position?.Layer ?? lift.Layer;
             var layerDiff = Math.Abs(liftLayer - sourceLayer);
 
+            // 优先空闲且无载的提升机：轿厢被占(+500)、载货(+300)、忙碌(+200) 施加重罚分，仅作兜底备选
             var busyPenalty = 0;
             if (!_reservations.IsHoistCabinFree(lift.DeviceId, shuttleId))
                 busyPenalty += 500;
@@ -188,6 +207,7 @@ public sealed class HoistScheduler
             if (liftState is { IsLoaded: true })
                 busyPenalty += 300;
 
+            // 层差按 2 倍计入代价，略微偏向更接近源层的提升机以缩短空梯呼梯时间
             var score = busyPenalty + bestSourceDist + bestTargetDist + layerDiff * 2;
             if (best is null || score < best.Score)
             {

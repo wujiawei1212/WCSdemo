@@ -9,8 +9,13 @@ namespace WcsDemo.Wcs.Drivers;
 
 /// <summary>
 /// 单设备独立 TCP 长连接：负责建连/重连、长度前缀帧编解码、
-/// 每 3 秒心跳发送与 9 秒无帧超时判定，将报文转为 <see cref="DeviceChannelEvent"/>。
+/// 定时心跳发送与无帧超时判定，将报文转为 <see cref="DeviceChannelEvent"/>。
 /// </summary>
+/// <remarks>
+/// 单次会话内读（<c>ReadLoopAsync</c>）、写（<c>WriteLoopAsync</c>）与心跳检测（<c>HeartbeatLoopAsync</c>）
+/// 并发分离执行：所有出站报文经受 <c>_sendGate</c> 保护的局部 <c>_outbox</c> 通道串行写入 socket，
+/// 任一协程结束或异常即取消整条会话并回落到外层重连退避循环。
+/// </remarks>
 public sealed class TcpDeviceConnection : IAsyncDisposable
 {
     private readonly DeviceEndpoint _endpoint;
@@ -18,6 +23,7 @@ public sealed class TcpDeviceConnection : IAsyncDisposable
     private readonly TimeProvider _timeProvider;
     private readonly ChannelWriter<DeviceChannelEvent> _events;
     private readonly ILogger _logger;
+    // 保护 _isConnected 与 _outbox 的建连切换和断连清理，避免出站写入命中已关闭通道
     private readonly Lock _sendGate = new();
 
     private CancellationTokenSource? _cts;
@@ -26,6 +32,7 @@ public sealed class TcpDeviceConnection : IAsyncDisposable
     private volatile bool _isConnected;
     private long _lastReceivedTicks;
 
+    /// <summary>创建单设备 TCP 长连接管理器。</summary>
     public TcpDeviceConnection(
         DeviceEndpoint endpoint,
         WcsOptions options,
@@ -40,12 +47,16 @@ public sealed class TcpDeviceConnection : IAsyncDisposable
         _logger = logger;
     }
 
+    /// <summary>关联的设备编号。</summary>
     public string DeviceId => _endpoint.DeviceId;
 
+    /// <summary>目标设备 TCP 监听端口。</summary>
     public int Port => _endpoint.Port;
 
+    /// <summary>当前会话是否已建连且出站通道可用。</summary>
     public bool IsConnected => _isConnected;
 
+    /// <summary>启动后台建连与自动重连主循环（幂等）。</summary>
     public void Start()
     {
         if (_cts is not null)
@@ -55,6 +66,7 @@ public sealed class TcpDeviceConnection : IAsyncDisposable
         _runTask = RunLoopAsync(_cts.Token);
     }
 
+    /// <summary>将出站协议信封写入本连接发送队列；未连接时立即返回 false。</summary>
     public bool TryEnqueue(Envelope envelope)
     {
         lock (_sendGate)
@@ -66,6 +78,7 @@ public sealed class TcpDeviceConnection : IAsyncDisposable
         }
     }
 
+    /// <summary>停止重连循环并等待当前会话任务优雅退出。</summary>
     public async ValueTask DisposeAsync()
     {
         if (_cts is null)
@@ -99,6 +112,7 @@ public sealed class TcpDeviceConnection : IAsyncDisposable
             var disconnectReason = "CONNECTION_CLOSED";
             try
             {
+                // 禁用 Nagle 算法，避免小体积控制指令与心跳帧因合并缓冲产生额外延迟
                 using var tcp = new TcpClient { NoDelay = true };
                 using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 connectCts.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, _options.ConnectTimeoutSeconds)));
@@ -126,6 +140,7 @@ public sealed class TcpDeviceConnection : IAsyncDisposable
                 var readTask = ReadLoopAsync(stream, sessionCts.Token);
                 var writeTask = WriteLoopAsync(stream, outbox, sessionCts.Token);
 
+                // 读、写、心跳任一协程终止即取消整条会话，统一走断线清理与退避重连
                 var completed = await Task.WhenAny(readTask, writeTask, heartbeatTask);
                 if (completed == heartbeatTask && heartbeatTask.IsCompletedSuccessfully)
                     disconnectReason = "HEARTBEAT_TIMEOUT";
@@ -165,6 +180,7 @@ public sealed class TcpDeviceConnection : IAsyncDisposable
                     _outbox = null;
                 }
 
+                // 仅当本次会话曾实际建连成功时才发布断线事件，避免建连重试失败期间反复刷屏
                 if (wasConnected)
                 {
                     _events.TryWrite(new DeviceDisconnectedEvent(
@@ -222,6 +238,7 @@ public sealed class TcpDeviceConnection : IAsyncDisposable
             await Task.Delay(interval, _timeProvider, ct);
 
             var now = _timeProvider.GetUtcNow();
+            // 跨读写协程无锁读取最后收帧时间戳，避免在心跳检测与读包之间引入锁竞争
             var lastTicks = Interlocked.Read(ref _lastReceivedTicks);
             var elapsed = now - new DateTimeOffset(lastTicks, TimeSpan.Zero);
             if (elapsed >= timeout)

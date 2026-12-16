@@ -473,6 +473,7 @@ public static class StandbyAndYieldEvaluator
                 continue;
 
             // 3. 评估挡路车移至 candidate 后是否彻底打通被堵车到目标点的完整路径
+            // （构建让道后推演物理占位快照：移除挡路车原位并放入 candidate，仅当完整打通时记 unblockRank=0）
             var physicalAfterYield = new HashSet<GridCoord>(physicalCellsByOthersOfBlockedShuttle);
             foreach (var conv in occupiedConveyors)
             {
@@ -638,7 +639,8 @@ public static class StandbyAndYieldEvaluator
             preservedFreeCells += protection.PreservedFreeCells;
         }
 
-        // 2. 评估本层全部提升机外侧等候格群（多起点 BFS），防止封死提升机进出主通道
+        // 提升机外侧等候格不能全部当作单点遮挡，改为按每台提升机独立多起点 BFS 评估连通性，
+        // 避免单点被堵时只要提升机尚有另一侧出口就不误杀，同时防住所有出口被一并堵死
         if (context.HoistWaitingGroups.Count > 0)
         {
             for (var i = 0; i < context.HoistWaitingGroups.Count; i++)

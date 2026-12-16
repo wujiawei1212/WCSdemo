@@ -61,6 +61,14 @@ public static class ChargingStandbyEvaluator
         }
     }
 
+    /// <summary>
+    /// 从当前层待命格候选中筛选满足硬底线且可达性退化最小的离桩安全待命格。
+    /// </summary>
+    /// <remarks>
+    /// 评估优先级：Tier 0（完全保持主设施与全部库位可达，且不占唯一提升机外侧等候格）&gt;
+    /// Tier 1（保持提升机/他车/输送线及至少一个库位可达）&gt;
+    /// Tier 2（仅满足防孤岛硬底线，按保留锚点/库位/自由空间数择优）。
+    /// </remarks>
     public static GridCoord? SelectSafeStandbyCoord(
         WcsGridTopology topology,
         RoutePlanner routePlanner,
@@ -221,6 +229,7 @@ public static class ChargingStandbyEvaluator
         IReadOnlySet<GridCoord> conveyorCoords,
         IReadOnlySet<GridCoord> locationCoords)
     {
+        // 若候选格是某台提升机唯一外侧等候格，直接将其降出理想档（Tier 0/1），避免阻塞唯一乘梯入口
         var allIdeal = !soleHoistWaitingCells.Contains(candidate);
         var allPrimaryPreserved = !soleHoistWaitingCells.Contains(candidate);
         var preservedAnchors = 0;
@@ -335,6 +344,7 @@ public static class ChargingStandbyEvaluator
 
                 if (blocked.Contains(next))
                 {
+                    // 被占位格虽不可穿越，但记录其与可达自由空间相邻，用于判定车/输送线是否仍可接驳
                     adjacentToReachable.Add(next);
                     continue;
                 }
