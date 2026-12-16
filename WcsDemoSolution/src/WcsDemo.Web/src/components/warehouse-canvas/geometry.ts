@@ -1,18 +1,26 @@
 import { GRID_DIR } from '@/utils/connectivityCodec'
 import type { CanvasViewport } from './types'
 
+/** 单个网格在画布世界坐标系中的边长（像素） */
 export const CELL_SIZE = 72
+/** 网格外围坐标标尺留白（像素） */
 export const GRID_PADDING = 44
+/** 点击公共边切换联通时的边缘命中阈值（像素） */
 export const EDGE_HIT_THRESHOLD = 12
+/** 画布最小缩放倍率 */
 export const MIN_SCALE = 0.35
+/** 画布最大缩放倍率 */
 export const MAX_SCALE = 2.2
+/** 判定拖拽平移而非点击的位移阈值（像素） */
 export const PAN_DRAG_THRESHOLD_PX = 4
 
+/** 网格排/列坐标 */
 export interface GridPoint {
   row: number
   column: number
 }
 
+/** 命中的公共边描述（已归一化为东向或南向边） */
 export interface EdgeHit {
   row: number
   column: number

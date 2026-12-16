@@ -14,6 +14,7 @@ import { useRealtime, type RealtimeClient, type RealtimeStatus } from '@/composa
 import type { DeviceStatusChangedEvent } from '@/types/realtime'
 import type { DeviceViewDto, ReservationViewDto } from '@/types/wcs'
 
+/** 实时监控告警流条目 */
 export interface MonitorAlertItem {
   id: string
   level: 'info' | 'warning' | 'error'
@@ -27,6 +28,11 @@ export interface MonitorAlertItem {
 const MAX_ALERTS = 50
 let alertSeq = 0
 
+/**
+ * 全仓设备运行状态与实时监控告警 Pinia 状态存储
+ * - 维护设备快照、活跃空间预约、低电量阈值与 SignalR 事件流
+ * - 通过订阅引用计数防止多视图挂载时重复绑定监听，并在状态推送中对故障/低电量告警做跃迁去重
+ */
 export const useDeviceStore = defineStore('devices', () => {
   const devices = ref<DeviceViewDto[]>([])
   const reservations = ref<ReservationViewDto[]>([])
@@ -36,6 +42,7 @@ export const useDeviceStore = defineStore('devices', () => {
   const loading = ref(false)
   const realtimeStatus = ref<RealtimeStatus>('disconnected')
 
+  // 多页面（仪表盘/监控大屏/设备管理）共享同一份 SignalR 监听，仅在计数归零时解绑
   let activeSubscribers = 0
   let unsubs: Array<() => void> = []
   let subscribedClient: RealtimeClient | null = null
@@ -54,6 +61,7 @@ export const useDeviceStore = defineStore('devices', () => {
     ),
   )
 
+  /** 从后端拉取全仓设备当前状态列表 */
   async function loadDevices(): Promise<void> {
     loading.value = true
     try {
@@ -63,10 +71,12 @@ export const useDeviceStore = defineStore('devices', () => {
     }
   }
 
+  /** 拉取当前活跃的空间预约记录 */
   async function loadReservations(): Promise<void> {
     reservations.value = await listReservationsApi()
   }
 
+  /** 加载全局充电策略中的低电量阈值（读取失败时保留默认 20%） */
   async function loadLowBatteryThreshold(): Promise<void> {
     try {
       const policies = await listChargingPoliciesApi()
@@ -79,6 +89,7 @@ export const useDeviceStore = defineStore('devices', () => {
     }
   }
 
+  /** 追加一条监控告警到队列头部（上限保留最近 50 条） */
   function recordAlert(input: Omit<MonitorAlertItem, 'id'>): void {
     const item: MonitorAlertItem = {
       ...input,
@@ -87,11 +98,13 @@ export const useDeviceStore = defineStore('devices', () => {
     alerts.value = [item, ...alerts.value].slice(0, MAX_ALERTS)
   }
 
+  /** 清空实时告警面板与等待资源设备高亮集合 */
   function clearAlerts(): void {
     alerts.value = []
     waitingDeviceIds.value = new Set()
   }
 
+  /** 将 SignalR 推送的设备状态增量合入本地列表，并触发跃迁去重告警 */
   function applyDeviceStatusChanged(ev: DeviceStatusChangedEvent): void {
     const idx = devices.value.findIndex((d) => d.deviceId === ev.deviceId)
     const prev = idx >= 0 ? devices.value[idx] : undefined
@@ -180,11 +193,13 @@ export const useDeviceStore = defineStore('devices', () => {
     }
   }
 
+  /** 启动或复用 SignalR 实时监控订阅（引用计数 +1，防止重复绑定同一客户端） */
   async function startRealtime(): Promise<void> {
     activeSubscribers++
     const realtime = useRealtime()
     realtimeStatus.value = realtime.status.value
 
+    // 若单例客户端已重建（例如登出重登后），先清理旧实例上遗留的退订句柄
     if (subscribedClient !== realtime && unsubs.length > 0) {
       for (const off of unsubs) off()
       unsubs = []
@@ -192,6 +207,7 @@ export const useDeviceStore = defineStore('devices', () => {
 
     if (unsubs.length === 0) {
       subscribedClient = realtime
+      // 使用独立 detached effectScope 托管 watch，防止首个订阅组件卸载时连带销毁全局状态同步
       const statusScope = effectScope(true)
       statusScope.run(() => {
         watch(
@@ -245,6 +261,7 @@ export const useDeviceStore = defineStore('devices', () => {
           recordAlert({
             level: 'info',
             title: `${ev.taskType === 'Restore' ? '恢复任务创建' : '清障任务创建'}：${ev.childTaskNo}`,
+            // 优先展示可读父任务号，旧版推送缺失时回退为内部数字 ID
             detail: `${ev.sourceCode} → ${ev.targetCode}（父任务 ${ev.parentTaskNo || `#${ev.parentTaskId}`}）`,
             taskNo: ev.childTaskNo,
             occurredAt: ev.occurredAt,
@@ -264,6 +281,7 @@ export const useDeviceStore = defineStore('devices', () => {
     }
   }
 
+  /** 释放一次实时监控订阅（当引用计数归零时解绑全部 SignalR 监听） */
   function stopRealtime(): void {
     activeSubscribers = Math.max(0, activeSubscribers - 1)
     if (activeSubscribers === 0) {
@@ -273,24 +291,28 @@ export const useDeviceStore = defineStore('devices', () => {
     }
   }
 
+  /** 下发设备清障指令并刷新设备列表 */
   async function clearFault(deviceId: string): Promise<string> {
     const msg = await clearDeviceFaultApi(deviceId)
     await loadDevices()
     return msg
   }
 
+  /** 主动查询单台设备状态并刷新设备列表 */
   async function queryStatus(deviceId: string): Promise<string> {
     const msg = await queryDeviceStatusApi(deviceId)
     await loadDevices()
     return msg
   }
 
+  /** 复位设备状态并同步刷新设备与空间预约视图 */
   async function resetDevice(deviceId: string): Promise<string> {
     const msg = await resetDeviceApi(deviceId)
     await Promise.all([loadDevices(), loadReservations()])
     return msg
   }
 
+  /** 手动设置输送线状态并刷新设备与预约视图 */
   async function updateConveyorState(
     deviceId: string,
     payload: UpdateConveyorStateRequest,
@@ -300,6 +322,7 @@ export const useDeviceStore = defineStore('devices', () => {
     return msg
   }
 
+  /** 登出或账号切换时重置全部实时状态、订阅句柄与告警队列 */
   function reset(): void {
     for (const off of unsubs) off()
     unsubs = []

@@ -16,13 +16,16 @@ import type {
   OutboundOrderStatus,
 } from '@/types/wms'
 
+/** Element Plus Tag 语义色枚举 */
 export type TagType = 'primary' | 'success' | 'warning' | 'danger' | 'info'
 
+/** 状态展示元数据（中文文本与标签配色） */
 export interface StatusMeta {
   label: string
   type: TagType
 }
 
+/** 解析后的空间预约资源键结构化描述 */
 export type ParsedReservationResource =
   | { type: 'Cell'; layer: number; row: number; column: number }
   | { type: 'Buffer'; layer: number; row: number; column: number }
@@ -32,7 +35,9 @@ export type ParsedReservationResource =
   | { type: 'HoistCabin'; hoistId: string }
   | { type: 'HoistShaft'; hoistId: string }
 
+/** 中国标准时间（UTC+8）偏移毫秒数 */
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000
+/** 匹配不带时区后缀的裸 ISO 日期时间字符串（后端已按北京时间落库） */
 const BARE_ISO_DATETIME_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?$/
 
 interface DateTimeParts {
@@ -126,6 +131,7 @@ export function toBeijingIsoString(date: Date = new Date()): string {
   return `${shifted.getUTCFullYear()}-${pad2(shifted.getUTCMonth() + 1)}-${pad2(shifted.getUTCDate())}T${pad2(shifted.getUTCHours())}:${pad2(shifted.getUTCMinutes())}:${pad2(shifted.getUTCSeconds())}.${pad3(shifted.getUTCMilliseconds())}+08:00`
 }
 
+/** 格式化三维坐标为 `R{row}-C{col:02d}-L{layer}`，任一轴为空时返回 `--` */
 export function formatCoord(
   row: number | null | undefined,
   column: number | null | undefined,
@@ -135,6 +141,7 @@ export function formatCoord(
   return `R${row}-C${pad2(column)}-L${layer}`
 }
 
+/** 按设备类型格式化当前位置描述（兼容提升机轿厢、输送线站台及穿梭车随轿厢换层） */
 export function formatDeviceLocation(device: {
   kind: DeviceKind
   row: number | null
@@ -158,6 +165,7 @@ export function formatDeviceLocation(device: {
   return formatCoord(device.row, device.column, device.layer)
 }
 
+/** 解析后端空间预约资源键（如 `Cell(1,2,3)`、`HoistAccess(LIFT-01,2)`）供监控大屏与列表渲染 */
 export function parseReservationResourceKey(key: string): ParsedReservationResource | null {
   const cellMatch = /^Cell\((\d+),(\d+),(\d+)\)$/.exec(key)
   if (cellMatch) {
@@ -213,6 +221,7 @@ export function parseReservationResourceKey(key: string): ParsedReservationResou
   return null
 }
 
+/** 设备类型中文名称映射 */
 export const DEVICE_KIND_LABELS: Record<DeviceKind, string> = {
   Shuttle: '四向穿梭车',
   Lift: '提升机',
@@ -320,10 +329,12 @@ export const TASK_EVENT_TYPE_META: Record<TaskEventType, StatusMeta> = {
   WaitingPickup: { label: '等待人工搬离', type: 'warning' },
 }
 
+/** 获取任务类型的中文名称（未收录类型回退原英文枚举值） */
 export function getTaskTypeLabel(type: TransferTaskType): string {
   return TASK_TYPE_META[type]?.label ?? type
 }
 
+/** 获取设备运行状态的展示元数据（中文标签与 Tag 颜色） */
 export function getDeviceStateMeta(state: DeviceRunState): StatusMeta {
   return DEVICE_STATE_META[state] ?? { label: state, type: 'info' }
 }

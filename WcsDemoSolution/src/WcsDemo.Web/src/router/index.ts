@@ -5,6 +5,7 @@ import LayoutModelerView from '@/views/LayoutModelerView.vue'
 import ForbiddenView from '@/views/ForbiddenView.vue'
 import { DEFAULT_HOME_PATH, installAuthGuard } from './guards'
 
+/** 应用路由表（按概览、仓库、业务、作业与系统管理模块组织，未匹配路径兜底回首页） */
 const routes: RouteRecordRaw[] = [
   {
     path: '/login',
@@ -104,6 +105,7 @@ const routes: RouteRecordRaw[] = [
   },
 ]
 
+/** 全局 Vue Router 实例（已挂载 RBAC 与登录态前置守卫） */
 const router = createRouter({
   history: createWebHistory(),
   routes,

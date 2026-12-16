@@ -7,6 +7,7 @@ import type {
   TransferTaskType,
 } from './realtime'
 
+/** 空间预约资源类型 */
 export type ReservationResourceType =
   | 'Cell'
   | 'ChargingStation'
@@ -16,8 +17,10 @@ export type ReservationResourceType =
   | 'HoistShaft'
   | 'ConveyorPort'
 
+/** 空间预约模式（Physical 物理占用；Window 路径时间窗；Exclusive 独占互斥） */
 export type ReservationKind = 'Physical' | 'Window' | 'Exclusive'
 
+/** 任务调度审计事件类型 */
 export type TaskEventType =
   | 'ReservationWait'
   | 'Reroute'
@@ -26,8 +29,10 @@ export type TaskEventType =
   | 'Fault'
   | 'WaitingPickup'
 
+/** 自动充电任务调度优先级 */
 export type ChargingPriority = 'Low' | 'Normal' | 'High'
 
+/** 设备运行视图 DTO */
 export interface DeviceViewDto {
   deviceId: string
   kind: DeviceKind
@@ -39,12 +44,15 @@ export interface DeviceViewDto {
   row: number | null
   column: number | null
   layer: number | null
+  /** 设备当前是否载货（设备硬件上报的载货传感器状态，区别于 WMS 货位占用状态） */
   isLoaded: boolean
+  /** 穿梭车当前是否处于提升机轿厢内 */
   inHoist: boolean
   hoistId: string | null
   updatedAt: string
 }
 
+/** 空间预约记录 DTO */
 export interface ReservationViewDto {
   resourceKey: string
   resourceType: ReservationResourceType
@@ -55,6 +63,7 @@ export interface ReservationViewDto {
   acquiredAt: string
 }
 
+/** WCS 搬运任务 DTO */
 export interface TransferTaskDto {
   id: number
   taskNo: string
@@ -65,6 +74,7 @@ export interface TransferTaskDto {
   targetCode: string
   orderNo: string | null
   parentTaskId: number | null
+  /** 可选父任务可读编号（与 `parentTaskId` 配套返回，兼容历史数据缺省场景） */
   parentTaskNo?: string | null
   rerouteCount: number
   waitingForClearance: boolean
@@ -74,6 +84,7 @@ export interface TransferTaskDto {
   finishedAt: string | null
 }
 
+/** 搬运任务分段指令步骤 DTO */
 export interface TaskStepDto {
   id: number
   transferTaskId: number
@@ -95,6 +106,7 @@ export interface TaskStepDto {
   finishedAt: string | null
 }
 
+/** 任务调度事件 DTO */
 export interface TaskEventDto {
   id: number
   transferTaskId: number
@@ -103,6 +115,7 @@ export interface TaskEventDto {
   occurredAt: string
 }
 
+/** 穿梭车充电策略 DTO（`deviceId=null` 表示全局默认策略） */
 export interface ChargingPolicyDto {
   id: number
   deviceId: string | null
@@ -116,6 +129,7 @@ export interface ChargingPolicyDto {
   chargeTaskPriority: ChargingPriority
 }
 
+/** 更新充电策略请求载荷 */
 export interface UpdateChargingPolicyRequest {
   lowBatteryThreshold: number
   criticalBatteryThreshold: number
@@ -127,6 +141,7 @@ export interface UpdateChargingPolicyRequest {
   chargeTaskPriority: ChargingPriority
 }
 
+/** 设备仿真与调度参数配置 DTO */
 export interface SimulationSettingDto {
   id: number
   travelSecondsPerCell: number
@@ -146,4 +161,5 @@ export interface SimulationSettingDto {
   autoConfirmOutboundPickup: boolean
 }
 
+/** 更新仿真参数请求载荷 */
 export type UpdateSimulationSettingRequest = Omit<SimulationSettingDto, 'id'>

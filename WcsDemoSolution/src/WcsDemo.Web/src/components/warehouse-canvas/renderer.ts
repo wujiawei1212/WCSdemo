@@ -20,6 +20,7 @@ const RESERVATION_STYLE: Record<
   Exclusive: { stroke: '#7c3aed', dash: [3, 3] },
 }
 
+/** 渲染器向宿主 Vue 组件回传的设备交互回调 */
 export interface RendererCallbacks {
   onSelectDevice: (deviceId: string) => void
   onMoveDevice: (deviceId: string, row: number, column: number) => void
@@ -35,6 +36,7 @@ export class WarehouseKonvaRenderer {
   private readonly previewLayer: Konva.Layer
   private readonly callbacks: RendererCallbacks
   private lastState: CanvasRenderState | null = null
+  // 记录监控模式下各设备上一帧画布坐标与楼层，同层移动时用于触发平滑 Tween 补间动画
   private readonly lastDeviceCoords = new Map<string, { x: number; y: number; layer: number }>()
   private activeTweens: Konva.Tween[] = []
 
@@ -48,10 +50,12 @@ export class WarehouseKonvaRenderer {
     this.stage.add(this.gridLayer, this.overlayLayer, this.deviceLayer, this.previewLayer)
   }
 
+  /** 获取底层 Konva Stage 实例 */
   getStage(): Konva.Stage {
     return this.stage
   }
 
+  /** 判断浏览器客户端坐标是否命中可交互设备节点，避免画布背景点击误触发单元格操作 */
   hasDeviceAt(clientX: number, clientY: number): boolean {
     if (!this.deviceLayer.listening()) return false
     const rect = this.stage.container().getBoundingClientRect()
@@ -63,17 +67,20 @@ export class WarehouseKonvaRenderer {
     )
   }
 
+  /** 调整 Konva Stage 画布尺寸（兜底最小 100px 避免容器折叠报错） */
   resize(width: number, height: number): void {
     this.stage.width(Math.max(width, 100))
     this.stage.height(Math.max(height, 100))
   }
 
+  /** 应用视口缩放与平移变换 */
   setViewport(viewport: CanvasViewport): void {
     this.stage.scale({ x: viewport.scale, y: viewport.scale })
     this.stage.position({ x: viewport.offsetX, y: viewport.offsetY })
     this.stage.batchDraw()
   }
 
+  /** 按当前状态全量重绘四个画布图层 */
   render(state: CanvasRenderState): void {
     this.lastState = state
     this.renderGrid(state)
@@ -723,6 +730,7 @@ export class WarehouseKonvaRenderer {
     this.previewLayer.batchDraw()
   }
 
+  /** 销毁活跃补间并释放 Konva Stage 占用的 DOM/事件资源 */
   destroy(): void {
     this.clearActiveTweens()
     this.lastDeviceCoords.clear()

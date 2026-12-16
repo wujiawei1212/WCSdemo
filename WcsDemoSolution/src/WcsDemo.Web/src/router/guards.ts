@@ -2,27 +2,36 @@ import type { Router } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import type { UserRole } from '@/types/auth'
 
+/** 路由元信息扩展字段 */
 export interface AppRouteMeta {
+  /** 页面标题 */
   title?: string
+  /** 是否需要登录鉴权（未显式设为 false 时默认需要鉴权） */
   requiresAuth?: boolean
+  /** 允许访问的 RBAC 角色列表（为空或未设置时不限制具体角色） */
   roles?: UserRole[]
+  /** 所属导航分组键 */
   group?: string
 }
 
+/** 侧边栏单条导航菜单项 */
 export interface NavItem {
   path: string
   title: string
   roles?: UserRole[]
 }
 
+/** 侧边栏导航分组配置 */
 export interface NavGroup {
   key: string
   label: string
   items: NavItem[]
 }
 
+/** 已登录用户的默认首页路径 */
 export const DEFAULT_HOME_PATH = '/dashboard'
 
+/** 全局侧边栏导航菜单树（按 RBAC 角色过滤可见项） */
 export const APP_NAV_GROUPS: ReadonlyArray<NavGroup> = [
   {
     key: 'overview',
@@ -70,6 +79,7 @@ export const APP_NAV_GROUPS: ReadonlyArray<NavGroup> = [
   },
 ]
 
+/** 注册全局前置路由守卫：处理登录页跳转、刷新会话校验与 RBAC 角色门禁 */
 export function installAuthGuard(router: Router): void {
   router.beforeEach(async (to) => {
     const authStore = useAuthStore()
@@ -79,6 +89,7 @@ export function installAuthGuard(router: Router): void {
     if (to.name === 'Login') {
       if (authStore.isAuthenticated) {
         const redirect = typeof to.query.redirect === 'string' ? to.query.redirect : DEFAULT_HOME_PATH
+        // 仅允许站内相对路径回跳（拦截 // 协议相对路径），防止开放重定向
         return redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : DEFAULT_HOME_PATH
       }
       return true
@@ -93,6 +104,7 @@ export function installAuthGuard(router: Router): void {
       return { name: 'Login', query: { redirect: to.fullPath } }
     }
 
+    // 页面整页刷新后 localStorage 仅有缓存快照，需向 /auth/me 复核角色与启用状态后才放行
     if (!authStore.sessionVerified) {
       const restored = await authStore.restoreSession()
       if (!restored) {

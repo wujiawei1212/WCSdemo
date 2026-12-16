@@ -58,8 +58,10 @@ export interface SelectedCellCoord {
   column: number
 }
 
+/** 最大撤销历史步数 */
 const MAX_HISTORY = 50
 
+/** 深拷贝布局草稿，确保撤销/重做栈快照与当前编辑状态彻底隔离 */
 function cloneDraft(draft: LayoutDraftModel): LayoutDraftModel {
   return {
     warehouseName: draft.warehouseName,
@@ -159,6 +161,7 @@ export const useLayoutStore = defineStore('layout', () => {
     if (undoStack.value.length > MAX_HISTORY) {
       undoStack.value.shift()
     }
+    // 产生新编辑操作后清空重做分支，保持线性历史栈一致
     redoStack.value = []
     dirty.value = true
   }
@@ -168,6 +171,7 @@ export const useLayoutStore = defineStore('layout', () => {
     redoStack.value = []
   }
 
+  /** 根据单元格最新 kind 同步重建充电桩与缓冲位元数据清单，尽量保留已有自定义编号/容量 */
   function syncSpecialMetadata(): void {
     const oldStations = new Map(
       draft.value.chargingStations.map((s) => [cellKey(s.layer, s.row, s.column), s]),
@@ -236,6 +240,7 @@ export const useLayoutStore = defineStore('layout', () => {
     }
   }
 
+  /** 选中指定网格坐标（同步切换所在楼层并清除设备选中） */
   function selectCell(coord: SelectedCellCoord | null): void {
     selectedCell.value = coord
     if (coord) {
@@ -244,6 +249,7 @@ export const useLayoutStore = defineStore('layout', () => {
     }
   }
 
+  /** 选中指定设备（非跨层提升机时同步切换至设备所在楼层） */
   function selectDevice(deviceId: string | null): void {
     selectedDeviceId.value = deviceId
     if (deviceId) {
@@ -255,11 +261,13 @@ export const useLayoutStore = defineStore('layout', () => {
     }
   }
 
+  /** 修改仓库名称（记入撤销栈） */
   function setWarehouseName(name: string): void {
     pushHistory()
     draft.value.warehouseName = name
   }
 
+  /** 使用标准演示模板重置当前草稿（记入撤销栈以支持误操作撤回） */
   function initFromTemplate(options?: StarterLayoutOptions): void {
     pushHistory()
     draft.value = createStarterLayout(options)
@@ -268,6 +276,7 @@ export const useLayoutStore = defineStore('layout', () => {
     selectedDeviceId.value = null
   }
 
+  /** 导入外部解析得到的布局草稿（记入撤销栈以兼容一键撤销导入） */
   function importDraft(nextDraft: LayoutDraftModel): void {
     pushHistory()
     draft.value = cloneDraft(nextDraft)
@@ -276,6 +285,7 @@ export const useLayoutStore = defineStore('layout', () => {
     selectedDeviceId.value = null
   }
 
+  /** 调整仓库排/列/层规模（记入撤销栈并重算越界联通与设备约束） */
   function resizeWarehouse(rows: number, columns: number, layers: number): void {
     pushHistory()
     draft.value = resizeLayoutDraft(draft.value, rows, columns, layers)
@@ -284,6 +294,7 @@ export const useLayoutStore = defineStore('layout', () => {
     selectedDeviceId.value = null
   }
 
+  /** 单格绘制网格类型并重置为该类型默认联通方向 */
   function paintCell(layer: number, row: number, column: number, kind: GridCellKind): void {
     // 输送线格仅允许绘制在第 1 层
     if (kind === 'Conveyor' && layer !== 1) return
@@ -296,6 +307,7 @@ export const useLayoutStore = defineStore('layout', () => {
     syncSpecialMetadata()
   }
 
+  /** 矩形区域批量填充网格类型 */
   function batchFillRect(
     layer: number,
     r1: number,
@@ -322,6 +334,7 @@ export const useLayoutStore = defineStore('layout', () => {
     syncSpecialMetadata()
   }
 
+  /** 擦除指定单元格并还原为默认库位格 */
   function eraseCell(layer: number, row: number, column: number): void {
     const cell = draft.value.cells.find(
       (c) => c.layer === layer && c.row === row && c.column === column,
@@ -340,6 +353,7 @@ export const useLayoutStore = defineStore('layout', () => {
     syncSpecialMetadata()
   }
 
+  /** 切换指定单元格与相邻格之间的公共边联通状态 */
   function toggleEdgeConnectivity(layer: number, row: number, column: number, dirFlag: number): void {
     const cell = draft.value.cells.find(
       (c) => c.layer === layer && c.row === row && c.column === column,
@@ -368,6 +382,7 @@ export const useLayoutStore = defineStore('layout', () => {
     }
   }
 
+  /** 直接设置指定单元格的四向联通掩码（自动钳制边界并同步对称邻格） */
   function setCellConnectivity(layer: number, row: number, column: number, nextMask: number): void {
     const cell = draft.value.cells.find(
       (c) => c.layer === layer && c.row === row && c.column === column,
@@ -384,6 +399,7 @@ export const useLayoutStore = defineStore('layout', () => {
     syncNeighborsForCell(cell)
   }
 
+  /** 更新指定充电桩编码 */
   function updateStationMeta(layer: number, row: number, column: number, code: string): void {
     const station = draft.value.chargingStations.find(
       (s) => s.layer === layer && s.row === row && s.column === column,
@@ -393,6 +409,7 @@ export const useLayoutStore = defineStore('layout', () => {
     station.code = code
   }
 
+  /** 更新指定缓冲位的编码或容量 */
   function updateBufferMeta(
     layer: number,
     row: number,
@@ -494,6 +511,7 @@ export const useLayoutStore = defineStore('layout', () => {
     setConveyorCell(newRow, newCol, 'Conveyor')
   }
 
+  /** 在画布中添加新设备（Lift 联动全层井道口，Conveyor 强制落于第 1 层并标记输送线格） */
   function addDevice(kind: DeviceKind, layer?: number, row?: number, column?: number): LayoutDeviceModel {
     pushHistory()
     const targetLayer = kind === 'Lift' || kind === 'Conveyor' ? 1 : (layer ?? activeLayer.value)
@@ -521,6 +539,7 @@ export const useLayoutStore = defineStore('layout', () => {
     return device
   }
 
+  /** 拖拽或命令移动设备位置，并同步更新井道口/输送线关联格类型 */
   function moveDevice(deviceId: string, layer: number, row: number, column: number): void {
     const device = draft.value.devices.find((d) => d.deviceId === deviceId)
     if (!device) return
@@ -557,6 +576,7 @@ export const useLayoutStore = defineStore('layout', () => {
     }
   }
 
+  /** 在属性面板中编辑设备属性，坐标变化时同步维护井道/输送线约束 */
   function updateDevice(
     deviceId: string,
     patch: Partial<Pick<LayoutDeviceModel, 'deviceId' | 'port' | 'row' | 'column' | 'layer' | 'initialBattery'>>,
@@ -590,6 +610,7 @@ export const useLayoutStore = defineStore('layout', () => {
     }
   }
 
+  /** 移除指定设备并在无同坐标同类型设备时退回关联井道口/输送线格为过道 */
   function removeDevice(deviceId: string): void {
     const idx = draft.value.devices.findIndex((d) => d.deviceId === deviceId)
     if (idx < 0) return
@@ -624,10 +645,12 @@ export const useLayoutStore = defineStore('layout', () => {
     }
   }
 
+  /** 将源楼层的单元格类型与联通关系复制到其余楼层（高层跳过 Conveyor，第 1 层保留既有输送线格） */
   function copyLayerToOthers(sourceLayer: number): void {
     const sourceCells = draft.value.cells.filter((c) => c.layer === sourceLayer)
     if (sourceCells.length === 0) return
     pushHistory()
+    // 第 1 层既有输送线设备所在坐标在跨层复制时必须保持 Conveyor 类型，避免破坏设备拓扑约束
     const layer1ConveyorCoords = new Set(
       draft.value.devices
         .filter((d) => d.kind === 'Conveyor' && d.layer === 1)
@@ -652,6 +675,7 @@ export const useLayoutStore = defineStore('layout', () => {
     syncSpecialMetadata()
   }
 
+  // 撤销/重做或导入导致尺寸变化后，裁剪失效的楼层号与选中指针
   function sanitizeViewStateAfterRestore(): void {
     activeLayer.value = Math.max(1, Math.min(activeLayer.value, draft.value.layers))
     if (selectedCell.value) {
@@ -675,6 +699,7 @@ export const useLayoutStore = defineStore('layout', () => {
     }
   }
 
+  /** 撤销上一次布局编辑 */
   function undo(): void {
     const prev = undoStack.value.pop()
     if (!prev) return
@@ -684,6 +709,7 @@ export const useLayoutStore = defineStore('layout', () => {
     dirty.value = true
   }
 
+  /** 重做已撤销的布局编辑 */
   function redo(): void {
     const next = redoStack.value.pop()
     if (!next) return
@@ -693,10 +719,12 @@ export const useLayoutStore = defineStore('layout', () => {
     dirty.value = true
   }
 
+  /** 刷新历史发布版本列表 */
   async function refreshVersions(): Promise<void> {
     versions.value = await listLayoutVersionsApi()
   }
 
+  /** 加载服务端当前生效布局；若尚未发布过（404）则初始化本地标准模板 */
   async function loadCurrentLayout(): Promise<void> {
     loading.value = true
     try {
@@ -731,6 +759,7 @@ export const useLayoutStore = defineStore('layout', () => {
     }
   }
 
+  /** 将指定历史版本载入当前草稿区（记入撤销栈，尚未正式发布） */
   async function loadVersion(versionNumber: number): Promise<void> {
     loading.value = true
     try {
@@ -745,6 +774,7 @@ export const useLayoutStore = defineStore('layout', () => {
     }
   }
 
+  /** 发布当前布局草稿为最新生效版本，并清空脏标记与历史栈 */
   async function publishCurrentDraft(): Promise<void> {
     publishing.value = true
     try {
@@ -761,6 +791,7 @@ export const useLayoutStore = defineStore('layout', () => {
     }
   }
 
+  /** 回滚并激活指定历史布局版本 */
   async function rollbackToVersion(versionNumber: number): Promise<void> {
     publishing.value = true
     try {

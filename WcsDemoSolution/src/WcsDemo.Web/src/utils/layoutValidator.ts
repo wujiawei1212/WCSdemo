@@ -498,6 +498,7 @@ function validateDevicesAndHoists(
   return { liftCoords, hasConveyors }
 }
 
+/** 校验空车拓扑可达性：存在输送线时从第 1 层输送线跨层 BFS；仅存在提升机时分楼层从井道口 BFS */
 function validateReachability(
   draft: LayoutDraftModel,
   cellMap: Map<string, LayoutCellModel>,
@@ -537,8 +538,10 @@ function validateReachability(
           const next = cellMap.get(nKey)
           if (!next) continue
           const nextIsHoist = next.kind === 'HoistAccess'
+          // 禁止水平方向从井道口直接跨越到另一井道口，井道口仅作为同层出入口与跨层换乘节点
           if (curIsHoist && nextIsHoist) continue
           visited.add(nKey)
+          // 进入同层另一井道口后仅允许垂直换层，不允许借道水平穿出（防止同层假通路）
           queue.push({ cell: next, canExitHorizontally: !nextIsHoist })
         }
       }

@@ -126,7 +126,7 @@ export function findAvailableConveyorBoundaryCoord(
   return boundary[0] ?? { row: draft.rows, column: 1 }
 }
 
-/** 创建可通过全部校验的标准仓库演示布局模板 */
+/** 每层排布：首排两侧井道口+充电桩+过道；第 1 层左下角为输送线；末排设缓冲位+过道；其余为货位 */
 export function createStarterLayout(options?: StarterLayoutOptions): LayoutDraftModel {
   const warehouseName = options?.warehouseName?.trim() || '智能立库主仓'
   const rows = Math.max(2, Math.floor(options?.rows ?? 3))
@@ -255,6 +255,7 @@ export function resizeLayoutDraft(
     oldMap.set(cellKey(c.layer, c.row, c.column), c)
   }
 
+  // 收缩/扩容后若原已选设备或网格落在新边界外则剔除，但保留越界设备以外的所有既有设备配置
   const keptDevices = draft.devices
     .filter((d) => d.row <= rows && d.column <= columns && d.layer <= layers)
     .map((d) => ({ ...d }))

@@ -3,8 +3,10 @@ import { HubConnectionBuilder, LogLevel } from '@microsoft/signalr'
 import { useAuthStore } from '@/stores/auth'
 import type { MonitorEventMap } from '@/types/realtime'
 
+/** SignalR 实时连接状态 */
 export type RealtimeStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting'
 
+/** SignalR HubConnection 最小抽象接口（便于单测注入 Mock 连接对象） */
 export interface HubConnectionLike {
   start(): Promise<void>
   stop(): Promise<void>
@@ -15,6 +17,7 @@ export interface HubConnectionLike {
   onclose(callback: (error?: Error) => void): void
 }
 
+/** 实时监控客户端契约（支持强类型事件订阅与返回退订函数） */
 export interface RealtimeClient {
   status: Ref<RealtimeStatus>
   connect(): Promise<void>
@@ -25,9 +28,11 @@ export interface RealtimeClient {
   ): () => void
 }
 
+/** 创建带连接代次防护与自动重绑机制的 SignalR 实时客户端 */
 export function createRealtimeClient(connectionFactory: () => HubConnectionLike): RealtimeClient {
   const status = ref<RealtimeStatus>('disconnected')
   let connection: HubConnectionLike | null = null
+  // 连接代次计数：防止并发 connect/disconnect 时过期异步连接完成回调覆盖最新连接状态
   let epoch = 0
   const handlers = new Map<string, Set<(payload: unknown) => void>>()
 
@@ -35,6 +40,7 @@ export function createRealtimeClient(connectionFactory: () => HubConnectionLike)
     if (connection) return connection
     const conn = connectionFactory()
     const capturedConn = conn
+    // 仅当回调来源仍为当前活跃连接实例时更新状态，避免旧连接关闭事件误置位
     conn.onreconnecting(() => {
       if (connection === capturedConn) {
         status.value = 'reconnecting'
@@ -51,6 +57,7 @@ export function createRealtimeClient(connectionFactory: () => HubConnectionLike)
       }
     })
 
+    // 将断连前已注册的业务监听同步挂载到新建连接实例上
     for (const [event, set] of handlers.entries()) {
       for (const fn of set) {
         conn.on(event, fn)
@@ -73,6 +80,7 @@ export function createRealtimeClient(connectionFactory: () => HubConnectionLike)
     try {
       const conn = ensureConnection()
       await conn.start()
+      // 若 start() 期间调用方已执行 disconnect()，立即停止这条已过期的连接
       if (currentEpoch !== epoch || connection !== conn) {
         await conn.stop().catch(() => {})
         if (!connection) {
@@ -135,6 +143,7 @@ export function createRealtimeClient(connectionFactory: () => HubConnectionLike)
 
 let singletonClient: RealtimeClient | null = null
 
+/** 获取全局复用的 `/hubs/monitor` SignalR 实时监控客户端单例 */
 export function useRealtime(): RealtimeClient {
   if (!singletonClient) {
     singletonClient = createRealtimeClient(() => {

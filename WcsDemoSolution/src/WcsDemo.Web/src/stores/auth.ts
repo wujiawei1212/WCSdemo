@@ -3,8 +3,10 @@ import { defineStore } from 'pinia'
 import { getCurrentUserApi, loginApi } from '@/api/auth'
 import type { CurrentUser, LoginRequest, UserRole } from '@/types/auth'
 
+/** localStorage 会话持久化键名 */
 export const AUTH_STORAGE_KEY = 'wcs_demo_auth_session_v1'
 
+/** 本地持久化的登录会话快照 */
 export interface StoredSession {
   token: string
   expiresAt: string
@@ -27,11 +29,13 @@ function readStoredSession(): StoredSession | null {
   }
 }
 
+/** 认证与会话 Pinia 状态存储（管理 JWT、本地持久化及整页刷新后的 `/auth/me` 会话复核） */
 export const useAuthStore = defineStore('auth', () => {
   const initial = readStoredSession()
   const token = ref<string | null>(initial?.token ?? null)
   const expiresAt = ref<string | null>(initial?.expiresAt ?? null)
   const user = ref<CurrentUser | null>(initial?.user ?? null)
+  // 区分「仅从 localStorage 恢复的快照」与「已经过后端 /auth/me 校验的可信会话」
   const sessionVerified = ref(false)
 
   const isExpired = computed(() => {
@@ -50,6 +54,7 @@ export const useAuthStore = defineStore('auth', () => {
     () => roles.value.includes('Admin') || roles.value.includes('Operator'),
   )
 
+  /** 判断当前用户是否具备任一目标角色（未传入限制角色时默认放行） */
   function hasAnyRole(allowed?: readonly UserRole[]): boolean {
     if (!allowed || allowed.length === 0) return true
     return allowed.some((r) => roles.value.includes(r))
@@ -68,6 +73,7 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(payload))
   }
 
+  /** 写入已认证会话并持久化至 localStorage */
   function setSession(session: StoredSession): void {
     token.value = session.token
     expiresAt.value = session.expiresAt
@@ -76,6 +82,7 @@ export const useAuthStore = defineStore('auth', () => {
     persist()
   }
 
+  /** 提交账号密码登录并建立本地会话 */
   async function login(payload: LoginRequest): Promise<void> {
     const res = await loginApi(payload)
     setSession({
@@ -91,6 +98,7 @@ export const useAuthStore = defineStore('auth', () => {
     })
   }
 
+  /** 刷新页面后向后端复核当前 Token 有效性并同步最新角色权限，失败则清退会话 */
   async function restoreSession(): Promise<boolean> {
     if (!isAuthenticated.value) {
       logout()
@@ -108,6 +116,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  /** 清空内存登录态并移除本地存储会话 */
   function logout(): void {
     token.value = null
     expiresAt.value = null

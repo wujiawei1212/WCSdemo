@@ -275,6 +275,7 @@ function parseBuffers(raw: unknown): ParseStepResult<LayoutBufferModel[]> {
   return { ok: true, value: buffers }
 }
 
+/** 当未显式提供 chargingStations / buffers 清单时，依据特殊网格自动补全默认编码与容量 */
 function autoCompleteSpecialMetadata(
   cells: LayoutCellModel[],
   stations: LayoutChargingStationModel[],
@@ -392,6 +393,7 @@ function parseDraftPayload(
   }
 }
 
+/** 解析设备模拟器 `layout.json` 专属格式（`warehouse` + `grid` 稀疏覆盖，支持 `deviceType`/`type` 别名） */
 function parseSimulatorPayload(
   root: Record<string, unknown>,
   fallbackWarehouseName?: string,
@@ -476,6 +478,7 @@ function parseSimulatorPayload(
       if (cellMap.has(key)) {
         cellMap.set(key, cell)
       } else {
+        // 保留越界格而非静默丢弃，交由后续 layoutValidator 报告精确越界坐标错误
         extraOutOfBoundsCells.push(cell)
       }
     }

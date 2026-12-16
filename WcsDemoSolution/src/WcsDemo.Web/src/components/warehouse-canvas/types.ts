@@ -2,8 +2,10 @@ import type { DeviceKind, GridCellKind, LayoutCellModel, LayoutDeviceModel } fro
 import type { DeviceChargingState, DeviceRunState } from '@/types/realtime'
 import type { EditorTool, SelectedCellCoord } from '@/stores/layout'
 
+/** 画布工作模式：modeling 建模编辑器 / monitor 实时监控大屏 */
 export type CanvasMode = 'editor' | 'monitor'
 
+/** 画布视口缩放与平移状态 */
 export interface CanvasViewport {
   scale: number
   offsetX: number
@@ -16,6 +18,7 @@ export interface CanvasLocationOverlay {
   column: number
   status: 'Free' | 'Occupied' | 'Locked' | 'Reserved' | 'Disabled'
   containerBarcode?: string
+  /** 当前缓冲位上精确 1:1 映射到的清障暂存容器数量（基于 `buffer.id === container.stagingBufferId` 计算） */
   bufferOccupiedCount?: number
 }
 
@@ -46,6 +49,7 @@ export interface CanvasReservationOverlay {
   kind: 'Physical' | 'Window' | 'Exclusive'
 }
 
+/** 传递给 `WarehouseKonvaRenderer` 的完整渲染状态快照 */
 export interface CanvasRenderState {
   mode: CanvasMode
   rows: number
@@ -65,6 +69,7 @@ export interface CanvasRenderState {
   showReservations?: boolean
 }
 
+/** 各类网格单元在画布上的配色与短标签元数据 */
 export const CELL_KIND_META: Record<
   GridCellKind,
   { label: string; shortLabel: string; fill: string; stroke: string; textColor: string }
