@@ -304,7 +304,7 @@ public sealed class RelocationService(
             await unitOfWork.SaveChangesAsync(ct);
         }
 
-        // 仅在全部恢复任务或故障记录保存后再广播监控通知，避免前端收到未提交的任务 ID
+        // 仅在全部恢复任务或故障记录保存后再广播监控通知，避免前端收到未保存的任务 ID
         await NotifyRelocationTasksAsync(parentTask, createdRestoreTasks, TransferTaskType.Restore, ct);
     }
 

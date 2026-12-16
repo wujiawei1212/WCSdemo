@@ -98,7 +98,7 @@ public sealed class ChargingPolicy : Entity
             || chargeInterruptibleThreshold is < 0 or > 100
             || idleChargeTriggerThreshold is < 0 or > 100)
             throw new DomainException("充电阈值必须在 0–100 之间");
-        // 强制保持各电量阈值严格单调区间，避免低电量、可中断与闲时充电判断交叉冲突。
+        // 强制保持各电量阈值单调有序（非交叉）区间，避免低电量、可中断与闲时充电判断交叉冲突。
         if (criticalBatteryThreshold > lowBatteryThreshold
             || lowBatteryThreshold >= chargeInterruptibleThreshold
             || chargeInterruptibleThreshold >= idleChargeTriggerThreshold

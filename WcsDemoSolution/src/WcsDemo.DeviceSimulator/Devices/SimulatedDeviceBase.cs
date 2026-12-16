@@ -81,7 +81,7 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
             }
             catch (CommandRejectedException ex)
             {
-                // 业务互锁拒绝转为结构化 TaskFailed，不向外抛异常以免中断 TCP 会话
+                // 业务互锁拒绝转为结构化 DeviceCommandResult.Rejected（由 ClientSession 转为 TaskFailed），不向外抛异常以免中断 TCP 会话
                 return DeviceCommandResult.Rejected(ex.Code, ex.Message);
             }
             catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or FormatException)

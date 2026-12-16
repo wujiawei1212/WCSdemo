@@ -6,7 +6,7 @@ namespace WcsDemo.Wcs.Topology;
 /// <summary>三维网格坐标（层、排、列，从 1 开始）。</summary>
 public readonly record struct GridCoord(int Layer, int Row, int Column)
 {
-    /// <summary>格式化为易读的三维坐标字符串（如 <c>L1-R2-C03</c>）。</summary>
+    /// <summary>格式化为易读的三维坐标字符串（如 <c>L1-R2-C3</c>）。</summary>
     public override string ToString() => $"L{Layer}-R{Row}-C{Column}";
 }
 

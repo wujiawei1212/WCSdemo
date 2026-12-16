@@ -89,7 +89,7 @@ public sealed class SimulationWorld(GridMap grid)
             return _reserved.ContainsKey(hoistId);
     }
 
-    /// <summary>进入中预留轿厢：已被绑定或被其他车预留时失败（同车重复预视为成功）。</summary>
+    /// <summary>进入中预留轿厢：已被绑定或被其他车预留时失败（同车重复预留视为成功）。</summary>
     public bool TryReserve(string hoistId, ShuttleSimulator shuttle)
     {
         lock (_gate)

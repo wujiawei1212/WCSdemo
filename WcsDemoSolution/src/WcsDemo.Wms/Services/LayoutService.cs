@@ -285,7 +285,7 @@ public sealed class LayoutService(
 
     private async Task EnsureWarehouseIdleAsync(string action, CancellationToken ct)
     {
-        // 发布/回滚会重建 Locations 表并重置自增主键，存在在库/暂存容器或活跃任务时禁止操作以免外键失配
+        // 发布/回滚会重建库位记录并变更 Location.Id，存在在库/暂存容器或活跃任务时禁止操作以免外键失配
         if (await containers.AnyActiveAsync(ct) || await tasks.AnyActiveAsync(ct))
             throw new InvalidOperationException($"存在在库/暂存容器或未完成任务，禁止{action}");
     }

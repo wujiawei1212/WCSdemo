@@ -28,7 +28,7 @@ public interface ILayoutRepository
         int versionNumber,
         CancellationToken cancellationToken = default);
 
-    /// <summary>按版本号降序或升序列出仓库的全部历史布局版本。</summary>
+    /// <summary>按版本号降序列出仓库的全部历史布局版本。</summary>
     Task<IReadOnlyList<LayoutVersion>> ListVersionsAsync(
         long warehouseId,
         CancellationToken cancellationToken = default);

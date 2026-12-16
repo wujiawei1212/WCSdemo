@@ -6,7 +6,7 @@
  *   设备元件拖入（'application/wcs-device-kind'）与设备同层拖拽移位；
  * - 只读监控模式（mode === 'monitor'）：禁用全部编辑手势，叠加库位占用/锁定/预留状态、设备实时运行态及预约路径。
  * 视口交互：
- * - 支持中键、Alt+左键、Space+左键或抓手工具直接平移，以及监控模式/选择工具下的左键平移（基于位移阈值区分点选与拖拽）；
+ * - 支持中键、Alt+拖拽、Space+左键或抓手工具直接平移，以及监控模式/选择工具下的左键平移（基于位移阈值区分点选与拖拽）；
  * - 支持鼠标滚轮围绕当前指针锚点缩放（zoomViewportAroundPoint），并通过 ResizeObserver 响应容器尺寸变化。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -390,7 +390,7 @@ function handleWindowBlur(): void {
 
 /**
  * 在捕获阶段统一分流画布指针按下事件：
- * 1. 直接平移触发器（中键 / Alt+左键 / Space+左键 / 抓手工具）优先接管并阻断冒泡；
+ * 1. 直接平移触发器（中键 / Alt+拖拽 / Space+左键 / 抓手工具）优先接管并阻断冒泡；
  * 2. 建模器 select 工具命中设备时直接交由 Konva 接管设备选中与拖拽；
  * 3. 监控/只读模式或 select 工具其余区域进入待决平移（轻点选格、拖拽平移）；
  * 4. 其余建模绘制工具（联通、框选填充、画笔、橡皮擦）进入编辑绘制态。
@@ -635,7 +635,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
-  // 卸载时回收全局键盘/失焦监听、平移定时器和 Konva Stage 实例，防止事件与显存泄漏
+  // 卸载时回收全局键盘/失焦监听、点击抑制定时器（suppressClickTimer）、ResizeObserver 和 Konva Stage 实例，防止事件与显存泄漏
   window.removeEventListener('keydown', handleWindowKeyDown)
   window.removeEventListener('keyup', handleWindowKeyUp)
   window.removeEventListener('blur', handleWindowBlur)

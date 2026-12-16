@@ -112,7 +112,6 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
     private DateTimeOffset _lastBatteryWarnAt;
 
     /// <summary>初始化 WCS 单循环调度引擎实例。</summary>
-
     public WcsEngine(
         IServiceScopeFactory scopeFactory,
         IDeviceClientManager clientManager,
@@ -2951,7 +2950,6 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                         continue;
                     }
 
-                    // 已有活跃任务的闲时补电车若尚不能立刻安全取消，标为延迟抢占等待乘梯完成后再接新单
                     if (selection.Tier == ShuttleSelectionTier.IdleChargeEnRoute)
                     {
                         if (queuedIdleChargeTasksByShuttle.TryGetValue(selection.ShuttleId, out var queuedIdleTask)
@@ -2970,6 +2968,7 @@ public sealed class WcsEngine : BackgroundService, IWcsEngineControl
                             }
                             else
                             {
+                                // 已有活跃任务的闲时补电车若尚不能立刻安全取消，标为延迟抢占等待乘梯完成后再接新单
                                 activeIdleCtx.PreemptRequested = true;
                                 activeIdleCtx.PreemptReason = "PREEMPTED_BY_TASK";
                                 preemptedThisTick.Add(selection.ShuttleId);
