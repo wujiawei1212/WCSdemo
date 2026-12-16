@@ -8,9 +8,14 @@ namespace WcsDemo.Infrastructure.Persistence;
 public static class DatabaseInitializer
 {
     /// <summary>
-    /// 若底层为关系型数据库则执行 <see cref="RelationalDatabaseFacadeExtensions.MigrateAsync"/> 并返回 <c>true</c>；
+    /// 若底层为关系型数据库则执行 <see cref="RelationalDatabaseFacadeExtensions.MigrateAsync(Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade, CancellationToken)"/> 并返回 <c>true</c>；
     /// 非关系型（如测试 InMemory）直接跳过并返回 <c>false</c>。
     /// </summary>
+    /// <param name="serviceProvider">根或作用域服务提供程序。</param>
+    /// <param name="maxRetries">最大重试次数，至少为 1。</param>
+    /// <param name="initialDelay">首次失败后的退避间隔；为 <c>null</c> 时默认 2 秒，后续指数翻倍并封顶 15 秒。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>若执行了关系型数据库迁移返回 <c>true</c>；跳过非关系型库返回 <c>false</c>。</returns>
     public static async Task<bool> MigrateAsync(
         IServiceProvider serviceProvider,
         int maxRetries = 5,
@@ -30,6 +35,7 @@ public static class DatabaseInitializer
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            // 每次重试都创建独立作用域，避免复用上一轮连接失败后处于异常状态的 DbContext
             using var scope = serviceProvider.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<WcsDbContext>();
             if (!db.Database.IsRelational())
@@ -42,6 +48,7 @@ public static class DatabaseInitializer
                 logger?.LogInformation("数据库迁移检查完成");
                 return true;
             }
+            // 排除主动取消异常，确保宿主停机信号能够立即中断启动流程；最后一次失败则直接向上抛出
             catch (Exception ex) when (attempt < maxRetries && ex is not OperationCanceledException)
             {
                 logger?.LogWarning(
