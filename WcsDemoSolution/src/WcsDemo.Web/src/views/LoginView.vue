@@ -1,4 +1,9 @@
 <script setup lang="ts">
+/**
+ * 系统登录页面。
+ * 数据流：校验表单后调用 authStore.login 获取 JWT 与用户信息，并按 query.redirect 安全回跳目标页或 DEFAULT_HOME_PATH。
+ * 权限边界：公开路由（meta.requiresAuth: false），内置默认管理员演示账号（admin / Admin@123）一键填入功能。
+ */
 import { reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Lock, User } from '@element-plus/icons-vue'
@@ -16,11 +21,13 @@ const form = reactive({
 const loading = ref(false)
 const errorMessage = ref('')
 
+/** 一键填充默认管理员演示账号凭据，便于本地联调与演示 */
 function fillDemoAdmin(): void {
   form.userName = 'admin'
   form.password = 'Admin@123'
 }
 
+/** 校验凭据并执行登录，成功后跳转到经过站内安全校验的目标路径 */
 async function handleSubmit(): Promise<void> {
   errorMessage.value = ''
   if (!form.userName.trim() || !form.password) {
@@ -35,6 +42,7 @@ async function handleSubmit(): Promise<void> {
       password: form.password,
     })
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : DEFAULT_HOME_PATH
+    // 仅放行单斜杠开头的站内相对路径，拦截 '//' 协议相对外链以防开放重定向
     const safeRedirect = redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : DEFAULT_HOME_PATH
     await router.push(safeRedirect)
   } catch (err) {

@@ -1,4 +1,9 @@
 <script setup lang="ts">
+/**
+ * RBAC 角色权限总览页面。
+ * 数据流：并行拉取系统角色与用户列表，聚合计算各角色名下用户数量，并展示内置角色（Admin / Operator / Viewer）权限矩阵。
+ * 权限边界：仅 Admin 角色可访问（由路由 meta.roles: ['Admin'] 限制），页面为只读说明与权限对照视图。
+ */
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { listRolesApi, listUsersApi } from '@/api/system'
@@ -14,6 +19,7 @@ const roleDescriptions: Record<string, string> = {
   Viewer: '只读观察权限，可浏览仪表盘、监控大屏、布局模型、单据、库存与任务时间线。',
 }
 
+/** 静态权限对照矩阵：与后端接口及前端路由/按钮门禁保持一致 */
 const permissionMatrix = [
   { capability: '查看仪表盘、监控大屏、库存、任务与设备状态', admin: true, operator: true, viewer: true },
   { capability: '创建与流转入库单 / 出库单 / 业务移库单', admin: true, operator: true, viewer: false },
@@ -32,6 +38,7 @@ const roleCards = computed(() =>
   })),
 )
 
+/** 并行加载角色定义与用户列表以统计各角色成员分布 */
 async function loadAll(): Promise<void> {
   loading.value = true
   try {

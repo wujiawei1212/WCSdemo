@@ -1,4 +1,10 @@
 <script setup lang="ts">
+/**
+ * 仓库 2D 网格数字孪生建模器页面。
+ * 职责：串联工具栏、设备面板、Konva 交互画布、属性检视器、拓扑校验面板与版本历史抽屉，支持尺寸调整、草稿编辑、JSON 便携导入/导出（上限 5 MB）、校验聚焦与版本发布/回滚。
+ * 实时与交互：监听 Ctrl/Cmd+Z（撤销）、Ctrl/Cmd+Shift+Z 或 Ctrl/Cmd+Y（重做）、Delete（删除选中设备）快捷键；订阅 SignalR LayoutPublished 事件提示外部新版本发布。
+ * 权限边界：仅 Admin 角色可编辑草稿、导入 JSON、调整尺寸及发布/回滚版本；其余角色自动进入只读模式（readOnly）。
+ */
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
@@ -37,6 +43,7 @@ function stripExtension(fileName: string): string {
   return fileName.replace(/\.[^.]+$/, '')
 }
 
+/** 将当前画布草稿与已发布版本号打包为带校验元数据的 JSON 文件下载 */
 function handleExportLayout(): void {
   const payload = buildLayoutExportPayload(store.draft, store.currentPublishedVersion)
   const jsonText = JSON.stringify(payload, null, 2)
@@ -70,6 +77,7 @@ function triggerImportFile(): void {
   importInputRef.value?.click()
 }
 
+/** 读取并校验用户选择的布局 JSON 文件，解析通过后写入草稿栈（支持 Ctrl+Z 撤销） */
 async function handleImportFileChange(evt: Event): Promise<void> {
   const input = evt.target as HTMLInputElement | null
   try {
@@ -99,6 +107,7 @@ async function handleImportFileChange(evt: Event): Promise<void> {
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : '读取导入文件失败')
   } finally {
+    // 清空 input 值以允许连续重复导入同一路径文件
     if (input) {
       input.value = ''
     }
@@ -121,6 +130,7 @@ function confirmResize(): void {
   ElMessage.success(`仓库尺寸已调整为 ${resizeForm.rows}×${resizeForm.columns}×${resizeForm.layers}`)
 }
 
+/** 校验无阻塞错误后发布当前草稿版本，触发后端 WCS 与设备模拟器热重载 */
 async function handlePublish(): Promise<void> {
   if (store.validationIssues.length > 0) {
     ElMessage.warning('请先修复全部拓扑或设备校验错误后再发布')
@@ -156,6 +166,7 @@ async function handleRollback(versionNumber: number): Promise<void> {
   }
 }
 
+/** 处理设备拖拽落位：输送线强制约束至第 1 层边界可用格，其余设备落位于当前激活楼层 */
 function handleDropNewDevice(payload: { kind: DeviceKind; row: number; column: number }): void {
   if (payload.kind === 'Conveyor') {
     const wasOtherLayer = store.activeLayer !== 1
@@ -176,6 +187,7 @@ function handleDropNewDevice(payload: { kind: DeviceKind; row: number; column: n
   store.addDevice(payload.kind, store.activeLayer, payload.row, payload.column)
 }
 
+/** 点击校验问题项时自动切换到对应楼层并聚焦选中相关设备或网格单元 */
 function handleFocusIssue(issue: LayoutValidationIssue): void {
   if (issue.layer) {
     store.activeLayer = issue.layer
@@ -187,6 +199,7 @@ function handleFocusIssue(issue: LayoutValidationIssue): void {
   }
 }
 
+/** 全局快捷键处理：只读模式或焦点位于表单输入控件时直接跳过，避免干扰文本输入 */
 function handleKeydown(evt: KeyboardEvent): void {
   if (readOnly.value) return
   const target = evt.target as HTMLElement | null

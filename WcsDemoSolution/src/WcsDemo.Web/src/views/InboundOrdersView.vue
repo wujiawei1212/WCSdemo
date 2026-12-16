@@ -1,4 +1,9 @@
 <script setup lang="ts">
+/**
+ * 入库单管理页面。
+ * 数据流：并行拉取入库单、物料主数据、库位及当前发布布局中的输送线列表；支持新建多明细入库单（含第 1 层入库输送线绑定与快捷新建物料）、收货确认（分配库位并生成入库任务）及取消入库单。
+ * 权限边界：所有已登录角色可查看列表、详情与跳转关联任务；仅 isOperatorOrAbove 可新建入库单、执行收货确认与取消，并通过 busyOrders 按单号防并发重复提交。
+ */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -61,6 +66,7 @@ function isOrderBusy(orderNo: string): boolean {
   return Boolean(busyOrders.value[orderNo])
 }
 
+/** 更新指定入库单的操作锁状态，防止同一单据在异步请求完成前被重复触发 */
 function setOrderBusy(orderNo: string, busy: boolean): void {
   if (busy) {
     busyOrders.value = { ...busyOrders.value, [orderNo]: true }
@@ -71,6 +77,7 @@ function setOrderBusy(orderNo: string, busy: boolean): void {
   }
 }
 
+/** 并行加载入库单、物料、库位与当前布局输送线；允许仓库尚未发布布局时降级为空输送线列表 */
 async function loadAll(): Promise<void> {
   loading.value = true
   try {
@@ -107,6 +114,7 @@ function removeLine(index: number): void {
   createForm.lines.splice(index, 1)
 }
 
+/** 校验入库输送线与明细行（物料非空、数量 > 0）后创建入库单 */
 async function handleCreate(): Promise<void> {
   if (submitting.value) return
   if (!createForm.sourceConveyorId.trim()) {
@@ -135,6 +143,7 @@ async function handleCreate(): Promise<void> {
   }
 }
 
+/** 在新建入库单弹窗内快捷创建物料主数据并回填首行空明细 */
 async function handleQuickCreateItem(): Promise<void> {
   if (quickSubmitting.value) return
   if (!quickItemForm.sku.trim() || !quickItemForm.name.trim()) {
@@ -149,6 +158,7 @@ async function handleQuickCreateItem(): Promise<void> {
       specification: quickItemForm.specification.trim() || null,
     })
     items.value = [...items.value, created]
+    // 若首行尚未选定物料，自动绑定新建物料以减少二次下拉操作
     if (createForm.lines[0] && createForm.lines[0].itemId == null) {
       createForm.lines[0].itemId = created.id
     }
@@ -164,6 +174,7 @@ async function handleQuickCreateItem(): Promise<void> {
   }
 }
 
+/** 经二次确认后执行收货，触发后端库位分配、拓扑可达性校验与入库任务生成 */
 async function handleReceive(order: InboundOrderDto): Promise<void> {
   if (isOrderBusy(order.orderNo)) return
   setOrderBusy(order.orderNo, true)
@@ -187,6 +198,7 @@ async function handleReceive(order: InboundOrderDto): Promise<void> {
   }
 }
 
+/** 经二次确认后取消尚未完成的入库单 */
 async function handleCancel(order: InboundOrderDto): Promise<void> {
   if (isOrderBusy(order.orderNo)) return
   setOrderBusy(order.orderNo, true)

@@ -1,4 +1,9 @@
 <script setup lang="ts">
+/**
+ * 403 无访问权限兜底页面。
+ * 职责：当已登录用户访问超出其角色权限范围的路由时由前置守卫重定向至此，提供返回默认首页入口。
+ * 权限边界：所有已登录角色均可访问（meta.requiresAuth: true，无特定角色限制）。
+ */
 import { useRouter } from 'vue-router'
 import { DEFAULT_HOME_PATH } from '@/router/guards'
 

@@ -1,4 +1,10 @@
 <script setup lang="ts">
+/**
+ * 移库单管理页面。
+ * 职责：统一展示业务主动发起的移库单与清障/恢复自动生成的移库单，支持创建同层/跨层业务移库单、查看路径明细，并支持点击父任务号跳转 Tasks 任务中心。
+ * 数据流：并行拉取移库单、容器与库位列表；端点展示优先采用后端返回的真实库位/缓冲位编码，缺失时回落本地缓存或 ID 兜底。
+ * 权限边界：所有已登录角色可只读查看与跳转关联任务；仅 isOperatorOrAbove 可新建并启动业务移库单。
+ */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -36,6 +42,7 @@ const freeLocations = computed(() => locations.value.filter((l) => l.status === 
 const containerMap = computed(() => new Map(containers.value.map((c) => [c.id, c])))
 const locationMap = computed(() => new Map(locations.value.map((l) => [l.id, l])))
 
+/** 根据源容器与目标库位所在楼层实时提示同层直达或经提升机跨层移库 */
 const moveTypeHint = computed(() => {
   const container = createForm.containerId ? containerMap.value.get(createForm.containerId) : null
   const target = createForm.targetLocationId ? locationMap.value.get(createForm.targetLocationId) : null
@@ -96,6 +103,7 @@ function openDetail(order: MoveOrderDto): void {
   detailDrawerOpen.value = true
 }
 
+/** 格式化移库端点名称：优先使用后端返回真实库位/缓冲位编码，缺失时再按 ID 查找或兜底展示 */
 function formatEndpoint(
   locationId: number | null,
   bufferId: number | null,
@@ -115,6 +123,7 @@ function formatParentTask(order: MoveOrderDto): string {
   return '--'
 }
 
+/** 携带父任务号跳转到任务中心（Tasks）并自动触发搜索定位 */
 function jumpToParentTask(taskNo: string): void {
   void router.push({ name: 'Tasks', query: { taskNo } })
 }

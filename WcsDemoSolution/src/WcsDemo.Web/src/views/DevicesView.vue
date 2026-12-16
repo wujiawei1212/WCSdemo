@@ -1,4 +1,10 @@
 <script setup lang="ts">
+/**
+ * 设备实时监控与人工干预页面。
+ * 职责：按穿梭车（Shuttle）、提升机（Lift）、输送线（Conveyor）三类展示 TCP 连接状态、实时坐标、电量/载货状态与待搬离出库任务，并联动充电策略与仿真参数弹窗。
+ * 实时生命周期：挂载时加载设备、低电量阈值与 WaitingPickup 任务，启动 deviceStore SignalR 订阅并监听 TaskProgress / TaskCompleted；卸载时清理额外事件并释放连接计数。
+ * 权限边界：所有角色可只读查看及打开配置弹窗（弹窗内按 isAdmin 控制编辑）；isOperatorOrAbove 可执行确认搬离、清故障、查状态与二次确认「恢复默认」；仅 Admin 可从穿梭车卡片直达单车充电策略。
+ */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Setting, Lightning } from '@element-plus/icons-vue'
@@ -42,6 +48,7 @@ const filteredDevices = computed(() => {
 
 const shuttleIds = computed(() => deviceStore.shuttles.map((s) => s.deviceId))
 
+/** 按目标输送线编号（大写归一化）索引待确认搬离的出库任务，驱动输送线卡片告警与就地确认入口 */
 const waitingTaskByConveyor = computed(() => {
   const map = new Map<string, TransferTaskDto>()
   for (const task of waitingPickupTasks.value) {
@@ -56,6 +63,7 @@ function getWaitingTask(deviceId: string): TransferTaskDto | null {
   return waitingTaskByConveyor.value.get(deviceId.toUpperCase()) ?? null
 }
 
+/** 结合当前全局低电量阈值计算电量进度条颜色 */
 function batteryColor(level: number | null): string {
   if (level === null) return '#94a3b8'
   if (level <= deviceStore.lowBatteryThreshold) return '#ef4444'
@@ -63,11 +71,13 @@ function batteryColor(level: number | null): string {
   return '#22c55e'
 }
 
+/** 打开充电策略配置弹窗；传入具体 deviceId 时聚焦该穿梭车单车覆写策略 */
 function openChargingDialog(deviceId: string | null = null): void {
   chargingTargetDevice.value = deviceId
   chargingDialogOpen.value = true
 }
 
+/** 向指定设备下发清故障复位指令 */
 async function handleClearFault(deviceId: string): Promise<void> {
   busyDeviceId.value = deviceId
   try {
@@ -80,6 +90,7 @@ async function handleClearFault(deviceId: string): Promise<void> {
   }
 }
 
+/** 向指定设备下发实时状态查询指令 */
 async function handleQueryStatus(deviceId: string): Promise<void> {
   busyDeviceId.value = deviceId
   try {
@@ -92,6 +103,7 @@ async function handleQueryStatus(deviceId: string): Promise<void> {
   }
 }
 
+/** 人工确认输送线口货物已搬离，释放站台阻塞并刷新设备与任务状态 */
 async function handleConfirmPickup(deviceId: string): Promise<void> {
   busyDeviceId.value = deviceId
   try {
@@ -105,6 +117,10 @@ async function handleConfirmPickup(deviceId: string): Promise<void> {
   }
 }
 
+/**
+ * 人工恢复设备默认状态（高危介入操作，需经二次确认）。
+ * 将设备复位至布局初始坐标与空闲无货态，同时中止其当前运行中的搬运任务。
+ */
 async function handleResetDevice(deviceId: string): Promise<void> {
   try {
     await ElMessageBox.confirm(
@@ -132,6 +148,7 @@ async function handleResetDevice(deviceId: string): Promise<void> {
   }
 }
 
+/** 事件驱动下静默刷新待搬离列表，吞掉瞬时网络错误以避免打断实时监控 */
 async function refreshWaitingPickupSilently(): Promise<void> {
   if (isUnmounted || !authStore.isAuthenticated) return
   try {
@@ -142,6 +159,7 @@ async function refreshWaitingPickupSilently(): Promise<void> {
   }
 }
 
+/** 并行刷新设备列表、低电量阈值及输送线待搬离任务 */
 async function refreshAll(): Promise<void> {
   try {
     const [, , waitingList] = await Promise.all([

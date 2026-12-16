@@ -1,4 +1,10 @@
 <script setup lang="ts">
+/**
+ * 系统总览仪表盘页面。
+ * 数据流：并行拉取库位、出入移库单据、最近 200 条搬运任务及设备/低电量阈值快照，聚合今日（UTC+8 北京时间）KPI 与 ECharts 图表。
+ * 实时生命周期：挂载后启动 deviceStore SignalR 连接并订阅 TaskCompleted / TaskFailed / LayoutPublished 自动刷新；卸载时通过 isUnmounted 与 realtimeStarted 清理订阅并释放连接引用。
+ * 权限边界：Admin、Operator、Viewer 均可只读访问，提供监控大屏、仓库建模器与任务中心快捷入口。
+ */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -31,6 +37,7 @@ let unsubs: Array<() => void> = []
 let isUnmounted = false
 let realtimeStarted = false
 
+/** 按 UTC+8（北京时间）自然日判定单据是否属于今日，避免浏览器本地时区差异 */
 function isToday(iso: string): boolean {
   return isBeijingToday(iso)
 }
@@ -135,6 +142,7 @@ const layerOccupancyOption = computed<EChartsCoreOption>(() => {
 
 const recentTasks = computed(() => tasks.value.slice(0, 8))
 
+/** 并行刷新仪表盘所需的仓储、单据、任务与设备快照；组件已卸载时丢弃过期响应 */
 async function loadDashboard(): Promise<void> {
   loading.value = true
   try {
@@ -166,6 +174,7 @@ async function loadDashboard(): Promise<void> {
 
 onMounted(async () => {
   await loadDashboard()
+  // 防止异步快照加载期间页面卸载或登出导致幽灵连接启动
   if (isUnmounted || !authStore.isAuthenticated) return
 
   realtimeStarted = true

@@ -1,4 +1,10 @@
 <script setup lang="ts">
+/**
+ * 库存与仓储基础数据管理页面。
+ * 职责：通过多标签页组织「在库容器」「库存流水」「库位管理」与「物料主数据」四个子视图，并支持容器级历史流水抽屉回溯。
+ * 数据流：在库容器支持按 SKU、状态及 YYYYMMDD 入库批次（后端基于 UTC+8 北京时间生成）筛选；库存流水与容器流水优先展示真实库位/缓冲位编码，缺失时兜底显示缓冲位 ID。
+ * 权限边界：所有已登录角色可只读检索四个标签页；仅 isOperatorOrAbove 可启禁用空闲/已禁用库位及新增/编辑物料主数据。
+ */
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
@@ -38,6 +44,7 @@ const txDrawerOpen = ref(false)
 const drawerLoading = ref(false)
 const drawerContainer = ref<ContainerViewDto | null>(null)
 const drawerTransactions = ref<InventoryTransactionViewDto[]>([])
+// 使用递增请求序号防止快速切换不同容器抽屉时，后发先至或先发后至覆盖当前容器流水
 let containerTxRequestId = 0
 
 // 流水
@@ -149,6 +156,7 @@ function resetLocationFilters(): void {
   void loadLocations()
 }
 
+/** 打开指定容器的流水抽屉并拉取最近 100 条流水，借助请求序号丢弃已过期的异步响应 */
 async function openContainerTx(container: ContainerViewDto): Promise<void> {
   const requestId = ++containerTxRequestId
   drawerContainer.value = container
@@ -169,11 +177,13 @@ async function openContainerTx(container: ContainerViewDto): Promise<void> {
   }
 }
 
+/** 抽屉关闭时递增序号使在途请求结果失效，并复位加载态 */
 function handleDrawerClose(): void {
   containerTxRequestId++
   drawerLoading.value = false
 }
 
+/** 切换空闲（Free）与已禁用（Disabled）库位状态，通过 busyLocations 按库位 ID 防重提交 */
 async function handleToggleLocation(loc: LocationDto): Promise<void> {
   if (isLocationBusy(loc.id)) return
   setLocationBusy(loc.id, true)
@@ -209,6 +219,7 @@ function openEditItem(item: ItemDto): void {
   itemDialogOpen.value = true
 }
 
+/** 提交新增或编辑物料主数据（编辑模式下 SKU 不可修改，仅提交名称与规格） */
 async function handleSaveItem(): Promise<void> {
   if (savingItem.value) return
   if (!itemForm.name.trim() || (!editingItemId.value && !itemForm.sku.trim())) {
@@ -240,6 +251,7 @@ async function handleSaveItem(): Promise<void> {
   }
 }
 
+/** 格式化库存流水节点编码：优先展示库位/缓冲位真实编码，无编码时兜底显示缓冲位 ID */
 function formatTxNode(
   locCode: string | null,
   bufferId: number | null,

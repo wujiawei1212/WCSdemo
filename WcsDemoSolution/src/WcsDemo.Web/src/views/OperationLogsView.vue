@@ -1,4 +1,9 @@
 <script setup lang="ts">
+/**
+ * 系统操作审计日志页面。
+ * 数据流：挂载及切换条数（take）时调用 listOperationLogsApi 拉取近期审计记录，并在前端按模块分类与关键字即时过滤。
+ * 权限边界：仅 Admin 角色可访问（由路由 meta.roles: ['Admin'] 限制）。
+ */
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
@@ -12,6 +17,7 @@ const take = ref(100)
 const categoryFilter = ref('')
 const keyword = ref('')
 
+/** 从当前已加载日志中提取去重并排序的模块分类列表，供筛选下拉框使用 */
 const categories = computed(() =>
   Array.from(new Set(logs.value.map((l) => l.category))).sort(),
 )
@@ -29,6 +35,7 @@ const filteredLogs = computed(() => {
   })
 })
 
+/** 按当前选择的条数上限重新拉取系统操作审计日志 */
 async function loadLogs(): Promise<void> {
   loading.value = true
   try {

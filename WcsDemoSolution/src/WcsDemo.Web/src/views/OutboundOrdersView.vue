@@ -1,4 +1,10 @@
 <script setup lang="ts">
+/**
+ * 出库单管理页面。
+ * 数据流：并行加载出库单、物料、库位、容器、当前发布布局中的输送线以及处于 WaitingPickup 状态的待搬离任务，实现「新建出库单 → 整托分配 → 开始拣货 → 确认已搬离」全流程闭环。
+ * 联动展示：从出库单明细提取目标输送线并在列表及详情抽屉中高亮提示接货口坐标；若详情抽屉已打开，刷新时同步更新 currentOrder 引用。
+ * 权限边界：所有已登录角色可查看单据、接货口指引与关联任务；仅 isOperatorOrAbove 可创建、分配、拣货、取消及确认货物搬离。
+ */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
@@ -56,6 +62,7 @@ const itemMap = computed(() => new Map(items.value.map((i) => [i.id, i])))
 const locationMap = computed(() => new Map(locations.value.map((l) => [l.id, l])))
 const containerMap = computed(() => new Map(containers.value.map((c) => [c.id, c])))
 const conveyorMap = computed(() => new Map(conveyors.value.map((c) => [c.deviceId.toUpperCase(), c])))
+/** 按出库单号聚合待搬离（WaitingPickup）的搬运任务，驱动列表行内与详情抽屉的接货确认按钮 */
 const waitingTasksByOrderNo = computed(() => {
   const map = new Map<string, TransferTaskDto[]>()
   for (const task of waitingPickupTasks.value) {
@@ -81,6 +88,7 @@ function setOrderBusy(orderNo: string, busy: boolean): void {
   }
 }
 
+/** 并行刷新出库单与关联基础/任务快照，允许布局未发布或待搬离查询降级为空数组 */
 async function loadAll(): Promise<void> {
   loading.value = true
   try {
@@ -147,6 +155,7 @@ async function handleCreate(): Promise<void> {
   }
 }
 
+/** 触发后端整托库存匹配并锁定源容器与目标出库输送线 */
 async function handleAllocate(order: OutboundOrderDto): Promise<void> {
   if (isOrderBusy(order.orderNo)) return
   setOrderBusy(order.orderNo, true)
@@ -161,6 +170,7 @@ async function handleAllocate(order: OutboundOrderDto): Promise<void> {
   }
 }
 
+/** 经二次确认后开始拣货，系统自动编排清障移库与出库任务并弹出目标接货口通知 */
 async function handlePick(order: OutboundOrderDto): Promise<void> {
   if (isOrderBusy(order.orderNo)) return
   setOrderBusy(order.orderNo, true)
@@ -236,6 +246,7 @@ function locationDisplay(locationId: number | null): string {
   return locationMap.value.get(locationId)?.code ?? `库位 #${locationId}`
 }
 
+/** 提取并去重出库单各明细分配的目标出库输送线编号（大小写不敏感去重） */
 function getOrderConveyors(order: OutboundOrderDto): string[] {
   const seen = new Set<string>()
   const result: string[] = []
@@ -263,6 +274,7 @@ function getOrderWaitingTasks(orderNo: string): TransferTaskDto[] {
   return waitingTasksByOrderNo.value.get(orderNo) ?? []
 }
 
+/** 人工确认出库任务在输送线口已被搬离，释放站台通道占用的同时刷新单据与待搬离列表 */
 async function handleConfirmPickup(task: TransferTaskDto): Promise<void> {
   if (confirmingTaskId.value !== null) return
   confirmingTaskId.value = task.id

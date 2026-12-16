@@ -1,4 +1,9 @@
 <script setup lang="ts">
+/**
+ * 系统用户管理页面。
+ * 数据流：加载系统账号列表，支持新增用户、修改显示名与启停状态、分配 RBAC 角色以及重置登录密码。
+ * 权限边界：仅 Admin 角色可访问（由路由 meta.roles: ['Admin'] 限制）；内置自我保护约束，禁止停用自身账号或移除自身的 Admin 角色。
+ */
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
@@ -48,6 +53,7 @@ const passwordForm = reactive({
   confirmPassword: '',
 })
 
+/** 拉取全量系统用户摘要列表 */
 async function loadUsers(): Promise<void> {
   loading.value = true
   try {
@@ -59,6 +65,7 @@ async function loadUsers(): Promise<void> {
   }
 }
 
+/** 判断目标用户是否为当前登录账号自身，用于禁止自我停用或自撤 Admin 权限 */
 function isSelf(user: UserSummaryDto): boolean {
   return authStore.user?.id === user.id || authStore.user?.userName === user.userName
 }
@@ -72,6 +79,7 @@ function openCreate(): void {
   createOpen.value = true
 }
 
+/** 提交新增用户表单，创建成功后刷新列表 */
 async function handleCreate(): Promise<void> {
   if (saving.value) return
   if (!createForm.userName.trim() || !createForm.displayName.trim() || !createForm.password) {
@@ -108,6 +116,7 @@ function openEdit(user: UserSummaryDto): void {
   editOpen.value = true
 }
 
+/** 保存用户显示名与启用状态变更 */
 async function handleUpdate(): Promise<void> {
   if (saving.value) return
   if (!editingUser.value || !editForm.displayName.trim()) {
@@ -136,6 +145,7 @@ function openRoles(user: UserSummaryDto): void {
   roleOpen.value = true
 }
 
+/** 提交角色分配变更，前置拦截移除当前登录管理员自身 Admin 角色的操作 */
 async function handleUpdateRoles(): Promise<void> {
   if (saving.value) return
   if (!roleTarget.value || selectedRoles.value.length === 0) {
@@ -166,6 +176,7 @@ function openResetPassword(user: UserSummaryDto): void {
   passwordOpen.value = true
 }
 
+/** 校验两次密码一致后调用管理员重置密码接口 */
 async function handleResetPassword(): Promise<void> {
   if (saving.value) return
   if (!passwordTarget.value || !passwordForm.newPassword) {

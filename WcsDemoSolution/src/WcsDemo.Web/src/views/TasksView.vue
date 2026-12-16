@@ -1,4 +1,10 @@
 <script setup lang="ts">
+/**
+ * 搬运任务中心页面。
+ * 职责：展示全部 TransferTask（入库、出库、移库、清障、恢复、充电、离开充电桩）的执行状态、改道次数、故障码与父任务关联，并联动 TaskDetailDrawer 展示时间线。
+ * 实时与路由联动：支持从 query.orderNo / query.taskNo 自动注入搜索关键字定位任务；通过 loadSeq 防并发乱序覆盖；订阅 SignalR TaskProgress / TaskCompleted / TaskFailed / RelocationCreated 自动刷新。
+ * 权限边界：所有已登录角色可只读检索与查看任务时间线；仅 isOperatorOrAbove 可对 WaitingPickup 任务确认搬离，及对非 ORDER_CANCELLED 失败任务二次确认重发。
+ */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -16,6 +22,7 @@ const route = useRoute()
 const authStore = useAuthStore()
 const { isOperatorOrAbove } = useAuth()
 
+/** 从路由查询参数读取关联单号或任务号作为初始搜索关键词 */
 function readQueryKeyword(): string {
   const raw = route.query.orderNo ?? route.query.taskNo
   if (Array.isArray(raw)) return typeof raw[0] === 'string' ? raw[0] : ''
@@ -35,6 +42,7 @@ const confirmingPickupId = ref<number | null>(null)
 
 let unsubs: Array<() => void> = []
 let isUnmounted = false
+// 递增加载序号，确保高频实时事件触发并发拉取时仅保留最新一次响应
 let loadSeq = 0
 
 watch(
@@ -57,12 +65,14 @@ const filteredTasks = computed(() => {
   )
 })
 
+/** 优先取当前列表回溯或父任务自身 taskNo；用于列表中渲染可点击父任务链接 */
 function resolveParentTaskNo(task: TransferTaskDto): string | null {
   if (task.parentTaskNo) return task.parentTaskNo
   if (!task.parentTaskId) return null
   return tasks.value.find((t) => t.id === task.parentTaskId)?.taskNo ?? null
 }
 
+/** 点击父任务号时优先直接打开详情抽屉，未在当前列表命中时退回填充关键字过滤 */
 function handleParentTaskClick(task: TransferTaskDto): void {
   if (task.parentTaskId) {
     const found = tasks.value.find((t) => t.id === task.parentTaskId)
@@ -83,6 +93,7 @@ function taskStatusMeta(status: TransferTaskStatus) {
   return TASK_STATUS_META[status] ?? { label: status, type: 'info' as TagType }
 }
 
+/** 按筛选条件拉取任务列表并同步刷新已打开详情抽屉中的任务对象引用 */
 async function loadTasks(): Promise<void> {
   const seq = ++loadSeq
   loading.value = true
@@ -114,6 +125,7 @@ function openDetail(task: TransferTaskDto): void {
   drawerOpen.value = true
 }
 
+/** 业务取消（ORDER_CANCELLED）导致的失败任务不可人工重发，其余失败任务允许 Operator 及以上操作员重试 */
 function canRequeue(task: TransferTaskDto): boolean {
   return (
     isOperatorOrAbove.value &&
@@ -126,6 +138,7 @@ function canConfirmPickup(task: TransferTaskDto): boolean {
   return isOperatorOrAbove.value && task.status === 'WaitingPickup'
 }
 
+/** 确认输送线末端出库货物已被人工搬离，推动 WaitingPickup 任务完结并释放出口通道 */
 async function handleConfirmPickup(task: TransferTaskDto): Promise<void> {
   if (confirmingPickupId.value !== null) return
   confirmingPickupId.value = task.id
@@ -142,6 +155,7 @@ async function handleConfirmPickup(task: TransferTaskDto): Promise<void> {
   }
 }
 
+/** 经二次确认后重新下发失败任务，使其回到排队队列等待调度器重新分配 */
 async function handleRequeue(task: TransferTaskDto): Promise<void> {
   try {
     await ElMessageBox.confirm(

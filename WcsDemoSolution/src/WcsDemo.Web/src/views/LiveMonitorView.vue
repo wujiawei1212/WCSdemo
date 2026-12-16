@@ -1,4 +1,10 @@
 <script setup lang="ts">
+/**
+ * 仓库实时监控大屏页面。
+ * 职责：基于 WarehouseCanvas 渲染多楼层实时二维数字孪生画布，叠加库位占用/锁定/预留状态、暂存缓冲位托盘计数、设备实时坐标/电量/故障/待搬离状态及资源预约高亮，并在右侧边栏提供待搬离提醒、选中详情、设备列表与实时告警。
+ * 实时生命周期：挂载时加载当前已发布布局（404 引导前往建模器）、库位、容器、WaitingPickup 任务、设备与资源预约快照；启动 deviceStore SignalR 订阅并监听 TaskProgress / TaskWaiting / TaskCompleted / LayoutPublished 事件，同时开启 5 秒周期定时器在开启「显示预约路径」时轮询资源预约；卸载时清理定时器、解绑事件并通过 stopRealtime 释放连接引用。
+ * 权限边界：所有已登录角色可只读监控与切换楼层；仅 isOperatorOrAbove 可对选中库位执行「修改库位」人工修正、对选中输送线执行「修改站台状态」、对故障设备发送「清故障复位」及执行「确认已搬离」。
+ */
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -90,6 +96,11 @@ const currentLayerCells = computed(() => {
   return layout.value.cells.filter((c) => c.layer === currentLayer.value)
 })
 
+/**
+ * 计算当前楼层的画布状态叠层（库位状态条码 + 暂存缓冲位占用徽标）。
+ * 暂存区托盘优先按 buffer.id === container.stagingBufferId 精确归属本层缓冲位；
+ * 仅当布局缓冲位缺少主键（兼容历史单测夹具）时，再回退到按原库位楼层与索引分发。
+ */
 const locationOverlays = computed<CanvasLocationOverlay[]>(() => {
   const overlays: CanvasLocationOverlay[] = []
   const containerByLocId = new Map<number, ContainerViewDto>()
@@ -215,6 +226,7 @@ function getConveyorWaitingTask(deviceId: string): TransferTaskDto | null {
   return waitingPickupByConveyor.value.get(deviceId.toUpperCase()) ?? null
 }
 
+/** 将设备实时遥测与低电量、等待告警及输送线待搬离标记合成为画布渲染模型；缺少实时坐标时回落布局静态坐标 */
 const liveDevices = computed<CanvasLiveDevice[]>(() => {
   if (!layout.value) return []
   return deviceStore.devices.map((d) => {
@@ -244,6 +256,7 @@ const liveDevices = computed<CanvasLiveDevice[]>(() => {
   })
 })
 
+/** 解析后端资源预约键（Cell / Buffer / ChargingStation / ConveyorPort / HoistAccess）并过滤映射到当前楼层高亮坐标 */
 const currentLayerReservations = computed<CanvasReservationOverlay[]>(() => {
   if (!layout.value) return []
   const list: CanvasReservationOverlay[] = []
@@ -311,6 +324,7 @@ const selectedDevice = computed(() =>
     : null,
 )
 
+/** 兼容用户点击画布输送线单元格或直接点击设备图标两种选中方式，统一识别当前选中输送线 */
 const selectedConveyorDevice = computed(() => {
   if (selectedDevice.value?.kind === 'Conveyor') {
     return selectedDevice.value
@@ -375,6 +389,7 @@ function liftsAtLayer(layer: number): string[] {
   return deviceStore.lifts.filter((d) => d.layer === layer).map((d) => d.deviceId)
 }
 
+/** 全量刷新监控快照：若仓库尚未发布布局（404）则切换空态引导而不按网络异常处理 */
 async function refreshSnapshot(): Promise<void> {
   loading.value = true
   try {
@@ -452,6 +467,7 @@ function handleSelectDevice(deviceId: string | null): void {
   if (deviceId) selectedCell.value = null
 }
 
+/** 懒加载并缓存物料主数据，仅在首次打开人工修改库位弹窗时请求 */
 async function ensureItemsLoaded(): Promise<void> {
   if (itemsLoaded.value || itemsLoading.value) return
   itemsLoading.value = true
@@ -485,6 +501,7 @@ function openLocationDialog(): void {
   void ensureItemsLoaded()
 }
 
+/** 校验并提交选中库位的人工状态/容器关联修正；非 Occupied/Reserved 状态会清理关联容器 */
 async function handleSubmitLocationManual(): Promise<void> {
   const loc = selectedLocation.value
   if (!loc || locationSubmitting.value) return
@@ -535,6 +552,7 @@ function openConveyorDialog(): void {
   conveyorDialogOpen.value = true
 }
 
+/** 提交选中输送线站台的人工状态纠偏（Idle/Fault 与站台有货标记） */
 async function handleSubmitConveyorState(): Promise<void> {
   const conv = selectedConveyorDevice.value
   if (!conv || conveyorSubmitting.value) return
