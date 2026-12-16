@@ -19,7 +19,7 @@ export function listReservationsApi(): Promise<ReservationViewDto[]> {
   return unwrapData(httpClient.get<ApiResponse<ReservationViewDto[]>>('/v1/devices/reservations'))
 }
 
-/** 下发设备清障指令 */
+/** 下发设备清除故障指令 */
 export function clearDeviceFaultApi(deviceId: string): Promise<string> {
   return unwrapVoid(
     httpClient.post<ApiResponse<null>>(`/v1/devices/${encodeURIComponent(deviceId)}/clear-fault`),

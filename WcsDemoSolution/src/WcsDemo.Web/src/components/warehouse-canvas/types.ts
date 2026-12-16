@@ -2,7 +2,7 @@ import type { DeviceKind, GridCellKind, LayoutCellModel, LayoutDeviceModel } fro
 import type { DeviceChargingState, DeviceRunState } from '@/types/realtime'
 import type { EditorTool, SelectedCellCoord } from '@/stores/layout'
 
-/** 画布工作模式：modeling 建模编辑器 / monitor 实时监控大屏 */
+/** 画布工作模式：editor 建模编辑器 / monitor 实时监控大屏 */
 export type CanvasMode = 'editor' | 'monitor'
 
 /** 画布视口缩放与平移状态 */

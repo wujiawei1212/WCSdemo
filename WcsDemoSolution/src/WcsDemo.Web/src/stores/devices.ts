@@ -291,7 +291,7 @@ export const useDeviceStore = defineStore('devices', () => {
     }
   }
 
-  /** 下发设备清障指令并刷新设备列表 */
+  /** 下发设备清除故障指令并刷新设备列表 */
   async function clearFault(deviceId: string): Promise<string> {
     const msg = await clearDeviceFaultApi(deviceId)
     await loadDevices()

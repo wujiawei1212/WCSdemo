@@ -126,7 +126,11 @@ export function findAvailableConveyorBoundaryCoord(
   return boundary[0] ?? { row: draft.rows, column: 1 }
 }
 
-/** 每层排布：首排两侧井道口+充电桩+过道；第 1 层左下角为输送线；末排设缓冲位+过道；其余为货位 */
+/**
+ * 创建可通过全部校验的标准仓库演示布局模板
+ * - 首排两端为井道口、内侧设充电桩与过道（列数充足时）；第 1 层左下角为输送线
+ * - 当 `rows >= 3` 时末排其余格设为缓冲位与过道；当 `rows === 2` 时第 2 排除缓冲位与第 1 层输送线外保持为货位
+ */
 export function createStarterLayout(options?: StarterLayoutOptions): LayoutDraftModel {
   const warehouseName = options?.warehouseName?.trim() || '智能立库主仓'
   const rows = Math.max(2, Math.floor(options?.rows ?? 3))
