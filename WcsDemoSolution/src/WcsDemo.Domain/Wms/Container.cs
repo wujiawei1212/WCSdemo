@@ -10,6 +10,7 @@ public sealed class Container : Entity
     {
     }
 
+    /// <summary>创建在库容器并按北京时间（UTC+8）初始化入库时间与默认批次号。</summary>
     public Container(
         string barcode,
         long itemId,
@@ -82,6 +83,7 @@ public sealed class Container : Entity
             throw new DomainException($"容器 {Barcode} 的原库位 {originalLocationId} 与当前库位 {LocationId} 不一致");
 
         Status = ContainerStatus.Staged;
+        // 暂存缓冲位独立于 Locations 表，清空 LocationId 避免跨表主键冲突。
         LocationId = null;
         StagingBufferId = bufferPositionId;
         OriginalLocationId = originalLocationId;

@@ -11,6 +11,7 @@ public sealed class DeviceStateSnapshot
         DeviceId = null!;
     }
 
+    /// <summary>初始化设备离线快照。</summary>
     public DeviceStateSnapshot(string deviceId, DeviceKind kind)
     {
         if (string.IsNullOrWhiteSpace(deviceId))
@@ -38,14 +39,19 @@ public sealed class DeviceStateSnapshot
 
     public int? Layer { get; private set; }
 
+    /// <summary>载货标志（穿梭车/输送线表示是否载有容器；提升机表示轿厢是否独立载货）。</summary>
     public bool IsLoaded { get; private set; }
 
+    /// <summary>穿梭车是否处于提升机轿厢内。</summary>
     public bool InHoist { get; private set; }
 
+    /// <summary>所在提升机设备编号；仅在轿厢内时保留。</summary>
     public string? HoistId { get; private set; }
 
+    /// <summary>最后一次状态更新时间（北京时间 UTC+8）。</summary>
     public DateTime UpdatedAt { get; private set; }
 
+    /// <summary>使用最新上报或恢复状态覆写设备快照。</summary>
     public void Update(
         DeviceRunState state,
         double? batteryLevel,
@@ -75,6 +81,7 @@ public sealed class DeviceStateSnapshot
         Layer = layer;
         IsLoaded = isLoaded;
         InHoist = inHoist;
+        // 驶出轿厢后强制清空 HoistId，防止残留历史绑定信息。
         HoistId = inHoist ? hoistId : null;
         UpdatedAt = BeijingTime.Now;
     }

@@ -9,6 +9,7 @@ public sealed class Item : Entity
     {
     }
 
+    /// <summary>创建物料主数据。</summary>
     public Item(string sku, string name, string? specification = null)
     {
         if (string.IsNullOrWhiteSpace(sku))

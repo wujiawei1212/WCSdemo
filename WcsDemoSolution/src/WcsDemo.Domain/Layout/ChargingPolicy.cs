@@ -12,6 +12,7 @@ public sealed class ChargingPolicy : Entity
     {
     }
 
+    /// <summary>创建充电策略（<paramref name="deviceId"/> 为空表示全局默认策略）。</summary>
     public ChargingPolicy(
         double lowBatteryThreshold = 20,
         double criticalBatteryThreshold = 10,
@@ -35,8 +36,10 @@ public sealed class ChargingPolicy : Entity
     /// <summary>适用设备编号；为空表示全局默认策略。</summary>
     public string? DeviceId { get; private set; }
 
+    /// <summary>低电量预警阈值（%），低于该值且闲时可触发常规充电。</summary>
     public double LowBatteryThreshold { get; private set; }
 
+    /// <summary>紧急低电量阈值（%），低于该值时强制优先充电。</summary>
     public double CriticalBatteryThreshold { get; private set; }
 
     /// <summary>充电中可被业务任务中断的最低电量阈值（%）。</summary>
@@ -51,10 +54,13 @@ public sealed class ChargingPolicy : Entity
     /// <summary>目标电量（%）；为业务层与模拟器目标电量的唯一事实来源。</summary>
     public double TargetChargeLevel { get; private set; }
 
+    /// <summary>是否允许在任务间隙低电量时插队充电。</summary>
     public bool AllowChargeDuringTask { get; private set; }
 
+    /// <summary>自动生成的充电任务调度优先级。</summary>
     public ChargingPriority ChargeTaskPriority { get; private set; }
 
+    /// <summary>更新充电策略阈值与优先级配置。</summary>
     public void Update(
         double lowBatteryThreshold,
         double criticalBatteryThreshold,
@@ -92,6 +98,7 @@ public sealed class ChargingPolicy : Entity
             || chargeInterruptibleThreshold is < 0 or > 100
             || idleChargeTriggerThreshold is < 0 or > 100)
             throw new DomainException("充电阈值必须在 0–100 之间");
+        // 强制保持各电量阈值严格单调区间，避免低电量、可中断与闲时充电判断交叉冲突。
         if (criticalBatteryThreshold > lowBatteryThreshold
             || lowBatteryThreshold >= chargeInterruptibleThreshold
             || chargeInterruptibleThreshold >= idleChargeTriggerThreshold

@@ -26,8 +26,10 @@ public sealed class OutboundOrderLine : Entity
 
     public int Quantity { get; private set; }
 
+    /// <summary>分配锁定的在库容器编号。</summary>
     public long? ContainerId { get; private set; }
 
+    /// <summary>分配锁定的源货位编号。</summary>
     public long? SourceLocationId { get; private set; }
 
     /// <summary>分配的目标出库输送线/出库口编号（可选）。</summary>

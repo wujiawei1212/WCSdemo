@@ -9,6 +9,7 @@ public sealed class TransferTask : Entity
     {
     }
 
+    /// <summary>创建 WCS 传输任务（初始状态为 <see cref="TransferTaskStatus.Queued"/>）。</summary>
     public TransferTask(
         string taskNo,
         TransferTaskType type,
@@ -43,6 +44,7 @@ public sealed class TransferTask : Entity
 
     public TransferTaskType Type { get; private set; }
 
+    /// <summary>调度优先级（数值越大越优先）。</summary>
     public int Priority { get; private set; }
 
     public TransferTaskStatus Status { get; private set; } = TransferTaskStatus.Queued;
@@ -70,6 +72,7 @@ public sealed class TransferTask : Entity
 
     public DateTime? FinishedAt { get; private set; }
 
+    /// <summary>开始执行任务（Queued → Executing，等待清障期间禁止开始）。</summary>
     public void Start()
     {
         if (Status != TransferTaskStatus.Queued)
@@ -81,6 +84,7 @@ public sealed class TransferTask : Entity
         StartedAt = BeijingTime.Now;
     }
 
+    /// <summary>标记任务完成（Executing → Completed）。</summary>
     public void Complete()
     {
         if (Status != TransferTaskStatus.Executing)
@@ -111,6 +115,7 @@ public sealed class TransferTask : Entity
         FinishedAt = BeijingTime.Now;
     }
 
+    /// <summary>标记任务失败并记录故障码（Queued/Executing → Failed）。</summary>
     public void Fail(string errorCode)
     {
         if (Status is not (TransferTaskStatus.Queued or TransferTaskStatus.Executing))
@@ -170,5 +175,6 @@ public sealed class TransferTask : Entity
         WaitingForClearance = false;
     }
 
+    /// <summary>累加一次等待超时改道计数。</summary>
     public void RecordReroute() => RerouteCount++;
 }

@@ -9,6 +9,7 @@ public sealed class TaskEvent : Entity
     {
     }
 
+    /// <summary>创建任务时间线审计事件。</summary>
     public TaskEvent(long transferTaskId, TaskEventType type, string detail)
     {
         if (transferTaskId < 1)

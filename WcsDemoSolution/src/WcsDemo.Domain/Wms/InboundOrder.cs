@@ -11,6 +11,7 @@ public sealed class InboundOrder : Entity
     {
     }
 
+    /// <summary>创建入库单（初始状态为 <see cref="InboundOrderStatus.Created"/>）。</summary>
     public InboundOrder(string orderNo, string? sourceConveyorId = null)
     {
         if (string.IsNullOrWhiteSpace(orderNo))
@@ -51,6 +52,7 @@ public sealed class InboundOrder : Entity
         SourceConveyorId = normalized;
     }
 
+    /// <summary>添加入库明细（仅新建状态允许）。</summary>
     public InboundOrderLine AddLine(long itemId, int quantity)
     {
         if (Status != InboundOrderStatus.Created)
@@ -61,6 +63,7 @@ public sealed class InboundOrder : Entity
         return line;
     }
 
+    /// <summary>开始收货上架（Created → Receiving，要求至少有一条明细）。</summary>
     public void StartReceiving()
     {
         if (Status != InboundOrderStatus.Created)
@@ -70,6 +73,7 @@ public sealed class InboundOrder : Entity
         Status = InboundOrderStatus.Receiving;
     }
 
+    /// <summary>标记入库单全部上架完成（Receiving → Completed）。</summary>
     public void Complete()
     {
         if (Status != InboundOrderStatus.Receiving)
@@ -77,6 +81,7 @@ public sealed class InboundOrder : Entity
         Status = InboundOrderStatus.Completed;
     }
 
+    /// <summary>取消入库单（仅 Created 或 Receiving 状态允许）。</summary>
     public void Cancel()
     {
         if (Status is not (InboundOrderStatus.Created or InboundOrderStatus.Receiving))

@@ -9,6 +9,7 @@ public sealed class ChargingStation : Entity
     {
     }
 
+    /// <summary>创建布局充电桩实例。</summary>
     public ChargingStation(long layoutVersionId, string code, int layer, int row, int column)
     {
         if (layoutVersionId < 1)

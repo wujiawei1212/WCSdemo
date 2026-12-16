@@ -11,6 +11,7 @@ public sealed class OutboundOrder : Entity
     {
     }
 
+    /// <summary>创建出库单（初始状态为 <see cref="OutboundOrderStatus.Created"/>）。</summary>
     public OutboundOrder(string orderNo)
     {
         if (string.IsNullOrWhiteSpace(orderNo))
@@ -30,6 +31,7 @@ public sealed class OutboundOrder : Entity
 
     public IReadOnlyCollection<OutboundOrderLine> Lines => _lines;
 
+    /// <summary>添加出库明细（仅新建状态允许）。</summary>
     public OutboundOrderLine AddLine(long itemId, int quantity)
     {
         if (Status != OutboundOrderStatus.Created)
@@ -40,6 +42,7 @@ public sealed class OutboundOrder : Entity
         return line;
     }
 
+    /// <summary>分配库存并锁定明细（Created → Allocated，要求至少有一条明细）。</summary>
     public void Allocate()
     {
         if (Status != OutboundOrderStatus.Created)
@@ -49,6 +52,7 @@ public sealed class OutboundOrder : Entity
         Status = OutboundOrderStatus.Allocated;
     }
 
+    /// <summary>开始下架拣货（Allocated → Picking）。</summary>
     public void StartPicking()
     {
         if (Status != OutboundOrderStatus.Allocated)
@@ -56,6 +60,7 @@ public sealed class OutboundOrder : Entity
         Status = OutboundOrderStatus.Picking;
     }
 
+    /// <summary>标记出库单完成（Picking → Completed）。</summary>
     public void Complete()
     {
         if (Status != OutboundOrderStatus.Picking)
@@ -63,6 +68,7 @@ public sealed class OutboundOrder : Entity
         Status = OutboundOrderStatus.Completed;
     }
 
+    /// <summary>取消出库单（仅 Created 或 Allocated 状态允许）。</summary>
     public void Cancel()
     {
         if (Status is not (OutboundOrderStatus.Created or OutboundOrderStatus.Allocated))

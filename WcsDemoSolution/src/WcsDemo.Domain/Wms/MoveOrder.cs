@@ -11,6 +11,7 @@ public sealed class MoveOrder : Entity
     {
     }
 
+    /// <summary>创建移库单（<paramref name="parentTaskId"/> 非空时用于清障/恢复移库）。</summary>
     public MoveOrder(string orderNo, long? parentTaskId = null)
     {
         if (string.IsNullOrWhiteSpace(orderNo))
@@ -69,6 +70,7 @@ public sealed class MoveOrder : Entity
         return line;
     }
 
+    /// <summary>开始执行移库单（Created → Executing，要求至少有一条明细）。</summary>
     public void Start()
     {
         if (Status != MoveOrderStatus.Created)
@@ -78,6 +80,7 @@ public sealed class MoveOrder : Entity
         Status = MoveOrderStatus.Executing;
     }
 
+    /// <summary>标记移库单完成（Executing → Completed）。</summary>
     public void Complete()
     {
         if (Status != MoveOrderStatus.Executing)
@@ -85,6 +88,7 @@ public sealed class MoveOrder : Entity
         Status = MoveOrderStatus.Completed;
     }
 
+    /// <summary>标记移库单失败（Created/Executing → Failed）。</summary>
     public void Fail()
     {
         if (Status is not (MoveOrderStatus.Created or MoveOrderStatus.Executing))
@@ -100,6 +104,7 @@ public sealed class MoveOrder : Entity
         Status = MoveOrderStatus.Executing;
     }
 
+    /// <summary>取消移库单（仅 Created 或 Executing 状态允许）。</summary>
     public void Cancel()
     {
         if (Status is not (MoveOrderStatus.Created or MoveOrderStatus.Executing))

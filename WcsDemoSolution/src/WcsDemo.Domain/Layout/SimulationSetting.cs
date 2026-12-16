@@ -9,6 +9,7 @@ public sealed class SimulationSetting : Entity
     {
     }
 
+    /// <summary>创建全局仿真参数实例。</summary>
     public SimulationSetting(
         double travelSecondsPerCell = 1.0,
         double forkSecondsPerOperation = 2.0,
@@ -33,30 +34,43 @@ public sealed class SimulationSetting : Entity
             standbyBatteryDrainPerMinute);
     }
 
+    /// <summary>穿梭车水平移动每格耗时（秒）。</summary>
     public double TravelSecondsPerCell { get; private set; }
 
+    /// <summary>穿梭车单次叉取或放货耗时（秒）。</summary>
     public double ForkSecondsPerOperation { get; private set; }
 
+    /// <summary>输送线每段传输耗时（秒）。</summary>
     public double ConveyorSecondsPerSegment { get; private set; }
 
+    /// <summary>提升机升降每层耗时（秒）。</summary>
     public double LiftSecondsPerLayer { get; private set; }
 
+    /// <summary>穿梭车移动每格耗电量（%）。</summary>
     public double BatteryDrainPerCell { get; private set; }
 
+    /// <summary>穿梭车单次叉取或放货耗电量（%）。</summary>
     public double ForkBatteryDrain { get; private set; }
 
+    /// <summary>充电桩充电速率（%/秒）。</summary>
     public double ChargeRatePerSecond { get; private set; }
 
+    /// <summary>仿真参数默认充电目标电量（%）；运行时以充电策略 <see cref="ChargingPolicy.TargetChargeLevel"/> 为准。</summary>
     public double TargetChargeLevel { get; private set; }
 
+    /// <summary>设备周期性状态心跳/上报间隔（秒）。</summary>
     public int StatusReportIntervalSeconds { get; private set; }
 
+    /// <summary>随机故障注入概率（0–1）；0 表示关闭随机故障。</summary>
     public double RandomFailureRate { get; private set; }
 
+    /// <summary>定点故障注入任务序号；0 表示关闭定点故障注入。</summary>
     public int FailOnTaskNumber { get; private set; }
 
+    /// <summary>空间预约等待超时阈值（秒），超时后尝试改道或挂起。</summary>
     public int WaitTimeoutSeconds { get; private set; }
 
+    /// <summary>单任务允许的最大超时改道次数；0 表示禁止改道。</summary>
     public int RerouteLimit { get; private set; }
 
     /// <summary>出库送达出库口后是否自动确认取货（关闭后需人工确认取货）。</summary>
@@ -65,6 +79,7 @@ public sealed class SimulationSetting : Entity
     /// <summary>穿梭车空闲待机耗电速率（%/min）；0 表示关闭待机耗电。</summary>
     public double StandbyBatteryDrainPerMinute { get; private set; } = 1.0;
 
+    /// <summary>全量更新仿真参数并校验数值边界。</summary>
     public void Update(
         double travelSecondsPerCell,
         double forkSecondsPerOperation,

@@ -9,6 +9,7 @@ public sealed class LayoutVersion : Entity
     {
     }
 
+    /// <summary>创建已发布的布局版本快照。</summary>
     public LayoutVersion(long warehouseId, int versionNumber, string snapshotJson)
     {
         if (warehouseId < 1)
@@ -26,9 +27,12 @@ public sealed class LayoutVersion : Entity
 
     public long WarehouseId { get; private set; }
 
+    /// <summary>递增版本号（从 1 开始）。</summary>
     public int VersionNumber { get; private set; }
 
+    /// <summary>完整布局配置 JSON 快照，用于版本查看与回滚重建。</summary>
     public string SnapshotJson { get; private set; } = null!;
 
+    /// <summary>版本发布时间（北京时间 UTC+8）。</summary>
     public DateTime PublishedAt { get; private set; }
 }

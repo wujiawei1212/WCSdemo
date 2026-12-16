@@ -9,6 +9,7 @@ public sealed class OperationLog : Entity
     {
     }
 
+    /// <summary>创建操作审计日志。</summary>
     public OperationLog(string category, string message, string? userName = null)
     {
         if (string.IsNullOrWhiteSpace(category))

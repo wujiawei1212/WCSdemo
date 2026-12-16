@@ -9,6 +9,7 @@ public sealed class DeviceInstance : Entity
     {
     }
 
+    /// <summary>创建布局中的设备实例。</summary>
     public DeviceInstance(
         long layoutVersionId,
         string deviceId,
@@ -46,6 +47,7 @@ public sealed class DeviceInstance : Entity
 
     public DeviceKind Kind { get; private set; }
 
+    /// <summary>设备 TCP 通信监听端口（1–65535）。</summary>
     public int Port { get; private set; }
 
     public int Row { get; private set; }
@@ -54,8 +56,10 @@ public sealed class DeviceInstance : Entity
 
     public int Layer { get; private set; }
 
+    /// <summary>初始电量百分比（0–100）；非电池设备为 <c>null</c>。</summary>
     public double? InitialBattery { get; private set; }
 
+    /// <summary>更新设备在布局中的初始坐标。</summary>
     public void MoveTo(int row, int column, int layer)
     {
         if (row < 1 || column < 1 || layer < 1)

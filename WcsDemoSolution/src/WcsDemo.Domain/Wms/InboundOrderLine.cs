@@ -26,6 +26,7 @@ public sealed class InboundOrderLine : Entity
 
     public int Quantity { get; private set; }
 
+    /// <summary>分配的目标上架库位编号（未分配前为空）。</summary>
     public long? TargetLocationId { get; private set; }
 
     /// <summary>分配目标库位；只允许分配一次。</summary>

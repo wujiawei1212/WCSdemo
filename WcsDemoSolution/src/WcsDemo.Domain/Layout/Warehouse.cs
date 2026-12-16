@@ -9,6 +9,7 @@ public sealed class Warehouse : Entity
     {
     }
 
+    /// <summary>创建仓库主数据实例。</summary>
     public Warehouse(string name, int rows, int columns, int layers)
     {
         UpdateDimensions(name, rows, columns, layers);
@@ -41,6 +42,7 @@ public sealed class Warehouse : Entity
         Layers = layers;
     }
 
+    /// <summary>设置当前发布生效的布局版本号。</summary>
     public void SetCurrentVersion(int versionNumber)
     {
         if (versionNumber < 1)

@@ -9,6 +9,7 @@ public sealed class Location : Entity
     {
     }
 
+    /// <summary>创建仓库库位（初始状态为 <see cref="LocationStatus.Free"/>）。</summary>
     public Location(string code, int row, int column, int layer)
     {
         if (string.IsNullOrWhiteSpace(code))

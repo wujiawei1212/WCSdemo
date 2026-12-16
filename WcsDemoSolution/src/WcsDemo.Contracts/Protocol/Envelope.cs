@@ -34,6 +34,12 @@ public sealed class Envelope
     public JsonElement Payload { get; init; }
 
     /// <summary>用强类型载荷创建信封。</summary>
+    /// <typeparam name="T">载荷 DTO 类型。</typeparam>
+    /// <param name="messageType">报文类型。</param>
+    /// <param name="deviceId">目标或上报设备编号。</param>
+    /// <param name="payload">强类型载荷实例。</param>
+    /// <param name="correlationId">可选请求-响应关联编号（如步骤回执与请求关联）。</param>
+    /// <returns>已序列化载荷的协议信封。</returns>
     public static Envelope Create<T>(
         MessageType messageType,
         string deviceId,
