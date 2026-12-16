@@ -22,9 +22,12 @@
 | 10.6 | 跨层空闲充电桩选择、充满离桩防堵桩连通性评估与改道失败上限生效（零数据库迁移） | ✅ 完成（2026年12月07日，main `eb7634e`，离线 805 全绿 + 5 MySQL 集成测试 = 810） |
 | 11 | 穿梭车待机耗电、统一 5s 周期上报修复、闲时补电与可打断充电三级选车、库存批次与出库 FIFO（第 4 个 EF 迁移） | ✅ 完成（2026年12月08日，main `5ed8196`，全量 **869 用例全绿**〔后端 689 + 前端 180〕） |
 
-## 当前状态（2026年12月15日）
+## 当前状态（2026年12月16日）
 
-- 分支：`main`（移库路径库位/缓冲位编码、关联父任务号及同源 `#数字` 展示修复已合并，`a03d305`）
+- 分支：`main`（全仓高信噪比中文注释补齐、规范建立与后端 XML 文档输出已合并，`85a9d52`）
+- **全仓高信噪比中文注释补齐与 XML 文档输出已完成**（2026年12月16日，零数据库迁移、零业务逻辑变更，全量 **950 个用例全绿**〔后端 765 + 前端 185〕，后端编译 0 错误 0 警告，前端 `typecheck`/`lint`/`build` 全绿）：
+  - **规范与工程底座**：新增 `.agents/rules/code-comments.md` 固化高信噪比中文注释规范（公开契约/类/接口/核心枚举补齐中文 XML 或 JSDoc，复杂算法/状态机/锁序/竞态/边界条件补齐“为什么”行内注释，严禁复述代码废话与虚构）；在 `WcsDemoSolution/src` 下全部 7 个后端 `.csproj` 开启 `<GenerateDocumentationFile>true</GenerateDocumentationFile>` 与 `<NoWarn>$(NoWarn);1591</NoWarn>`，使 IDE 智能提示与 .NET 10 `Microsoft.AspNetCore.OpenApi` 自动消费 XML 注释，并顺带修复 `DatabaseInitializer.cs` 既有的 `CS0419` 文档引用二义性警告。
+  - **全仓 8 模块系统性补齐**：按依赖由内向外分 11 个 Task 覆盖 `WcsDemoSolution/src` 下全部 8 个模块（263 个源文件，静态扫描确认 `src` 下非注释改动为 **0 行**，不含测试与 EF Core 迁移）：全仓有效注释行数由 **1,016 行（2.5%）** 提升至 **3,245 行（7.7%）**（文档注释 `772 → 2,715` 行、行内“为什么”注释 `244 → 530` 行），其中 `WcsDemo.Contracts` `16.2% → 28.7%`、`WcsDemo.Domain` `6.2% → 15.6%`、`WcsDemo.Infrastructure` `1.2% → 17.0%`、`WcsDemo.DeviceSimulator` `4.6% → 10.2%`、`WcsDemo.Wms` `2.2% → 5.6%`、`WcsDemo.Wcs` `3.1% → 7.1%`（含 `WcsEngine.cs` 81 个方法与核心防撞/跨层/改道/让道分支全覆盖）、`WcsDemoWebApi` `4.6% → 9.7%`、`WcsDemo.Web` `0.6% → 4.7%`。
 - **移库路径库位/缓冲位编码、关联父任务号及同源 `#数字` 展示修复已完成**（2026年12月15日，零数据库迁移，后端 **765 通过**〔新增 2 个仓储批量查询单测 + 3 个 WMS 库存/清障事件单测 + 1 个 WebApi 集成与布局重建回溯用例〕+ 前端 **185 通过**〔新增 3 个移库单/任务中心/库存回退 Vitest 用例并扩展实时告警断言〕= **950 全绿**；EF Core 无待生成迁移差异）：
   - **仓储批量查询**：`ILayoutRepository` 新增跨布局版本 `ListBufferPositionsByIdsAsync`（永久覆盖历史布局缓冲位）；`ITransferTaskRepository` 新增 `ListByIdsAsync` 与 `ListByOrderNosAsync`，杜绝 N+1 查询。
   - **后端向后兼容编码与任务号解析**：在 `MoveOrderLineResponse`（`SourceLocationCode`/`SourceBufferCode`/`TargetLocationCode`/`TargetBufferCode`）、`MoveOrderResponse`（`ParentTaskNo`）、`TransferTaskResponse`（`ParentTaskNo`）、`ContainerView`（`StagingBufferCode`/`OriginalLocationCode`/`StagedByTaskNo`）、`InventoryTransactionView`（`FromBufferCode`/`ToBufferCode`）与 `RelocationCreatedEvent`（`ParentTaskNo`）末尾追加可选 `= null` 字段；`MoveOrdersController` 与 `InventoryService` 对布局重发重建 `Locations` 后的历史移库/清障/恢复记录按唯一匹配单号安全回溯 `TransferTask` 编码；`TasksController` 复用当前结果集并批量补查筛选页外缺失父任务号；`RelocationService` 零额外查询透传 `parentTask.TaskNo`。
@@ -73,6 +76,7 @@
 - 入库输送线载货穿梭车防撞门禁计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-11-inbound-conveyor-loaded-shuttle-guard.md`（已完成）
 - 清障恢复串行化、缓冲位精确绑定、出库驶离输送线与冲突即刻空闲让道计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-14-clearance-ordering-buffer-binding-leave-conveyor-yield.md`（已完成）
 - 移库路径编码、关联父任务号及同源 `#数字` 展示修复计划：`WcsDemoSolution/docs/superpowers/plans/2026-12-15-move-order-location-buffer-and-parent-task-code-display.md`（已完成）
+- 全仓高信噪比中文注释补齐设计规范与实施计划：`WcsDemoSolution/docs/superpowers/specs/2026-12-16-code-comments-design.md`、`WcsDemoSolution/docs/superpowers/plans/2026-12-16-codebase-chinese-comments.md`（已完成）
 
 ## 待办 / 已延后的技术债（演进备忘）
 

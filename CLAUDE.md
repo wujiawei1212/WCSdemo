@@ -23,9 +23,10 @@
 
 修改任何代码前先读该文档，遵循其中的项目结构与依赖方向（Domain/Contracts 零依赖，依赖只指向内侧）。
 
-## 当前阶段（2026年12月15日）
+## 当前阶段（2026年12月16日）
 
-阶段 1–11（含阶段 10.5、10.6 修复、全系统统一北京时间改造、设备模拟器 Docker 运行态持久化、入库输送线载货穿梭车防撞门禁修复、清障/恢复串行化与缓冲位精确绑定及出库离输送线与冲突即刻空闲让道改造，以及移库路径库位/缓冲位编码与父任务号真实编码展示修复）已**全部完成并合并至 `main`**，全量 **950 个测试全绿**（后端 Contracts 33 + Domain 172 + Infrastructure 53〔含真实 MySQL 8 集成与回填测试〕+ Wms 122 + Wcs 170 + WebApi 45 + DeviceSimulator 170 = **765 通过**；前端 Vitest 31 文件 = **185 通过**；0 失败，0 跳过；EF Core 无未生成迁移差异）。
+阶段 1–11（含阶段 10.5、10.6 修复、全系统统一北京时间改造、设备模拟器 Docker 运行态持久化、入库输送线载货穿梭车防撞门禁修复、清障/恢复串行化与缓冲位精确绑定及出库离输送线与冲突即刻空闲让道改造、移库路径库位/缓冲位编码与父任务号真实编码展示修复，以及全仓业务代码高信噪比中文注释补齐与 XML 文档输出配置）已**全部完成并合并至 `main`**，全量 **950 个测试全绿**（后端 Contracts 33 + Domain 172 + Infrastructure 53〔含真实 MySQL 8 集成与回填测试〕+ Wms 122 + Wcs 170 + WebApi 45 + DeviceSimulator 170 = **765 通过**；前端 Vitest 31 文件 = **185 通过**；0 失败，0 跳过；EF Core 无未生成迁移差异）。
+- **全仓高信噪比中文注释补齐与 XML 文档输出（2026年12月16日，零数据库迁移、零业务逻辑变更）**：新增 `.agents/rules/code-comments.md` 固化高信噪比中文注释规范；后端 7 个 `.csproj` 开启 `<GenerateDocumentationFile>true</GenerateDocumentationFile>` + `<NoWarn>$(NoWarn);1591</NoWarn>` 供 IDE 与 .NET 10 OpenAPI 自动消费 XML 注释并清零 `DatabaseInitializer.cs` 既有 `CS0419`；系统性覆盖 `WcsDemoSolution/src` 全量 8 个模块（263 文件，静态校验非注释改动 0 行），有效注释由 1,016 行（2.5%）提升至 3,245 行（7.7%）。
 - **移库路径库位/缓冲位编码、父任务号及同源 `#数字` 展示修复（2026年12月15日，零数据库迁移）**：① **仓储跨版本批量查询**：`ILayoutRepository` 新增跨布局版本 `ListBufferPositionsByIdsAsync`，`ITransferTaskRepository` 新增 `ListByIdsAsync` 与 `ListByOrderNosAsync`，消除列表接口 N+1 查询；② **后端向后兼容 DTO 与历史库位回溯**：`MoveOrderLineResponse`、`MoveOrderResponse`、`TransferTaskResponse`、`ContainerView`、`InventoryTransactionView` 及实时事件 `RelocationCreatedEvent` 末尾追加可选编码/任务号字段（保留全部原 `Id` 字段），并在 `MoveOrdersController` 与 `InventoryService` 中对布局重建导致 `Locations` 主键失效的历史移库/清障/恢复记录按唯一匹配单号安全回溯 `TransferTask.SourceCode` / `TargetCode`，`TasksController` 补查当前筛选页外缺失的父任务号；③ **前端真实编码与交互**：`MoveOrdersView.vue`、`TasksView.vue`、`TaskDetailDrawer.vue`、`InventoryView.vue` 与 `devices.ts` 告警流全面改用真实库位/缓冲位编码与真实任务号（放宽任务号列宽、支持移库单点击父任务跳转任务中心及任务中心按父任务号搜索/定位）。
 - **清障/恢复串行化、缓冲位精确绑定、出库离输送线与冲突即刻空闲让道（2026年12月14日，零数据库迁移）**：① **清障由外到里、恢复由里到外串行派单**：`RelocationService` 事务内有序落库并前置标记 `WaitingForClearance` 消除竞态，`WcsEngine.DispatchQueuedTasksAsync` 对同父任务同类型（`Clearance`/`Restore`）前序子任务强制校验全部 `Completed` 后才放行下一子任务，`LoadBlockedCargoCellsAsync` 豁免未启动 `Queued` 恢复任务目标空库位防止外层预锁拦截里层恢复；② **缓冲位主键精确映射**：`LayoutBufferDraft` 追加可选 `long? Id = null`，`LayoutService` 透传数据库真实 `BufferPosition.Id`，前端 `toLayoutDraftDto` 剥离 `id`、`LiveMonitorView.vue` 按 `buffer.id === container.stagingBufferId` 精确 1:1 渲染，偿还阶段 7 取模映射技术债；③ **出库自动驶离输送线**：新增 `TransferTaskType.LeaveConveyor`（零迁移复用 `varchar(32)`）与 `StandbyAndYieldEvaluator.SelectSafeConveyorStandbyCoord`，兼容自动确认与手动 `WaitingPickup` 模式，无更优业务/恢复/低电量任务时自动驶离至保证本层全部输送线与充电桩可达的安全待命格，并在被高优先级任务抢占后自动取消陈旧任务；④ **冲突即刻空闲无载货车让道**：新增 `TransferTaskType.Yield`（优先级 `100`）、`SpaceReservationManager.HasWindowReservation` 与 `StandbyAndYieldEvaluator.SelectSafeYieldCoord`，在通道、目标格及提升机出梯格刚进入冲突等待时即刻识别同层空闲无载货无任务穿梭车并让道至不阻断输送线、充电桩及提升机进出路线的同层安全格，等待计时器保持正常推进并在让道异常或非空闲障碍重试达上限后按既有机制失败转人工介入。
 - **入库输送线格载货穿梭车防撞门禁（2026年12月11日，零数据库迁移）**：三层纵深防护彻底消除入库托盘与输送线格上载货穿梭车的撞货风险——① 设备模拟器 `SimulationWorld` 登记 `ShuttleSimulator` 并新增无锁序反转的 `FindLoadedShuttleAt(Position)`，`ConveyorSimulator.TryPlan` 入库方向拒绝格上存在载货非轿厢穿梭车的请求（`CONVEYOR_BLOCKED_BY_LOADED_SHUTTLE`，不误伤空载车与出库方向）；② `SpaceReservationManager` 新增 `TryGetCellHolder(GridCoord, out string?)`；③ `WcsEngine` 新增统一判定 `HasLoadedShuttleAtConveyor`（覆盖物理停留含 `Fault`/`Offline`、`Fetch` 完成先于 `StatusReport` 竞态窗口、载货移动会话与 `Cell` 预约），接入 `DispatchQueuedTasksAsync`（选车前与抢占闲时补电/`StopCharging`/`task.Start()` 前保持 `Queued`）和 `ProcessCurrentStageAsync`（`ConveyorTransferStage` 在 `TryAcquireConveyorPort` 之前拦截进入等待，杜绝与出库/离场载货车互锁死锁）。
@@ -53,7 +54,7 @@
 
 ## 约定
 
-- 文档与代码注释使用中文
+- 文档与代码注释使用中文（详细规范见 `.agents/rules/code-comments.md`）
 - 日期格式：YYYY年MM月DD日
 - 前端工程将替换原 `WcsDemoWeb`（Razor MVC 模板），改名为 `src/WcsDemo.Web`
 - 新阶段执行流程：先用 `writing-plans` 生成实施计划文档并交用户审阅确认，确认后再用 `subagent-driven-development` 执行与审查闭环（详见 `.agents/rules/phase-workflow.md`）
