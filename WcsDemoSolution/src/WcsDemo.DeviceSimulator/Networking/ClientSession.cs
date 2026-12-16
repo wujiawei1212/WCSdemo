@@ -18,6 +18,7 @@ public sealed class ClientSession : IAsyncDisposable
     private readonly Action<ClientSession> _onClosed;
     private readonly Channel<Envelope> _outbox;
 
+    /// <summary>创建一条客户端会话，绑定其监听端口与设备注册表。</summary>
     public ClientSession(
         TcpClient client,
         int port,
@@ -31,15 +32,20 @@ public sealed class ClientSession : IAsyncDisposable
         _devices = devices;
         _logger = logger;
         _onClosed = onClosed;
+        // 通过无界通道将仿真 Tick/入站回调的并发 Enqueue 串行化给单一 WriteLoopAsync 消费，避免并发写 NetworkStream
         _outbox = Channel.CreateUnbounded<Envelope>(new UnboundedChannelOptions { SingleReader = true });
     }
 
+    /// <summary>该连接所属的设备监听端口。</summary>
     public int Port { get; }
 
+    /// <summary>对端网络终结点描述。</summary>
     public string RemoteEndPoint => _client.Client.RemoteEndPoint?.ToString() ?? "unknown";
 
+    /// <summary>将出站协议信封投递至发送队列（非阻塞）。</summary>
     public void Enqueue(Envelope envelope) => _outbox.Writer.TryWrite(envelope);
 
+    /// <summary>并发运行读写循环，任一方向退出即联动取消并清理连接资源。</summary>
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -47,6 +53,7 @@ public sealed class ClientSession : IAsyncDisposable
         {
             var readTask = ReadLoopAsync(cts.Token);
             var writeTask = WriteLoopAsync(cts.Token);
+            // 任意一侧因断线或异常结束即取消另一侧，防止半关闭连接残留挂起任务
             await Task.WhenAny(readTask, writeTask);
             cts.Cancel();
             await Task.WhenAll(readTask, writeTask);
@@ -64,6 +71,7 @@ public sealed class ClientSession : IAsyncDisposable
         }
     }
 
+    /// <summary>关闭发送通道并释放底层 TCP 客户端。</summary>
     public async ValueTask DisposeAsync()
     {
         _outbox.Writer.TryComplete();
@@ -271,6 +279,7 @@ public sealed class ClientSession : IAsyncDisposable
             return false;
         }
 
+        // 校验请求中的 DeviceId 必须归属当前监听端口，维持“一机一端口”通信隔离
         if (binding.Port != Port)
         {
             device = null;

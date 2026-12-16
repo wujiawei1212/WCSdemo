@@ -16,16 +16,20 @@ public interface ISimulatorStateStore
 /// <summary>未启用持久化时的空实现。</summary>
 public sealed class NullSimulatorStateStore : ISimulatorStateStore
 {
+    /// <summary>全局单例空存储实例。</summary>
     public static readonly NullSimulatorStateStore Instance = new();
 
     private NullSimulatorStateStore()
     {
     }
 
+    /// <inheritdoc />
     public bool IsEnabled => false;
 
+    /// <inheritdoc />
     public SimulatorStateSnapshot? Load() => null;
 
+    /// <inheritdoc />
     public void Save(SimulatorStateSnapshot snapshot)
     {
     }

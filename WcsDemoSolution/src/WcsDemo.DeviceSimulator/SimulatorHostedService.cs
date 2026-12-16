@@ -33,6 +33,7 @@ public sealed class SimulatorHostedService : BackgroundService
     private int[] _currentPorts = Array.Empty<int>();
     private DeviceRuntimeSnapshot[]? _lastSavedDevices;
 
+    /// <summary>初始化模拟器宿主服务。</summary>
     public SimulatorHostedService(
         IOptions<SimulatorOptions> options,
         ILayoutSource layoutSource,
@@ -51,6 +52,7 @@ public sealed class SimulatorHostedService : BackgroundService
         _stateStore = stateStore ?? NullSimulatorStateStore.Instance;
     }
 
+    /// <summary>启动设备仿真主循环：加载并校验初始布局、恢复匹配快照、启动端口监听并按周期推进 Tick、持久化、心跳与布局热重载。</summary>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var layout = await WaitForInitialLayoutAsync(stoppingToken);
@@ -103,6 +105,7 @@ public sealed class SimulatorHostedService : BackgroundService
             {
                 sinceSave += tick;
                 var allowPeriodic = sinceSave >= saveEvery;
+                // 离散状态（位置、状态机、载货、轿厢绑定、充电标志）变化立即落盘；纯电量连续变化按 SaveIntervalSeconds 节流
                 if (TryPersistIfChanged(allowContinuousBatteryOnly: allowPeriodic) || allowPeriodic)
                     sinceSave = TimeSpan.Zero;
             }
@@ -161,10 +164,12 @@ public sealed class SimulatorHostedService : BackgroundService
         }
     }
 
+    /// <summary>停止宿主服务与 TCP 监听，并在停机前对尚未落盘的运行态变化执行最终刷盘。</summary>
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         await base.StopAsync(cancellationToken);
         await _server.StopAsync();
+        // force=false：仅在内存快照相对上次落盘有差异时才写盘，避免无变更停机产生冗余 I/O
         TryPersistCurrentState(force: false);
     }
 
@@ -217,12 +222,14 @@ public sealed class SimulatorHostedService : BackgroundService
 
         if (_registry.All.Any(d => d.IsBusy))
         {
+            // 有设备仍在执行步骤时推迟热重载，避免中断在途任务导致设备与 WCS 状态不一致
             _logger.LogInformation("布局版本 {Version} 待设备空闲后热重载", layout.Version);
             return;
         }
 
         var previousLayout = _currentLayout;
         var previousDevices = CaptureSortedSnapshots();
+        // 版本号未变仅仿真参数变更时保留各设备实时坐标与电量；布局换版时按新布局默认初始化
         var devicesToPreserve = versionChanged ? null : previousDevices;
         var oldPorts = _currentPorts;
         var newPorts = layout.Devices.Select(d => d.Port).Distinct().OrderBy(p => p).ToArray();
@@ -247,6 +254,7 @@ public sealed class SimulatorHostedService : BackgroundService
         }
         catch (Exception ex) when (ex is SocketException or IOException)
         {
+            // 新端口绑定失败时回滚至旧布局与旧端口，确保模拟器不中断对外服务
             _logger.LogError(ex, "新端口 {Ports} 启动失败，回滚到版本 {Version}",
                 string.Join(", ", newPorts), previousLayout?.Version);
 
@@ -370,6 +378,7 @@ public sealed class SimulatorHostedService : BackgroundService
                 SimulatorStateSnapshot.CurrentSchemaVersion,
                 _layoutVersion,
                 _layoutFingerprint,
+                // 持久化时间戳统一采用 UTC+8（北京时间），与全系统审计口径保持一致
                 DateTimeOffset.UtcNow.ToOffset(BeijingOffset),
                 current);
             _stateStore.Save(snapshot);
@@ -378,11 +387,13 @@ public sealed class SimulatorHostedService : BackgroundService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            // 写盘失败不中断仿真主循环，保留 _lastSavedDevices 以便下次 Tick/周期继续重试
             _logger.LogWarning(ex, "保存设备运行态快照失败，将在下次周期重试");
             return false;
         }
     }
 
+    /// <summary>判断两帧有序设备快照之间是否存在离散状态变化（不含纯连续电量漂移）。</summary>
     internal static bool HasDiscreteStateChange(
         IReadOnlyList<DeviceRuntimeSnapshot> previous,
         IReadOnlyList<DeviceRuntimeSnapshot> current)
@@ -412,6 +423,7 @@ public sealed class SimulatorHostedService : BackgroundService
         return false;
     }
 
+    /// <summary>深度比较两份 <see cref="SimulationParameters"/> 是否完全一致，用于热重载判定是否仅调整了仿真参数。</summary>
     internal static bool SimulationEquals(SimulationParameters? a, SimulationParameters? b)
     {
         if (ReferenceEquals(a, b))

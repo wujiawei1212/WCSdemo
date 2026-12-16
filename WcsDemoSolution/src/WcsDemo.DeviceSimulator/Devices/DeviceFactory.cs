@@ -8,6 +8,7 @@ namespace WcsDemo.DeviceSimulator.Devices;
 /// <summary>按布局创建设备实例与共享仿真世界，仿真参数取自布局；可选应用已持久化设备运行态。</summary>
 public static class DeviceFactory
 {
+    /// <summary>根据布局构建全部设备及端口绑定，并在提供快照时执行两阶段运行态安全恢复。</summary>
     public static IReadOnlyDictionary<string, DeviceBinding> Create(
         SimulatorLayout layout,
         FaultInjector faultInjector,

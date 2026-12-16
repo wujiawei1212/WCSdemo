@@ -5,6 +5,7 @@ namespace WcsDemo.DeviceSimulator.Layout;
 /// <summary>把布局的网格配置展开为 GridMap，并做对称性、特殊格与可达性校验。</summary>
 public static class GridMapBuilder
 {
+    /// <summary>根据布局定义展开完整三维网格单元，并按顺序执行对称性、特殊格、井道口、输送线与可达性校验。</summary>
     public static GridMap Build(SimulatorLayout layout)
     {
         var warehouse = layout.Warehouse
@@ -104,6 +105,7 @@ public static class GridMapBuilder
         return result;
     }
 
+    /// <summary>校验网格联通双向对称：任一格向某方向联通时，目标格必须在网格内且反向联通。</summary>
     private static void ValidateSymmetry(
         WarehouseSpec warehouse,
         IReadOnlyDictionary<(int Layer, int Row, int Column), GridCell> cells)
@@ -146,6 +148,7 @@ public static class GridMapBuilder
         foreach (var cell in cells.Values.Where(c => c.Type != GridCellType.Location
                                                      && c.Type != GridCellType.Aisle))
         {
+            // 充电桩/缓存/井道口/输送线等特殊格若无任何联通方向会成为孤岛，提前拦截
             if (cell.Connections == GridConnection.None)
                 throw new InvalidDataException(
                     $"特殊格必须至少有一个联通方向：L{cell.Position.Layer}-R{cell.Position.Row}-C{cell.Position.Column}");
@@ -160,6 +163,7 @@ public static class GridMapBuilder
         var lifts = devices.Where(d => d.DeviceType == DeviceType.Lift).ToArray();
         foreach (var lift in lifts)
         {
+            // 提升机贯穿全仓所有层，每一层的相同行列位置都必须配置 HoistAccess 井道口格
             for (var layer = 1; layer <= warehouse.Layers; layer++)
             {
                 if (!cells.TryGetValue((layer, lift.Row, lift.Column), out var cell)
@@ -280,6 +284,7 @@ public static class GridMapBuilder
             foreach (var location in map.EnumerateCells()
                          .Where(c => c.Position.Layer == layer && c.Type == GridCellType.Location))
             {
+                // 同层寻路将 HoistAccess 标为禁行，确保穿梭车不借道其他提升机井道格穿行
                 var reachable = anchors.Any(anchor =>
                     map.FindPath(anchor, location.Position, p => map.IsHoistAccess(p.Layer, p.Row, p.Column)) is not null);
                 if (!reachable)

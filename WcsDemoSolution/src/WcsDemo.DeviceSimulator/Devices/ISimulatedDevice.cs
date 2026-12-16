@@ -7,10 +7,13 @@ namespace WcsDemo.DeviceSimulator.Devices;
 /// <summary>可被调度推进的模拟设备。</summary>
 public interface ISimulatedDevice
 {
+    /// <summary>设备唯一编号。</summary>
     string DeviceId { get; }
 
+    /// <summary>设备类型。</summary>
     DeviceType DeviceType { get; }
 
+    /// <summary>当前是否正在执行任务步骤。</summary>
     bool IsBusy { get; }
 
     /// <summary>受理一条任务命令；立即返回受理或拒绝结果。</summary>
@@ -25,6 +28,7 @@ public interface ISimulatedDevice
     /// <summary>复位设备至布局初始默认状态。</summary>
     void ResetToDefault();
 
+    /// <summary>采集当前设备协议状态快照。</summary>
     DeviceStatus Snapshot();
 
     /// <summary>采集用于本地持久化的设备运行态快照（Busy 统一规范化为 Idle）。</summary>

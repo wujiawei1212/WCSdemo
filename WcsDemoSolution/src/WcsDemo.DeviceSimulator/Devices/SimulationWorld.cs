@@ -13,8 +13,10 @@ public sealed class SimulationWorld(GridMap grid)
     private readonly Dictionary<string, ShuttleSimulator> _loaded = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ShuttleSimulator> _reserved = new(StringComparer.Ordinal);
 
+    /// <summary>当前布局展开后的运行时网格图。</summary>
     public GridMap Grid { get; } = grid;
 
+    /// <summary>将设备登记到仿真世界索引中，供跨设备互锁与状态联动查询。</summary>
     public void Register(ISimulatedDevice device)
     {
         lock (_gate)
@@ -34,12 +36,14 @@ public sealed class SimulationWorld(GridMap grid)
         }
     }
 
+    /// <summary>按提升机编号查找提升机实例。</summary>
     public LiftSimulator? FindLift(string hoistId)
     {
         lock (_gate)
             return _lifts.GetValueOrDefault(hoistId);
     }
 
+    /// <summary>按井道行列坐标查找提升机实例。</summary>
     public LiftSimulator? FindLiftAt(int row, int column)
     {
         lock (_gate)
@@ -47,6 +51,7 @@ public sealed class SimulationWorld(GridMap grid)
                 l => l.CurrentPosition.Row == row && l.CurrentPosition.Column == column);
     }
 
+    /// <summary>按坐标查找绑定的输送线实例。</summary>
     public ConveyorSimulator? FindConveyorAt(Position position)
     {
         lock (_gate)
@@ -70,12 +75,14 @@ public sealed class SimulationWorld(GridMap grid)
         return null;
     }
 
+    /// <summary>查询当前绑定在指定提升机轿厢内的穿梭车。</summary>
     public ShuttleSimulator? FindLoadedShuttle(string hoistId)
     {
         lock (_gate)
             return _loaded.GetValueOrDefault(hoistId);
     }
 
+    /// <summary>判断指定提升机是否已被穿梭车预留（正在执行 EnterHoist）。</summary>
     public bool IsReserved(string hoistId)
     {
         lock (_gate)
@@ -109,6 +116,7 @@ public sealed class SimulationWorld(GridMap grid)
         }
     }
 
+    /// <summary>将穿梭车正式绑定到提升机轿厢，并清除进入中预留。</summary>
     public void Bind(string hoistId, ShuttleSimulator shuttle)
     {
         lock (_gate)
@@ -118,6 +126,7 @@ public sealed class SimulationWorld(GridMap grid)
         }
     }
 
+    /// <summary>解除指定穿梭车在任意提升机上的载车绑定与预留。</summary>
     public void Unbind(ShuttleSimulator shuttle)
     {
         lock (_gate)
@@ -143,6 +152,7 @@ public sealed class SimulationWorld(GridMap grid)
             _reserved.Remove(hoistId, out reservedShuttle);
         }
 
+        // 在世界锁外调用 ForceDetachFromHoist，避免与 ShuttleSimulator 内部锁交叉产生死锁
         loadedShuttle?.ForceDetachFromHoist();
         if (reservedShuttle is not null && !ReferenceEquals(reservedShuttle, loadedShuttle))
             reservedShuttle.ForceDetachFromHoist();
@@ -162,6 +172,7 @@ public sealed class SimulationWorld(GridMap grid)
         if (shuttle is null || lift is null)
             return;
 
+        // 同样在释放 _gate 后再更新穿梭车坐标，保持统一的“无嵌套锁”约定
         shuttle.SetPositionFromHoist(
             new Position(lift.CurrentPosition.Row, lift.CurrentPosition.Column, layer));
     }

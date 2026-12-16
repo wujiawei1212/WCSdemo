@@ -17,6 +17,7 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
     private string? _pendingHoistId;
     private bool _dirtyStatus;
 
+    /// <summary>初始化四向穿梭车仿真实例。</summary>
     public ShuttleSimulator(
         DeviceSpec spec,
         GridMap grid,
@@ -31,18 +32,25 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
         BatteryLevel = _initialBattery;
     }
 
+    /// <summary>当前电量百分比（0–100）。</summary>
     public double BatteryLevel { get; private set; }
 
+    /// <summary>当前充电状态。</summary>
     public ChargingState ChargingState { get; private set; } = ChargingState.NotCharging;
 
+    /// <summary>穿梭车当前是否载有货物。</summary>
     public bool IsLoaded { get; private set; }
 
+    /// <summary>当前是否位于提升机轿厢内。</summary>
     public bool InHoist { get; private set; }
 
+    /// <summary>所在提升机编号；仅 <see cref="InHoist"/> 为 <c>true</c> 时有值。</summary>
     public string? HoistId { get; private set; }
 
+    /// <summary>校验并规划同层移动/取放货或 1 格进出提升机轿厢指令。</summary>
     protected override DeviceCommandPlan? TryPlan(string command, JsonElement args)
     {
+        // 在提升机轿厢内时禁止任何普通移动或取放货，必须先 ExitHoist 驶出轿厢
         if (InHoist && !IsCommand(command, DeviceCommands.ExitHoist))
             throw new CommandRejectedException("IN_HOIST", "穿梭车在提升机内，只能执行 ExitHoist");
 
@@ -71,12 +79,14 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
             throw new CommandRejectedException("LAYER_MISMATCH", "穿梭车移动目标必须在同一层，跨层请乘提升机");
 
         var target = new Position(targetRow, targetColumn, CurrentPosition.Layer);
+        // 普通移动/取放货寻路必须屏蔽所有 HoistAccess 井道口格，防止穿梭车未经 EnterHoist 坠入或借道井道
         var path = _grid.FindPath(
             CurrentPosition,
             target,
             p => _grid.IsHoistAccess(p.Layer, p.Row, p.Column));
         if (path is null)
         {
+            // 二次无屏蔽寻路仅用于区分“途径井道被拦”与“物理完全不可达”，给出更精确的错误码
             var rawPath = _grid.FindPath(CurrentPosition, target);
             if (rawPath is not null
                 && rawPath.Skip(1).Any(p => _grid.IsHoistAccess(p.Layer, p.Row, p.Column)))
@@ -89,6 +99,7 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
 
         if (isFetch || isStore)
         {
+            // 仅当目标格为输送线时校验平台交接互锁；普通库位由 WMS 账面与调度状态保障
             var conveyor = _world?.FindConveyorAt(target);
             if (conveyor is not null)
             {
@@ -119,6 +130,7 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
             ?? throw new InvalidOperationException("hoistId 不能为空");
         var lift = _world?.FindLift(hoistId)
             ?? throw new CommandRejectedException("UNKNOWN_HOIST", $"提升机不存在：{hoistId}");
+        // EnterHoist 需同时满足：目标提升机空闲、同层、无独立货物、无已绑穿梭车、位于相邻非井道格、且预留成功
         if (lift.State != DeviceState.Idle)
             throw new CommandRejectedException("HOIST_BUSY", "提升机忙");
         if (lift.CurrentPosition.Layer != CurrentPosition.Layer)
@@ -222,9 +234,11 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
         _dirtyStatus = false;
         var initialCount = events.Count;
 
+        // 仅在不在轿厢内且非 Busy/Fault 时推进自动充电与离桩待机耗电
         if (!InHoist && State is not (DeviceState.Busy or DeviceState.Fault))
             TickCharging(delta, events);
 
+        // 若提升机复位脱离未产生充电态变化事件，补发一次 StatusReport 确保对端及时获知新坐标
         if (dirty && events.Count == initialCount)
             events.Add(new DeviceStatusChangedEvent(SnapshotCore()));
     }
@@ -288,6 +302,7 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
 
         if (_chargingSuppressedAtStation)
         {
+            // 用户主动下发 StopCharging 后保持抑制，直到离开充电桩或设备复位前都不自动恢复充电
             if (State != DeviceState.Idle || ChargingState != ChargingState.NotCharging)
             {
                 State = DeviceState.Idle;
@@ -326,6 +341,7 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
         }
     }
 
+    /// <summary>复位穿梭车状态至布局默认位置与初始电量，并解除可能存在的轿厢绑定。</summary>
     public override void ResetToDefault()
     {
         base.ResetToDefault();
@@ -405,6 +421,8 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
         new(DeviceId, DeviceType, State, CurrentPosition, BatteryLevel, ChargingState,
             IsLoaded, InHoist, HoistId);
 
+    /// <summary>从持久化快照恢复穿梭车位置、电量、载货、充电抑制与轿厢绑定状态。</summary>
+    /// <remarks>须在 Pass 1 完成提升机恢复后调用；若轿厢绑定失效或坐标越界/落入井道格，将安全降级至厢外安全格。</remarks>
     internal void RestoreRuntimeState(DeviceRuntimeSnapshot snapshot, ILogger? logger = null)
     {
         ExecuteLocked(() =>
@@ -424,6 +442,7 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
                     ? _world?.FindLift(snapshot.HoistId)
                     : null;
 
+                // 仅当目标提升机存在、未独立载货且尚未被其他穿梭车占用时才重建轿厢绑定，避免一对多冲突
                 if (lift is not null
                     && !lift.HasCargo
                     && _world!.FindLoadedShuttle(lift.DeviceId) is null)
@@ -462,6 +481,7 @@ public sealed class ShuttleSimulator : SimulatedDeviceBase
             _pendingHoistId = null;
             _dirtyStatus = false;
 
+            // 恢复在桩充电态时按优先级判定：在轿厢/故障/离桩均禁充 -> 抑制标记 -> 已达目标电量 -> 恢复充电 -> 空闲
             if (InHoist || State == DeviceState.Fault || !IsAtChargingStation())
             {
                 ChargingState = ChargingState.NotCharging;

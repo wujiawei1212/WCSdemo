@@ -15,6 +15,7 @@ public sealed class ConveyorSimulator : SimulatedDeviceBase
     private bool? _pendingLoadState;
     private bool _dirtyStatus;
 
+    /// <summary>初始化输送线仿真实例。</summary>
     public ConveyorSimulator(
         DeviceSpec spec,
         SimulationParameters parameters,
@@ -25,6 +26,7 @@ public sealed class ConveyorSimulator : SimulatedDeviceBase
         _world = world;
     }
 
+    /// <summary>当前输送线平台是否载有货物。</summary>
     public bool IsLoaded
     {
         get
@@ -34,6 +36,7 @@ public sealed class ConveyorSimulator : SimulatedDeviceBase
         }
     }
 
+    /// <summary>校验并规划 <c>Transfer</c> 输送指令，区分入库（to &gt; from）与出库（to &lt; from）互锁条件。</summary>
     protected override DeviceCommandPlan? TryPlan(string command, JsonElement args)
     {
         if (!string.Equals(command, DeviceCommands.Transfer, StringComparison.OrdinalIgnoreCase))
@@ -51,6 +54,8 @@ public sealed class ConveyorSimulator : SimulatedDeviceBase
             var loaded = IsLoaded;
             if (isInbound && loaded)
                 throw new CommandRejectedException("CONVEYOR_OCCUPIED", "输送线已有货物，不能重复入库输送");
+            // 仅入库方向拦截停在输送线格上的“载货且非轿厢内”穿梭车以防撞货；
+            // 空载穿梭车（准备接货）与出库方向（货物从巷道侧送出）不受此限制
             if (isInbound && _world.FindLoadedShuttleAt(CurrentPosition) is { } blockingShuttle)
                 throw new CommandRejectedException(
                     "CONVEYOR_BLOCKED_BY_LOADED_SHUTTLE",
@@ -122,8 +127,10 @@ public sealed class ConveyorSimulator : SimulatedDeviceBase
         }
     }
 
+    /// <inheritdoc />
     protected override void OnTick(TimeSpan delta, List<DeviceEvent> events)
     {
+        // 通过 _dirtyStatus 在输送线自身 Tick 内上报，使穿梭车交接产生的状态报告从输送线所属端口发出
         var shouldReport = false;
         lock (_cargoGate)
         {
@@ -138,9 +145,11 @@ public sealed class ConveyorSimulator : SimulatedDeviceBase
             events.Add(new DeviceStatusChangedEvent(SnapshotCore()));
     }
 
+    /// <inheritdoc />
     protected override DeviceStatus SnapshotCore() =>
         new(DeviceId, DeviceType, State, CurrentPosition, IsLoaded: IsLoaded);
 
+    /// <summary>从持久化快照恢复输送线状态与载货状态（固定坐标保持布局初始位置，Busy 规范化为 Idle）。</summary>
     internal void RestoreRuntimeState(DeviceRuntimeSnapshot snapshot, ILogger? logger = null)
     {
         ExecuteLocked(() =>
@@ -156,6 +165,7 @@ public sealed class ConveyorSimulator : SimulatedDeviceBase
         });
     }
 
+    /// <inheritdoc />
     protected override DeviceRuntimeSnapshot CaptureRuntimeStateCore() =>
         new(DeviceId, DeviceType, NormalizePersistedState(State), CurrentPosition, IsLoaded: IsLoaded);
 }

@@ -7,6 +7,7 @@ public sealed class GridMap
 {
     private readonly IReadOnlyDictionary<(int Layer, int Row, int Column), GridCell> _cells;
 
+    /// <summary>使用已校验并展开的网格单元构建运行时只读网格图。</summary>
     public GridMap(
         int rows,
         int columns,
@@ -29,29 +30,40 @@ public sealed class GridMap
             .ToArray();
     }
 
+    /// <summary>总排数。</summary>
     public int Rows { get; }
 
+    /// <summary>总列数。</summary>
     public int Columns { get; }
 
+    /// <summary>总层数。</summary>
     public int Layers { get; }
 
+    /// <summary>全部充电桩坐标（按层、排、列升序）。</summary>
     public IReadOnlyList<ChargingStationSpec> ChargingStations { get; }
 
+    /// <summary>全部输送线格坐标（按层、排、列升序）。</summary>
     public IReadOnlyList<Position> ConveyorCells { get; }
 
+    /// <summary>判断指定 1-based 坐标是否在网格内。</summary>
     public bool Contains(int layer, int row, int column) =>
         _cells.ContainsKey((layer, row, column));
 
+    /// <summary>获取指定坐标的网格单元。</summary>
     public GridCell Get(int layer, int row, int column) => _cells[(layer, row, column)];
 
+    /// <summary>枚举网格中全部单元。</summary>
     public IEnumerable<GridCell> EnumerateCells() => _cells.Values;
 
+    /// <summary>判断指定坐标是否为货架库位格。</summary>
     public bool IsLocation(int layer, int row, int column) =>
         Get(layer, row, column).Type == GridCellType.Location;
 
+    /// <summary>判断指定坐标是否为提升机井道口格。</summary>
     public bool IsHoistAccess(int layer, int row, int column) =>
         Get(layer, row, column).Type == GridCellType.HoistAccess;
 
+    /// <summary>判断指定坐标是否在网且为输送线格。</summary>
     public bool IsConveyor(Position position) =>
         Contains(position.Layer, position.Row, position.Column)
         && Get(position.Layer, position.Row, position.Column).Type == GridCellType.Conveyor;
@@ -144,9 +156,11 @@ public sealed class GridMap
                 foreach (var next in Neighbors(current))
                 {
                     var nextIsHoist = IsHoistAccess(next.Layer, next.Row, next.Column);
+                    // 刚垂直到达某层井道口时，禁止再同层横向跨入相邻井道口，防止未进梯即横向穿过双井道
                     if (currentIsHoist && nextIsHoist)
                         continue;
 
+                    // 若本步横向驶入井道口（nextIsHoist=true），标记 CanExitHorizontally=false 禁止继续同层借道穿出，必须走垂直跃迁
                     if (visited.Add(next))
                         queue.Enqueue((next, !nextIsHoist));
                 }
@@ -164,6 +178,7 @@ public sealed class GridMap
                         && IsHoistAccess(otherLayer, current.Row, current.Column)
                         && visited.Add(liftTarget))
                     {
+                        // 垂直跃迁到达目标层井道口后，允许向目标层非井道口邻格驶出
                         queue.Enqueue((liftTarget, true));
                     }
                 }
@@ -188,6 +203,7 @@ public sealed class GridMap
         }
     }
 
+    /// <summary>四向网格邻接偏移表（与网格行/列坐标系一致）。</summary>
     internal static readonly (GridDirection Direction, int RowOffset, int ColumnOffset)[] Offsets =
     [
         (GridDirection.North, -1, 0),
@@ -206,6 +222,7 @@ public sealed class GridMap
         _ => GridConnection.None,
     };
 
+    /// <summary>计算相邻两格间的正向与反向方向；非四向紧邻格时返回 <c>(null, null)</c>。</summary>
     internal static (GridDirection? Direction, GridDirection? Opposite) DirectionTo(Position from, Position to)
     {
         if (to.Row == from.Row - 1 && to.Column == from.Column)

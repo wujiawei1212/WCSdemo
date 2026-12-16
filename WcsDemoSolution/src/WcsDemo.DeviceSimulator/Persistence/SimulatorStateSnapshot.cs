@@ -7,6 +7,11 @@ using WcsDemo.DeviceSimulator.Layout;
 namespace WcsDemo.DeviceSimulator.Persistence;
 
 /// <summary>模拟器完整持久化快照（JSON Schema v1）。</summary>
+/// <param name="SchemaVersion">快照格式版本号。</param>
+/// <param name="LayoutVersion">快照对应的布局版本号。</param>
+/// <param name="LayoutFingerprint">布局拓扑 SHA-256 指纹（不含仿真参数）。</param>
+/// <param name="SavedAt">保存时间（UTC+8 北京时间偏移）。</param>
+/// <param name="Devices">各设备运行态快照集合。</param>
 public sealed record SimulatorStateSnapshot(
     int SchemaVersion,
     int LayoutVersion,
@@ -14,10 +19,22 @@ public sealed record SimulatorStateSnapshot(
     DateTimeOffset SavedAt,
     IReadOnlyList<DeviceRuntimeSnapshot> Devices)
 {
+    /// <summary>当前支持的快照 Schema 版本号。</summary>
     public const int CurrentSchemaVersion = 1;
 }
 
 /// <summary>单台设备的可持久化运行态快照。</summary>
+/// <param name="DeviceId">设备唯一编号。</param>
+/// <param name="DeviceType">设备类型。</param>
+/// <param name="State">持久化状态（暂态 Busy 落盘前规范化为 Idle）。</param>
+/// <param name="Position">当前网格坐标（1-based）。</param>
+/// <param name="BatteryLevel">当前电量百分比（0–100）；非电池设备为 <c>null</c>。</param>
+/// <param name="ChargingState">当前充电状态（仅穿梭车使用）。</param>
+/// <param name="IsLoaded">载货状态（穿梭车与输送线使用）。</param>
+/// <param name="InHoist">穿梭车是否位于提升机轿厢内。</param>
+/// <param name="HoistId">所在提升机编号；仅 <paramref name="InHoist"/> 为 <c>true</c> 时有值。</param>
+/// <param name="ChargingSuppressedAtStation">穿梭车在充电桩执行 StopCharging 后的自动充电抑制标记。</param>
+/// <param name="HasCargo">提升机独立载货状态（与轿厢内是否载有穿梭车分离）。</param>
 public sealed record DeviceRuntimeSnapshot(
     string DeviceId,
     DeviceType DeviceType,
@@ -37,6 +54,7 @@ public sealed record DeviceRuntimeSnapshot(
 /// </summary>
 public static class LayoutFingerprintCalculator
 {
+    /// <summary>计算给定布局的规范化拓扑 SHA-256 十六进制指纹。</summary>
     public static string Compute(SimulatorLayout layout)
     {
         ArgumentNullException.ThrowIfNull(layout);

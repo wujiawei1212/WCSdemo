@@ -24,6 +24,7 @@ public static class LayoutValidator
         return normalized with { GridMap = gridMap };
     }
 
+    /// <summary>校验布局版本号、仓库尺寸、设备坐标与唯一端口、充电桩、仿真参数并构建 <see cref="GridMap"/>。</summary>
     public static GridMap Validate(SimulatorLayout layout)
     {
         if (layout.Version <= 0)
@@ -95,6 +96,7 @@ public static class LayoutValidator
             throw new InvalidDataException("LiftSecondsPerLayer 必须大于 0");
         if (parameters.BatteryDrainPerCell < 0 || parameters.ForkBatteryDrain < 0)
             throw new InvalidDataException("耗电参数不能为负");
+        // 显式排除 NaN/Infinity（仅判 < 0 无法拦截 NaN），防止待机扣电把电量染成 NaN
         if (!double.IsFinite(parameters.StandbyBatteryDrainPerMinute) || parameters.StandbyBatteryDrainPerMinute < 0)
             throw new InvalidDataException("StandbyBatteryDrainPerMinute 必须为非负有限数值");
         if (parameters.ChargeRatePerSecond <= 0)

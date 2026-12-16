@@ -10,15 +10,20 @@ using WcsDemo.DeviceSimulator.Persistence;
 
 namespace WcsDemo.DeviceSimulator;
 
-/// <summary>模拟器服务注册。</summary>
+/// <summary>模拟器依赖注入服务注册扩展。</summary>
 public static class SimulatorServiceCollectionExtensions
 {
+    /// <summary>注册模拟器配置、故障注入器、布局源、设备注册表、TCP 服务、运行态持久化与宿主后台服务。</summary>
+    /// <param name="services">DI 服务集合。</param>
+    /// <param name="configuration">应用配置根对象（读取 <c>Simulator</c> 配置节）。</param>
+    /// <returns>链式调用的原 <see cref="IServiceCollection"/>。</returns>
     public static IServiceCollection AddDeviceSimulator(
         this IServiceCollection services,
         IConfiguration configuration)
     {
         services.Configure<SimulatorOptions>(configuration.GetSection(SimulatorOptions.SectionName));
 
+        // 全局共享单一故障注入实例，使 FailOnTaskNumber 按全仓任务序号计数
         services.AddSingleton(_ => new FaultInjector());
 
         services.AddSingleton<ILayoutSource>(sp =>
@@ -26,6 +31,7 @@ public static class SimulatorServiceCollectionExtensions
             var options = sp.GetRequiredService<IOptions<SimulatorOptions>>().Value;
             if (string.Equals(options.Layout.Type, "Api", StringComparison.OrdinalIgnoreCase))
             {
+                // 轮询拉取布局设置短超时，避免 WebApi 不可达时长期阻塞热重载循环
                 var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
                 return new ApiLayoutSource(httpClient, options.Layout.EndpointUrl, options.Layout.ApiKey);
             }

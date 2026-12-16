@@ -22,6 +22,7 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
     private double _pendingBatteryCost;
     private TimeSpan _sinceStatusReport;
 
+    /// <summary>初始化模拟设备基类状态与坐标。</summary>
     protected SimulatedDeviceBase(DeviceSpec spec, SimulationParameters parameters, FaultInjector faultInjector)
     {
         DeviceId = spec.DeviceId;
@@ -32,22 +33,28 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
         _faultInjector = faultInjector;
     }
 
+    /// <inheritdoc />
     public string DeviceId { get; }
 
+    /// <inheritdoc />
     public DeviceType DeviceType { get; }
 
+    /// <summary>当前设备运行状态。</summary>
     public DeviceState State { get; protected set; } = DeviceState.Idle;
 
+    /// <summary>当前所处 1-based 网格坐标。</summary>
     public Position CurrentPosition { get; protected set; }
 
     /// <summary>布局定义的初始坐标，供默认复位恢复。</summary>
     protected Position InitialPosition { get; }
 
+    /// <summary>当前生效的仿真参数（耗时、耗电、上报间隔等）。</summary>
     protected SimulationParameters Parameters { get; }
 
     /// <summary>当前执行的命令名。</summary>
     protected string? LastCommand { get; private set; }
 
+    /// <inheritdoc />
     public bool IsBusy
     {
         get
@@ -57,6 +64,7 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
         }
     }
 
+    /// <inheritdoc />
     public DeviceCommandResult HandleCommand(string stepId, string command, JsonElement args)
     {
         lock (_gate)
@@ -73,6 +81,7 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
             }
             catch (CommandRejectedException ex)
             {
+                // 业务互锁拒绝转为结构化 TaskFailed，不向外抛异常以免中断 TCP 会话
                 return DeviceCommandResult.Rejected(ex.Code, ex.Message);
             }
             catch (Exception ex) when (ex is KeyNotFoundException or InvalidOperationException or FormatException)
@@ -104,11 +113,13 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
         }
     }
 
+    /// <inheritdoc />
     public IReadOnlyList<DeviceEvent> Tick(TimeSpan delta)
     {
         lock (_gate)
         {
             var events = new List<DeviceEvent>();
+            // 先推进子类周期逻辑（如充电/待机耗电/关联设备脏标记），再结算到期任务步骤
             OnTick(delta, events);
 
             if (_activeStepId is not null)
@@ -161,18 +172,21 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
         }
     }
 
+    /// <inheritdoc />
     public DeviceStatus Snapshot()
     {
         lock (_gate)
             return SnapshotCore();
     }
 
+    /// <inheritdoc />
     public DeviceRuntimeSnapshot CaptureRuntimeState()
     {
         lock (_gate)
             return CaptureRuntimeStateCore();
     }
 
+    /// <inheritdoc />
     public bool ClearFault()
     {
         lock (_gate)
@@ -186,6 +200,7 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
         }
     }
 
+    /// <inheritdoc />
     public virtual void ResetToDefault()
     {
         lock (_gate)
@@ -258,9 +273,11 @@ public abstract class SimulatedDeviceBase : ISimulatedDevice
         ResetStatusReportTimerCore();
     }
 
+    /// <summary>在设备锁内生成协议状态快照，供子类追加专属字段。</summary>
     protected virtual DeviceStatus SnapshotCore() =>
         new(DeviceId, DeviceType, State, CurrentPosition);
 
+    /// <summary>在设备锁内生成持久化运行态快照，供子类追加专属字段。</summary>
     protected virtual DeviceRuntimeSnapshot CaptureRuntimeStateCore() =>
         new(DeviceId, DeviceType, NormalizePersistedState(State), CurrentPosition);
 }

@@ -13,6 +13,7 @@ public sealed class LiftSimulator : SimulatedDeviceBase
     private readonly object _gate = new();
     private bool _hasCargo;
 
+    /// <summary>初始化提升机仿真实例。</summary>
     public LiftSimulator(
         DeviceSpec spec,
         SimulationParameters parameters,
@@ -23,6 +24,7 @@ public sealed class LiftSimulator : SimulatedDeviceBase
         _world = world;
     }
 
+    /// <summary>提升机独立载货标记（与轿厢内是否载有穿梭车分离；上报快照时映射至 <c>IsLoaded</c>）。</summary>
     public bool HasCargo
     {
         get
@@ -32,24 +34,29 @@ public sealed class LiftSimulator : SimulatedDeviceBase
         }
     }
 
+    /// <summary>设置提升机独立载货标记。</summary>
     public void SetCargo(bool hasCargo)
     {
         lock (_gate)
             _hasCargo = hasCargo;
     }
 
+    /// <summary>复位提升机并解绑原轿厢内的穿梭车，由穿梭车在各自端口推送脱离后的状态。</summary>
     public override void ResetToDefault()
     {
         base.ResetToDefault();
+        // 先完成自身复位并释放设备锁，再通知 SimulationWorld 脱离原轿厢内穿梭车，维持一机一端口隔离与锁序安全
         _world?.UnbindByHoist(DeviceId);
     }
 
+    /// <inheritdoc />
     protected override void OnResetToDefault()
     {
         lock (_gate)
             _hasCargo = false;
     }
 
+    /// <summary>校验并规划 <c>MoveTo</c> 升降指令，执行井道预留与轿厢穿梭车静止互锁。</summary>
     protected override DeviceCommandPlan? TryPlan(string command, JsonElement args)
     {
         if (!string.Equals(command, "MoveTo", StringComparison.OrdinalIgnoreCase))
@@ -73,6 +80,7 @@ public sealed class LiftSimulator : SimulatedDeviceBase
             target);
     }
 
+    /// <inheritdoc />
     protected override void OnCommandFinished(List<DeviceEvent> events, bool succeeded)
     {
         // 仅成功移动才同步轿厢内穿梭车的层，故障时保持原层并等待清障
@@ -84,13 +92,17 @@ public sealed class LiftSimulator : SimulatedDeviceBase
             return;
 
         _world!.UpdateLoadedShuttleLayer(DeviceId, CurrentPosition.Layer);
+        // 附带穿梭车 DeviceStatusChangedEvent，由宿主按事件自身 DeviceId 路由到穿梭车所属端口
         events.Add(new DeviceStatusChangedEvent(shuttle.Snapshot()));
     }
 
+    /// <inheritdoc />
     protected override DeviceStatus SnapshotCore() =>
+        // 协议层复用 IsLoaded 表达提升机独立载货状态，避免与穿梭车轿厢绑定语义混淆
         new(DeviceId, DeviceType, State, CurrentPosition, null, ChargingState.NotCharging,
             IsLoaded: HasCargo);
 
+    /// <summary>从持久化快照恢复提升机层位、状态与独立载货标记（Busy 规范化为 Idle，层号越界回退初始层）。</summary>
     internal void RestoreRuntimeState(DeviceRuntimeSnapshot snapshot, GridMap grid, ILogger? logger = null)
     {
         ExecuteLocked(() =>
@@ -122,6 +134,7 @@ public sealed class LiftSimulator : SimulatedDeviceBase
         });
     }
 
+    /// <inheritdoc />
     protected override DeviceRuntimeSnapshot CaptureRuntimeStateCore() =>
         new(DeviceId, DeviceType, NormalizePersistedState(State), CurrentPosition, HasCargo: HasCargo);
 }

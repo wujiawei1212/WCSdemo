@@ -3,8 +3,11 @@ namespace WcsDemo.DeviceSimulator.Devices;
 /// <summary>故障注入类型。</summary>
 public enum InjectedFault
 {
+    /// <summary>不注入故障，任务正常完成。</summary>
     None,
+    /// <summary>按随机故障率触发的故障。</summary>
     Random,
+    /// <summary>命中指定第 N 次任务的预定故障。</summary>
     Scheduled,
 }
 
@@ -15,6 +18,7 @@ public sealed class FaultInjector
     private volatile FaultInjectionOptions _options;
     private int _taskCount;
 
+    /// <summary>初始化故障注入器；可注入自定义随机数生成器用于确定性单元测试。</summary>
     public FaultInjector(FaultInjectionOptions? options = null, Func<double>? nextDouble = null)
     {
         _options = options ?? new FaultInjectionOptions();

@@ -12,6 +12,9 @@ public sealed class JsonFileSimulatorStateStore : ISimulatorStateStore
     private readonly ILogger<JsonFileSimulatorStateStore> _logger;
     private readonly object _ioGate = new();
 
+    /// <summary>初始化基于本地 JSON 文件的状态快照存储。</summary>
+    /// <param name="filePath">目标快照文件路径。</param>
+    /// <param name="logger">日志记录器。</param>
     public JsonFileSimulatorStateStore(string filePath, ILogger<JsonFileSimulatorStateStore> logger)
     {
         if (string.IsNullOrWhiteSpace(filePath))
@@ -21,10 +24,13 @@ public sealed class JsonFileSimulatorStateStore : ISimulatorStateStore
         _logger = logger;
     }
 
+    /// <inheritdoc />
     public bool IsEnabled => true;
 
+    /// <inheritdoc />
     public SimulatorStateSnapshot? Load()
     {
+        // 与 Save 共用 _ioGate，防止启动加载或测试并发读取时读到替换过程中的半成品文件
         lock (_ioGate)
         {
             if (!File.Exists(_filePath))
@@ -44,12 +50,14 @@ public sealed class JsonFileSimulatorStateStore : ISimulatorStateStore
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {
+                // 坏文件或权限异常时降级返回 null，确保模拟器仍能按布局默认状态正常启动
                 _logger.LogWarning(ex, "读取设备状态快照文件 {Path} 失败，将回退为布局默认状态", _filePath);
                 return null;
             }
         }
     }
 
+    /// <inheritdoc />
     public void Save(SimulatorStateSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -60,6 +68,7 @@ public sealed class JsonFileSimulatorStateStore : ISimulatorStateStore
             if (!string.IsNullOrEmpty(directory))
                 Directory.CreateDirectory(directory);
 
+            // 先写 .tmp 并直写刷盘（WriteThrough + Flush(true)），再原子覆盖正式文件，避免掉电/强杀破坏既有快照
             var tempPath = _filePath + ".tmp";
             using (var stream = new FileStream(
                 tempPath,
@@ -84,6 +93,7 @@ public sealed class JsonFileSimulatorStateStore : ISimulatorStateStore
             PropertyNameCaseInsensitive = true,
             WriteIndented = true,
         };
+        // 枚举统一序列化为字符串且禁止整数回退，提升快照可读性并防止枚举重排导致反序列化错位
         options.Converters.Add(new JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false));
         return options;
     }

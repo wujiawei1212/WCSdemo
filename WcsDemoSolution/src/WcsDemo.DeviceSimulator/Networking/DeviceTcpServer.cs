@@ -20,6 +20,7 @@ public sealed class DeviceTcpServer : IAsyncDisposable
     private readonly List<Task> _acceptTasks = new();
     private CancellationTokenSource? _cts;
 
+    /// <summary>初始化多端口设备 TCP 服务器。</summary>
     public DeviceTcpServer(
         ILogger<DeviceTcpServer> logger,
         IDeviceRegistry devices,
@@ -30,8 +31,10 @@ public sealed class DeviceTcpServer : IAsyncDisposable
         _options = options.Value;
     }
 
+    /// <summary>当前正在监听的实际端口号列表。</summary>
     public IReadOnlyList<int> BoundPorts { get; private set; } = Array.Empty<int>();
 
+    /// <summary>在指定端口集合上启动 TCP 监听；任一端口绑定失败时自动回滚已启动的监听器。</summary>
     public Task StartAsync(IReadOnlyList<int> ports)
     {
         lock (_gate)
@@ -68,6 +71,7 @@ public sealed class DeviceTcpServer : IAsyncDisposable
         return Task.CompletedTask;
     }
 
+    /// <summary>停止全部端口监听并等待现有会话与接收循环收尾退出。</summary>
     public async Task StopAsync()
     {
         List<Task> tasksToAwait;
@@ -80,6 +84,7 @@ public sealed class DeviceTcpServer : IAsyncDisposable
             foreach (var listener in _listeners)
                 listener.Stop();
             _listeners.Clear();
+            // 在锁内快照待等待任务列表后释放锁，避免 RemoveSession 回调再次请求 _gate 时死锁
             tasksToAwait = [.. _acceptTasks, .. _sessions.Values];
             _acceptTasks.Clear();
             _sessions.Clear();
@@ -119,6 +124,7 @@ public sealed class DeviceTcpServer : IAsyncDisposable
             session.Enqueue(heartbeat);
     }
 
+    /// <inheritdoc />
     public async ValueTask DisposeAsync() => await StopAsync();
 
     private async Task AcceptLoopAsync(TcpListener listener, int port, CancellationToken cancellationToken)
@@ -145,9 +151,11 @@ public sealed class DeviceTcpServer : IAsyncDisposable
             }
 
             _logger.LogInformation("端口 {Port} 接受连接：{Remote}", port, client.Client.RemoteEndPoint);
+            // 禁用 Nagle 算法，降低短协议帧（ACK/StatusReport）的发送延迟
             client.NoDelay = true;
 
             var session = new ClientSession(client, port, _devices, _logger, RemoveSession);
+            // 新连接建立时立即推送该端口绑定设备的当前快照，确保 WCS 断线重连后第一时间同步状态
             foreach (var device in _devices.FindByPort(port))
             {
                 session.Enqueue(Envelope.Create(
@@ -158,6 +166,7 @@ public sealed class DeviceTcpServer : IAsyncDisposable
 
             lock (_gate)
             {
+                // 二次检查服务器是否已进入停机流程，避免 Accept 与 StopAsync 竞态导致泄漏游离会话
                 if (_cts is null || cancellationToken.IsCancellationRequested)
                 {
                     client.Dispose();

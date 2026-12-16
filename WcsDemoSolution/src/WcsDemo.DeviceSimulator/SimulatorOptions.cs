@@ -3,6 +3,7 @@ namespace WcsDemo.DeviceSimulator;
 /// <summary>模拟器进程级配置，绑定 appsettings.json 的 Simulator 节。仿真参数见 <see cref="SimulationParameters"/>。</summary>
 public sealed class SimulatorOptions
 {
+    /// <summary>appsettings.json 中对应的配置节名称。</summary>
     public const string SectionName = "Simulator";
 
     /// <summary>仿真步长（毫秒）。</summary>
@@ -17,6 +18,7 @@ public sealed class SimulatorOptions
     /// <summary>监听地址，Docker 部署时改为 0.0.0.0。</summary>
     public string ListenAddress { get; set; } = "127.0.0.1";
 
+    /// <summary>布局来源配置（文件或 WebApi）。</summary>
     public LayoutSourceOptions Layout { get; set; } = new();
 
     /// <summary>设备运行态持久化配置（默认关闭，Docker 部署开启）。</summary>
